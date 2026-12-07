@@ -34,6 +34,5 @@ pre { margin: 0; max-height: 260px; overflow: auto; white-space: pre-wrap; font-
 a { color: var(--accent); }
 footer { padding: 6px 0 30px; }
 
-.kofi a { display: inline-block; padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); text-decoration: none; }
-.kofi a:hover { border-color: var(--accent); }
+
 .back { margin: 0 0 6px; font-size: .9rem; } .back a { color: var(--muted); text-decoration: none; }
