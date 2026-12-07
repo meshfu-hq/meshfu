@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MeshFu Pocket web flasher</title>
+<meta name="description" content="Install or update MeshFu Pocket on an Xteink X4 Pro or X3 from the browser, over a USB cable.">
+<link rel="icon" href="pocket-logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="flasher.css">
+</head>
+<body>
+<header class="mast">
+  <p class="back"><a href="https://meshfu.com/pocket.html">← MeshFu Pocket</a></p>
+  <h1><img src="pocket-logo.svg" alt="" width="40" height="40"> MeshFu Pocket <span>web flasher</span></h1>
+  <p>Install or update MeshFu Pocket from this page, over a USB cable. Nothing is sent anywhere: the
+  firmware comes from this site and goes straight to the reader.</p>
+</header>
+
+<main>
+  <section id="unsupported" class="card warn" hidden>
+    <h2>This browser cannot talk to the reader</h2>
+    <p id="unsupported-why"></p>
+    <p>Use Chrome, Edge or another Chromium browser on a computer (Windows, macOS, Linux or ChromeOS), and open this
+    page over https.</p>
+  </section>
+
+  <section class="card" id="step-model">
+    <h2><span class="n">1</span> Which reader?</h2>
+    <div class="choices" id="models"></div>
+    <p class="small">MeshFu Pocket on the X3 has limited capabilities due to hardware constraints.</p>
+  </section>
+
+  <section class="card" id="step-connect">
+    <h2><span class="n">2</span> Connect and check</h2>
+    <ol class="small">
+      <li>Wake the reader (press the power button): a sleeping reader has its USB port off.</li>
+      <li>Connect it to this computer with a USB-C data cable.</li>
+      <li>Press <b>Connect</b> and pick the port named <i>USB JTAG/serial debug unit</i> (or similar).</li>
+    </ol>
+    <button id="connect" disabled>Connect</button>
+    <div id="check" class="check" hidden></div>
+    <div id="confirm" class="confirm" hidden>
+      <p id="confirm-why"></p>
+      <label>Type the model printed on the back of the reader, <b id="confirm-word"></b>, to go on anyway:
+        <input id="confirm-input" autocomplete="off" spellcheck="false"></label>
+    </div>
+  </section>
+
+  <section class="card" id="step-backup">
+    <h2><span class="n">3</span> Back up the reader (strongly advised before the first install)</h2>
+    <p class="small">Reads the whole 16 MB flash, checks every piece against the reader, and saves it as one file.
+    With that file the reader can be put back exactly as it was, stock firmware included. It takes a few minutes.
+    The file holds the reader's own settings (Wi-Fi networks, pairings): keep it private.</p>
+    <button id="backup" disabled>Back up to a file</button>
+  </section>
+
+  <section class="card" id="step-flash">
+    <h2><span class="n">4</span> Install or update</h2>
+    <p id="build-line" class="small"></p>
+    <div class="actions">
+      <div>
+        <button id="install" disabled>Install (erases the reader)</button>
+        <p class="small">For a reader with stock firmware, or anything else. Erases the whole flash, then writes
+        MeshFu Pocket. Books and files on the SD card are not touched.</p>
+      </div>
+      <div>
+        <button id="update" disabled>Update (keeps settings)</button>
+        <p class="small">For a reader that already runs MeshFu Pocket or CrossPoint. Writes the program only;
+        settings and pairings stay.</p>
+      </div>
+    </div>
+    <progress id="progress" max="100" value="0" hidden></progress>
+  </section>
+
+  <section class="card">
+    <h2>Log</h2>
+    <pre id="log" aria-live="polite"></pre>
+  </section>
+
+  <footer class="small">
+    <p>MeshFu Pocket is not affiliated with Xteink, Meshtastic LLC or the CrossPoint Reader project.
+    Meshtastic® is a registered trademark of Meshtastic LLC. Flashing uses
+    <a href="vendor/esptool.LICENSE">esptool-js</a> (Apache License 2.0) by Espressif.</p>
+    <p class="kofi"><a href="https://ko-fi.com/X3U521F6CP" rel="noopener">☕ Support MeshFu on Ko-fi</a></p>
+  </footer>
+</main>
+<script type="module" src="flasher.js"></script>
+</body>
+</html>

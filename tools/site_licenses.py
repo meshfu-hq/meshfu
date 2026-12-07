@@ -93,6 +93,7 @@ sys.stdout.write("""<!DOCTYPE html>
 </main>
 <footer><div class="wrap">
   <p><strong>MeshFu</strong> · free software under the GNU General Public License, version 3 · <a href="./">Home</a></p>
+  <p class="kofi"><a href="https://ko-fi.com/X3U521F6CP" rel="noopener">☕ Support MeshFu on Ko-fi</a></p>
   <p>Meshtastic® is a registered trademark of Meshtastic LLC. Other names belong to their owners. MeshFu is an independent project and is not affiliated with or endorsed by any of them.</p>
 </div></footer>
 </body>

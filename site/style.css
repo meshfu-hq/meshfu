@@ -112,3 +112,4 @@ td.no { color: var(--soft); }
 :root[data-theme="dark"] .shot img.light { display: none; } :root[data-theme="dark"] .shot img.dark { display: block; }
 
 h1.pagetitle { font-size: clamp(1.5rem, 3.2vw, 2.1rem); line-height: 1.15; margin-bottom: 0.9rem; }
+.small { font-size: 0.9rem; color: var(--soft); }

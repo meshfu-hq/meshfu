@@ -134,8 +134,11 @@
     hardware()
   }
   const words: Record<string, string> = { connected: 'Connected', connecting: 'Connecting…', disconnected: 'Disconnected', error: 'Error' }
+  // linked to the radio program, but nothing heard for an hour or ever: the link is up, the radio may not be
+  const silent = (r: any) => r.protocol !== 'demo' && (!r.last_heard || Date.now() / 1000 - r.last_heard > 3600)
   async function remove(r: any) {
-    if (confirm(`Remove ${r.label} and all data stored for it (nodes, messages, positions)? The radio itself is not changed.`))
+    // the demo network holds only pretend data, so it goes in one click
+    if (r.protocol === 'demo' || confirm(`Remove ${r.label} and all data stored for it (nodes, messages, positions)? The radio itself is not changed.`))
       await attempt(() => api('/api/radios/' + r.id, 'DELETE'))
   }
 </script>
@@ -146,12 +149,12 @@
     <div class="card radio" style="border-left: 6px solid {radioColor(r.id)}">
       <div class="row">
         <strong class="grow">{r.label} <span class="soft small">· {r.about?.title || r.protocol} · {r.id}</span></strong>
-        <span class="chip" style="background:{r.status?.state === 'connected' ? 'var(--ok)' : r.status?.state === 'error' ? 'var(--bad)' : '#6b7785'}">{words[r.status?.state] || '?'}</span>{#if r.link?.how}<span class="small soft">by {r.link.how}</span>{/if}
+        <span class="chip" style="background:{r.status?.state === 'connected' ? (silent(r) ? '#b7791f' : 'var(--ok)') : r.status?.state === 'error' ? 'var(--bad)' : '#6b7785'}">{r.status?.state === 'connected' && silent(r) ? 'Linked, silent' : words[r.status?.state] || '?'}</span>{#if r.link?.how}<span class="small soft">by {r.link.how}</span>{/if}
       </div>
       {#if r.status?.error}<div class="bad small">{r.status.error}</div>{/if}
       <div class="small soft">
         {#if r.status?.me?.name}This radio is “{r.status.me.name}”. {/if}
-        {(app.nodes[r.id] || []).length} nodes known{#if r.status?.connected_at}, connected {ago(r.status.connected_at)}{/if}{#if r.restarts}, driver restarted {r.restarts} time{r.restarts > 1 ? 's' : ''}{/if}.
+        {(app.nodes[r.id] || []).length} nodes known{#if r.status?.connected_at}, link up since {ago(r.status.connected_at)}{/if}{#if r.status?.state === 'connected' && r.protocol !== 'demo'}, <span class:warn={silent(r)}>{r.last_heard ? 'last heard something ' + ago(r.last_heard) : 'nothing heard on it yet'}</span>{/if}{#if r.restarts}, driver restarted {r.restarts} time{r.restarts > 1 ? 's' : ''}{/if}.
       </div>
       {#if r.channels.length}
         <div class="small chans">
@@ -165,7 +168,7 @@
           {:else}
             <button onclick={() => attempt(() => api(`/api/radios/${r.id}/disconnect`, 'POST'))}>Disconnect</button>
           {/if}
-          {#if admin}<button onclick={() => (app.manage = r.id)}>Channels, settings, backups…</button><button class="danger" onclick={() => remove(r)}>Remove…</button>{/if}
+          {#if admin}<button onclick={() => (app.manage = r.id)}>Channels, settings, backups…</button><button class="danger" onclick={() => remove(r)}>{r.protocol === 'demo' ? 'Remove demo' : 'Remove…'}</button>{/if}
         </div>
       {/if}
     </div>
@@ -356,6 +359,7 @@
 </div>
 
 <style>
+  .warn { color: #b7791f; }
   .partbox { border: 1px solid var(--warn, #d9822b); border-radius: 8px; padding: 0.6em 0.8em; margin: 0.4em 0; display: flex; flex-direction: column; gap: 0.3em; align-items: flex-start; }
   .lbl { display: block; font-weight: 600; margin: 0.9em 0 0.3em; }
   .choices { display: flex; flex-wrap: wrap; gap: 0.4em; }

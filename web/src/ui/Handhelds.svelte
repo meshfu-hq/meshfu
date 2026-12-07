@@ -287,7 +287,9 @@
 </div>
 
 <style>
+  .page { flex: 1; overflow-y: auto; padding: 1em; display: flex; flex-direction: column; gap: 0.8em; min-width: 0; }
   .cols { display: flex; gap: 0.8em; align-items: flex-start; flex-wrap: wrap; }
+  .cols > .card { margin: 0; } .grow { flex: 1; min-width: 0; }
   .side { width: 16em; display: flex; flex-direction: column; gap: 0.3em; }
   .item { display: flex; flex-direction: column; align-items: flex-start; text-align: left; padding: 0.35em 0.5em; border-radius: 4px; }
   .item.on { background: var(--panel2, rgba(127, 127, 127, 0.15)); }

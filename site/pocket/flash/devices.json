@@ -1,0 +1,36 @@
+{
+  "_about": "What the flasher accepts for each reader. chip and flashMB must match exactly. A reader counts as identified when the firmware it runs now names this model (buildTags) or its partition table matches this model's stock firmware (stockPartitionTables, sha256 of the table entries). otherTags name builds for other models: finding one refuses the flash. untaggedCrossPoint: a CrossPoint build without a model suffix (the ESP32-C3 build) counts as this model.",
+  "x4pro": {
+    "name": "Xteink X4 Pro",
+    "chip": "ESP32-S3",
+    "flashMB": 16,
+    "buildTags": [
+      "-x4pro"
+    ],
+    "otherTags": [
+      "-x4c",
+      "-metalio_eink4",
+      "-papermono",
+      "-eego_a4",
+      "-picco",
+      "-sticky",
+      "-slim"
+    ],
+    "stockPartitionTables": [
+      "48f986d8d6c11d79f47b6caa58be97988f925e97f293a0c688fa22f447474a47"
+    ],
+    "confirmWord": "X4 Pro"
+  },
+  "x3": {
+    "name": "Xteink X3",
+    "chip": "ESP32-C3",
+    "flashMB": 16,
+    "buildTags": [],
+    "otherTags": [],
+    "stockPartitionTables": [
+      "97f35b4d453860809e6ec486bb6f5b6411b5f9206d90e8a28afe467823cdd9df"
+    ],
+    "confirmWord": "X3",
+    "untaggedCrossPoint": "the X3 and X4 (one ESP32-C3 build for both)"
+  }
+}
