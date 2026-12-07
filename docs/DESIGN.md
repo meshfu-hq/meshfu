@@ -205,7 +205,7 @@ of their own (MeshCom needs an amateur license; summaries need a local model; we
 ## 12. Built so far
 
 A working prototype (2026-12-04). 40 automated tests pass without hardware; each part of the page was driven in
-a headless browser against the pretend radio.
+a headless browser against the simulated radio.
 
 Decided 2026-12-05: **the API is MeshFu's own.** It started from Multimesh's paths, but it no longer has to stay
 compatible with them; programs written for Multimesh are brought across as plugins instead. Settings are written
@@ -260,7 +260,7 @@ Added 2026-12-05:
 Server (`meshfu/`):
 - `core/`: the database with schema steps that go both ways and the packet log; accounts at three levels with
   break glass and an audit list; sending through the airtime gate; channel lists.
-- `drivers/`: one process per radio, watched and restarted; Meshtastic and MeshCore; a pretend radio. Messages
+- `drivers/`: one process per radio, watched and restarted; Meshtastic and MeshCore; a simulated radio. Messages
   (with replies and reactions on Meshtastic), channels and keys, settings, the radio's buttons, asking a node,
   contacts, backup and restore.
 - `services/`: key library with QR codes, bridges, web hooks, the location service (GPS through gpsd, NMEA,
@@ -305,7 +305,7 @@ Not built, and why:
 - From Mesh Client's Reticulum side: voice, files, Nomad Network pages, propagation nodes.
 
 None of the parts added since the first prototype has been tried on real hardware or against a real broker or
-TAK client; they are tested against the pretend radio, recorded formats and loopback connections.
+TAK client; they are tested against the simulated radio, recorded formats and loopback connections.
 
 ### Added 2026-12-05: drawings to TAK, more map formats
 
@@ -447,7 +447,7 @@ another machine and started there, MeshFu offers to start the TAK server again o
 
 ## Version 0.9: kinds of radio switched on one by one, GMRS, resources (2026-12-06)
 
-- Every kind of radio is in the program. A new install has only Meshtastic (and the pretend radio, where offered)
+- Every kind of radio is in the program. A new install has only Meshtastic (and the simulated radio, where offered)
   switched on; an administrator switches on the others (`/api/kinds`, Settings > Server > Radio types). A kind that is
   off has no driver processes. Reticulum asks for its license's conditions to be accepted. An install from before this
   keeps every kind it already has radios of.

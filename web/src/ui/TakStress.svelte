@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The TAK stress test plugin's pane: pretend devices connect to a TAK server and report positions; MeshFu times
+  // The TAK stress test plugin's pane: simulated devices connect to a TAK server and report positions; MeshFu times
   // what comes back through the server. Administrators only.
   import { onMount, onDestroy } from 'svelte'
   import { app, attempt, say, clock } from '../lib/state.svelte'
@@ -18,7 +18,7 @@
   onDestroy(() => clearInterval(timer))
   const pick = (s: any) => { host = s.host; port = s.stream_port; tls = !(s.kind === 'freetakserver' && s.stream_port % 10 === 7) }
   async function start() {
-    if (!confirm(`Start ${clients} pretend devices on ${host}? People connected to that server will see them on their maps (LT-001 and so on) until about half a minute after the test.`)) return
+    if (!confirm(`Start ${clients} simulated devices on ${host}? People connected to that server will see them on their maps (LT-001 and so on) until about half a minute after the test.`)) return
     const out = await attempt(() => api('/api/takstress', 'POST', { host, port, tls, clients, per_minute: perMinute, seconds }))
     if (out) v = out
   }
@@ -33,7 +33,7 @@
   {:else if !v}<p class="soft">Loading…</p>
   {:else}
     <div class="card">
-      <p class="small">Pretend devices connect to the server and each reports a position at the pace you set. One more connection listens and times every report that comes back. The devices are real traffic on that server: people connected to it see them (LT-001, LT-002…) until about half a minute after the test.</p>
+      <p class="small">Simulated devices connect to the server and each reports a position at the pace you set. One more connection listens and times every report that comes back. The devices are real traffic on that server: people connected to it see them (LT-001, LT-002…) until about half a minute after the test.</p>
       {#if servers.length}<div class="row wrap small">Servers on this machine: {#each servers as s}<button class="mini" onclick={() => pick(s)}>{s.name}</button>{/each}</div>{/if}
       <div class="row wrap" style="margin-top:0.5em">
         <label class="row" style="margin:0">Server <input bind:value={host} style="width:13em" placeholder="192.168.1.10" translate="no" /></label>

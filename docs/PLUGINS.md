@@ -41,7 +41,7 @@ A file is at most 256 KB.
    [API.md](API.md)).
 3. **Enable it.** It starts disabled; enabling it shows the permissions it asks for. It then appears in the
    sidebar for everyone allowed to use it.
-4. **Try it without radios.** A server started with `MESHFU_DEMO=1` offers a demo network (pretend nodes and
+4. **Try it without radios.** A server started with `MESHFU_DEMO=1` offers a demo network (simulated nodes and
    messages) under Radios, which a plugin sees like any other radio. One click removes it again.
 5. **Change and reinstall.** Installing a file with the same ID replaces it; reopen the pane to run the new copy.
    The browser's developer tools show the plugin's console messages and errors (the plugin is the frame inside

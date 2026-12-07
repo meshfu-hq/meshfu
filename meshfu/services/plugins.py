@@ -101,7 +101,7 @@ BUILT = {
     "video": {"name": "Video relay (MediaMTX)", "icon": "\U0001f3a5", "needs": ["internet"], "on": False,
               "about": "A video relay beside MeshFu, in a container: cameras and phones publish to it, anyone on the network plays the streams, and a stream can be announced to TAK devices"},
     "takstress": {"name": "TAK stress test", "icon": "\U0001f3cb\ufe0f", "needs": ["internet"], "on": False,
-                  "about": "See how a TAK server holds up: pretend devices connect and report positions, and MeshFu times what comes back. Works with the official TAK Server, OpenTAKServer and FreeTAKServer"},
+                  "about": "See how a TAK server holds up: simulated devices connect and report positions, and MeshFu times what comes back. Works with the official TAK Server, OpenTAKServer and FreeTAKServer"},
     "telemetry": {"name": "Telemetry", "icon": "\U0001f4c8", "needs": ["nodes"], "on": True,
                   "about": "Every node's readings in one place: battery, voltage, channel use, temperature, humidity, pressure, signal. A fleet table, charts over time that compare nodes, CSV export, and a feed for Grafana (Prometheus format)"},
     "public": {"name": "Public page", "icon": "\U0001f4e2", "needs": ["nodes"], "on": False,

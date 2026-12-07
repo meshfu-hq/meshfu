@@ -137,7 +137,7 @@
   // linked to the radio program, but nothing heard for an hour or ever: the link is up, the radio may not be
   const silent = (r: any) => r.protocol !== 'demo' && (!r.last_heard || Date.now() / 1000 - r.last_heard > 3600)
   async function remove(r: any) {
-    // the demo network holds only pretend data, so it goes in one click
+    // the demo network holds only simulated data, so it goes in one click
     if (r.protocol === 'demo' || confirm(`Remove ${r.label} and all data stored for it (nodes, messages, positions)? The radio itself is not changed.`))
       await attempt(() => api('/api/radios/' + r.id, 'DELETE'))
   }

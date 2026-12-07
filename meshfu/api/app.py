@@ -241,7 +241,7 @@ def create_app(cfg, host_options=None):
         if protocol == "iridium":
             return {"how": "satellite modem on a serial port", "note": ""}
         if protocol == "demo":
-            return {"how": "pretend radio", "note": ""}
+            return {"how": "simulated radio", "note": ""}
         how = "Bluetooth" if c.startswith("ble:") else "network" if c.startswith("tcp:") else "USB"
         return {"how": how, "note": "Connected over the network to the program that holds the radio. If that program has lost its radio, this can still say connected." if how == "network" else ""}
 

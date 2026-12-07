@@ -29,12 +29,26 @@ and the rest of MeshFu. Each one:
 - updates from the page with one click, tests itself before it is used, and can go back to the version before;
 - is off until an administrator switches it on, and keeps its own license.
 
-Planned:
+Planned, roughly in this order:
 
-- **SDR analysis plugins:** spectrum and waterfall views, signal measurement and decoding through established SDR
-  tools, for people who want to see what is on the air.
-- **More amateur radio tools for data:** logging, propagation and band conditions, and analysis of what MeshFu
-  hears over time, with the data easy to export.
+1. **Hamlib (`rigctld`):** control of a radio's frequency and mode for hundreds of models; several of the tools
+   below build on it.
+2. **Pat (Winlink):** email over radio, used by emergency groups, with Pat's own web interface and API inside MeshFu.
+3. **JS8Call:** keyboard chat and store-and-forward relaying over HF, with its messages in MeshFu's inbox like any
+   other network's.
+4. **WSJT-X (FT8, FT4):** decodes and band activity on MeshFu's map, showing which bands are open and to where.
+5. **rtl_433:** hundreds of wireless sensors (weather stations, temperature, tire pressure) decoded with a cheap SDR,
+   their readings in MeshFu's telemetry charts.
+6. **multimon-ng (SAME):** the alert codes NOAA Weather Radio broadcasts, decoded and raised as MeshFu alerts.
+7. **SatDump:** weather-satellite pictures (NOAA, Meteor) received with an SDR and laid over the map, with no
+   internet needed.
+8. **OpenWebRX+:** a browser SDR receiver with many decoders: spectrum, waterfall and signal analysis as a
+   MeshFu-managed receiver page.
+9. **Satellite passes (predict or Gpredict):** when the ISS and the amateur satellites pass overhead; the ISS
+   relays APRS, which MeshFu already speaks.
+10. **Wavelog:** a web logbook, so contacts made with any of the above are logged by themselves.
+
+Each keeps its own license and runs beside MeshFu, not inside it.
 
 ## MeshFu Pocket
 

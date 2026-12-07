@@ -1,4 +1,4 @@
-"""A pretend radio, for trying the program and for the tests. Options: {"period": seconds between pretend packets,
+"""A simulated radio, for trying the program and for the tests. Options: {"period": seconds between simulated packets,
 "leak": True to start a thread per tick and never end it (to test that the host kills a leaking driver)}."""
 import base64, itertools, random, threading, time
 
@@ -100,7 +100,7 @@ class DemoDriver(Driver):
         return self.channels()
 
     def hear(self, text, channel=0, name="Alpha"):
-        """For the tests: pretend a channel message was heard."""
+        """For the tests: act as if a channel message was heard."""
         i = [n for n, _ in NAMES].index(name)
         self._packet(i, "text", [{"fact": "message", "direction": "rx", "channel": channel, "from_id": self._nid(i), "from_name": name, "text": text}], channel=channel)
         return True

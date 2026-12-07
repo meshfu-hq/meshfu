@@ -4,7 +4,7 @@ MULTIMESH_DATA      folder for the database                         (default ~/.
 MULTIMESH_HOST      address to listen on                            (default 127.0.0.1)
 MULTIMESH_PORT      port to listen on                               (default 8200)
 MULTIMESH_TOKEN     bearer token for other programs (administrator level)
-MULTIMESH_DEMO      1: offer pretend radios
+MULTIMESH_DEMO      1: offer simulated radios
 MULTIMESH_TLS_CERT, MULTIMESH_TLS_KEY   serve https with this certificate and key
 MULTIMESH_TILES     map tile address with {z}/{x}/{y}, for example a tile server on this machine. Empty (the default)
                     draws no base map: nothing is fetched from the internet unless you name a source here

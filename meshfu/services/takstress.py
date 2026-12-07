@@ -1,13 +1,13 @@
 """The TAK stress test plugin: how a TAK server holds up under a number of devices.
 
-Pretend devices connect to the server and each reports a position at a set pace. One more connection only
+Simulated devices connect to the server and each reports a position at a set pace. One more connection only
 listens, and every position that comes back through the server is timed. The result says how many connected and
 how fast, how many reports were sent and how many arrived, how long they took, and where it broke.
 
 It works with any server that speaks the TAK stream: the official TAK Server and OpenTAKServer over TLS with the
 certificate MeshFu holds for that server (TAK Server plugin), FreeTAKServer the same way or over plain TCP.
 
-The pretend devices are real traffic on that server: people connected to it see them on their maps while the
+The simulated devices are real traffic on that server: people connected to it see them on their maps while the
 test runs. They are named LT-001..., sit in a small ring around the place given, and expire half a minute after
 the last report. One test at a time, for administrators, with fixed upper limits, and never while MeshFu is dark.
 """
@@ -27,7 +27,7 @@ class TakStressError(Exception):
 
 
 def report(uid, callsign, lat, lon, seq, now):
-    """One pretend device's position. seq 0 is the device saying who it is (a new connection's first packet, kept plain:
+    """One simulated device's position. seq 0 is the device saying who it is (a new connection's first packet, kept plain:
     FreeTAKServer drops a connection whose first event has remarks). Later ones carry when they were sent in the
     remarks, so the listener can time them, under a uid of their own beside the device's (FreeTAKServer passes on
     what a device reports about something else, not a device's own repeated position)."""

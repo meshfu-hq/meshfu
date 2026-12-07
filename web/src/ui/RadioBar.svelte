@@ -12,11 +12,11 @@
   // connected, but nothing heard for an hour (or ever): the link is up and the air, or the far end, is silent
   const quiet = (r: any) => r.status?.state === 'connected' && r.protocol !== 'demo' && (!r.last_heard || Date.now() / 1000 - r.last_heard > 3600)
   const heardText = (r: any) => (r.last_heard ? 'Last heard something ' + ago(r.last_heard) : 'Nothing has been heard on it yet')
-  // the demo network holds only pretend data: one click takes it away, no questions
+  // the demo network holds only simulated data: one click takes it away, no questions
   async function removeDemo(r: any) {
     if (await attempt(() => api('/api/radios/' + r.id, 'DELETE'))) {
       app.radios = app.radios.filter((x: any) => x.id !== r.id)
-      say('The demo network is removed, with its pretend nodes and messages. It can be added again under Radios.')
+      say('The demo network is removed, with its simulated nodes and messages. It can be added again under Radios.')
     }
   }
   async function power(r: any) {
@@ -39,7 +39,7 @@
         <span class="lamp {st}" class:quiet={quiet(r)}></span><strong class="ellipsis">{r.label}</strong><span class="kind">{KIND[r.protocol] || r.protocol}</span>
         {#if hidden}<span aria-hidden="true">🚫</span>{/if}
       </button>
-      {#if r.protocol === 'demo' && app.me.role === 'admin'}<button class="drop" title="Remove the demo network and its pretend data" aria-label="Remove the demo network" onclick={(e) => { e.stopPropagation(); removeDemo(r) }}>✕ Remove demo</button>{/if}
+      {#if r.protocol === 'demo' && app.me.role === 'admin'}<button class="drop" title="Remove the demo network and its simulated data" aria-label="Remove the demo network" onclick={(e) => { e.stopPropagation(); removeDemo(r) }}>✕ Remove demo</button>{/if}
       {#if open === r.id}
         <div class="menu" role="menu">
           <div class="small soft">{st === 'connected' && quiet(r) ? (r.last_heard ? 'Linked, last heard ' + ago(r.last_heard) : 'Linked, nothing heard yet') : STATE[st] || st}{r.link?.how ? ' by ' + r.link.how : ''}{r.status?.error ? ': ' + r.status.error : ''}</div>
