@@ -42,7 +42,31 @@ paper messages, replies and reactions over LXMF, identity management, network to
 LXST, the voice and streaming layer, is CC BY-NC-ND 4.0: usable as a library, no derivatives, no commercial use
 without the author's license. Sideband's sources moved to distribution over Reticulum itself.
 
-Neither program sets up interfaces from its own screens. That is where MeshFu can make Reticulum easy.
+### The rest of the ecosystem (read 2026-12-07)
+
+The manual's list of programs using Reticulum is the closest thing to a directory
+(https://reticulum.network/manual/software.html).
+
+- **MeshChatX** (v4.12, MeshChat's successor; own code 0BSD, upstream MeshChat parts MIT): Python backend and a web
+  page, like MeshFu. Messaging, RRC rooms, LXST calls with voicemail and a phonebook, an offline map with LXMF
+  telemetry, Nomad Network browsing and page hosting with a Micron editor, file transfer, bots, interface
+  discovery, multiple identities, banishment (blocking), backups. After its v5.0 it goes into maintenance only,
+  with end of life on 2028-01-01. The closest program to this plan, and its license allows reuse.
+- **Nomad Network** (terminal): Micron pages, browsing and hosting, propagation node hosting, RRC.
+- **Columba** (Android, MPL-2.0): LXMF messaging, LXST calls, location sharing on offline MBTiles maps, page
+  browsing, multiple identities with import from Sideband and QR sharing; reaches Reticulum over Bluetooth LE
+  (`ble-reticulum`), TCP or an RNode.
+- **Reticulum Relay Chat (RRC)**: IRC-style rooms (`#general`) on a hub (`rrcd`, destination aspect `rrc.hub`),
+  over Reticulum links with CBOR messages, not LXMF. The hub keeps no history; no federation. Spec 0.1.3.
+  Clients: Nomad Network, MeshChatX, Eridanus, rrc-gui, rrc-web. License not stated.
+- **Voice**: `rnphone` (in the LXST package; command line and hardware phones) and LXST Phone (desktop).
+- **Tools in the `rns` package**: `rnsd`, `rnstatus`, `rnpath`, `rnprobe`, `rncp` (file transfer), `rnid`
+  (identities), `rnx` (remote commands), `rnsh` (remote shell; also a separate program by another author) and
+  `rngit` (Git over Reticulum, `rns://` addresses, since RNS 1.2.0).
+- **Micron Parser JS**: the Micron renderer most web-based page browsers use.
+
+Neither Sideband nor MeshChat sets up interfaces from its own screens; MeshChatX discovers interfaces. Easy
+interface setup is where MeshFu can make Reticulum easy for everyone.
 
 ## Architecture
 
@@ -84,7 +108,8 @@ standalone engine can later be adopted by a MeshFu: MeshFu connects to its API i
 
 - **Add an interface** with a form per type, not a file: RNode (LoRa) over USB, Bluetooth or WiFi; TCP client
   and server; Backbone; UDP; AutoInterface (local network, zero-config); I2P (with a local i2pd); serial; KISS
-  and AX.25 KISS (packet radio TNCs, Direwolf); Pipe; RNode Multi.
+  and AX.25 KISS (packet radio TNCs, Direwolf); Pipe; RNode Multi; and Bluetooth LE to phones running Columba
+  (`ble-reticulum`), where the server has Bluetooth.
 - **Presets**: "Join the public testnet", "My local network", "LoRa with my RNode (US 915)", "Connect to my
   RadioHead", "Run a hub for others" (TCP server with transport on), "Over I2P".
 - **Finding things**: list serial ports and RNodes found on USB, RadioHeads found on the local network, and
@@ -103,8 +128,10 @@ standalone engine can later be adopted by a MeshFu: MeshFu connects to its API i
 - Images (`FIELD_IMAGE`), files (`FIELD_FILE_ATTACHMENTS`), voice notes (`FIELD_AUDIO`, Codec2 for radio links,
   Opus otherwise), with a size limit per interface kind so nobody sends 5 MB over LoRa by accident.
 - Message formatting: plain, Markdown and Micron as LXMF renderers.
-- **Groups**: LXMF has no channels. Two kinds: a group of people (each message sent to each member, shown as one
-  conversation, `FIELD_GROUP` where peers understand it) and group channels bridged from Meshtastic or MeshCore.
+- **Groups**: LXMF has no channels. Three kinds: **RRC rooms** (join rooms on any RRC hub, live like IRC, and
+  host a hub on this server, so MeshChatX and Nomad Network users meet MeshFu users in the same rooms); a group of
+  people (each message sent to each member, shown as one conversation, `FIELD_GROUP` where peers understand it,
+  stored and forwarded like any LXMF message); and channels bridged from Meshtastic or MeshCore.
 - **Paper messages**: print or show a message as an encrypted QR code or `lxm://` link, and read one with the
   camera or by pasting: for when there is no network at all.
 - Stamps (proof of work) and tickets against unwanted messages, with sensible defaults.
@@ -133,9 +160,10 @@ standalone engine can later be adopted by a MeshFu: MeshFu connects to its API i
 
 ### 6. Nomad Network: pages and files
 
-- Browse pages (Micron rendered in MeshFu's page) and download files, from the Nodes list; bookmarks.
+- Browse pages (Micron rendered in MeshFu's page, with the renderer most web browsers of pages use if its license
+  allows) and download files, from the Nodes list; bookmarks.
 - Host: a small set of pages and files served from this server (a status page, a bulletin board mirror, maps
-  and documents), edited on the page.
+  and documents), edited on the page with a Micron editor and preview.
 
 ### 7. Voice
 
@@ -150,6 +178,12 @@ standalone engine can later be adopted by a MeshFu: MeshFu connects to its API i
   for example), allowed per peer.
 - Network tools on the page: path to a destination and its hops (`rnpath`), probe (`rnprobe`), interface
   statistics (`rnstatus`), the announce stream, and the routing table, with plain explanations.
+- File transfer compatible with `rncp` (send to and receive from command-line users), and identity tools as
+  `rnid` (make, import, export, sign).
+- Remote administration of a RadioHead or another MeshFu node over Reticulum: compatible with `rnx` for single
+  commands; an `rnsh` remote shell only as an administrator's opt-in, off by default, allowed identities only.
+- Blocking (banishment): ignore an identity's messages and announces, and drop its paths.
+- Bots: plugins that answer LXMF messages and RRC rooms (MeshFu's automation rules, extended to Reticulum).
 
 ### 9. Bridges and protocol-agnostic sending
 
@@ -172,8 +206,8 @@ standalone engine can later be adopted by a MeshFu: MeshFu connects to its API i
 
 - A test network on one machine: several engines in containers linked by TCP, UDP and AutoInterface (in network
   namespaces), with Reticulum's own tools and a Sideband and a MeshChat instance as peers, run on every change.
-- Interoperability checks against Sideband, MeshChatX, Nomad Network and lxmd: message, image, file, voice note,
-  telemetry, page, propagation, in both directions.
+- Interoperability checks against Sideband, MeshChatX, Columba, Nomad Network, lxmd, `rrcd` and the `rns`
+  tools: message, image, file, voice note, telemetry, page, propagation, room, `rncp` transfer, in both directions.
 - Radio tests on real RNodes and the RadioHead, kept short (airtime) and by arrangement.
 
 ## Phases
@@ -182,12 +216,12 @@ standalone engine can later be adopted by a MeshFu: MeshFu connects to its API i
    KISS), identities, LXMF messaging with delivery states and resend, replies and reactions, the driver in
    MeshFu switched to the engine. *Ends when MeshFu talks to Sideband and MeshChat over the local network, the
    internet and LoRa, with no config file edited.*
-2. **Store and forward, discovery**: propagation use and hosting, peers list, identities and QR cards, stamps
-   and tickets, paper messages.
+2. **Store and forward, discovery, rooms**: propagation use and hosting, peers list, identities and QR cards,
+   stamps and tickets, paper messages, blocking, RRC rooms (join and host).
 3. **Rich messages and the map**: images, files, voice notes, Sideband telemetry and location on the map,
    groups, bridges, "reach a person".
-4. **Pages and tools**: Nomad Network browsing and hosting, network tools, remote commands, I2P and the rest of
-   the interfaces.
+4. **Pages and tools**: Nomad Network browsing and hosting with a Micron editor, network tools, `rncp`, remote
+   commands, bots, I2P, Bluetooth LE and the rest of the interfaces.
 5. **Voice**: LXST calls and push-to-talk, as an optional add-on.
 6. **Standalone**: `meshfu-rns` with its own page, container and RadioHead role, settings export and adoption by
    MeshFu.
@@ -195,6 +229,14 @@ standalone engine can later be adopted by a MeshFu: MeshFu connects to its API i
 MeshFu 1.0 is phases 1 to 4; voice and the standalone form follow as they are ready.
 
 ## Decisions to make
+
+0. **Build the engine, or start from MeshChatX.** MeshChatX already does much of this plan in the same shape (a
+   Python backend with a web page), and its 0BSD and MIT licenses allow MeshFu to reuse its code. Its own
+   maintenance ends in 2028, so MeshFu would own whatever it takes. Options: (a) write the engine fresh, reading
+   MeshChatX for guidance; (b) start the engine from MeshChatX's backend and keep its compatible behavior;
+   (c) bring MeshChatX in as an integrated external app, the way the Handheld radios plugin brings in CHIRP, and
+   build MeshFu's shared inbox and map on its API. Recommended: (b) for the backend, MeshFu's own page parts for
+   the screens.
 
 1. **Licensing.** Reticulum's license adds conditions (no use in systems meant to harm people, no use for AI
    training) that the GPL does not allow to be added to a GPL program. Before MeshFu ships an image that contains
