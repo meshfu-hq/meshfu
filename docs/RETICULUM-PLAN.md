@@ -306,7 +306,7 @@ or outdated RNode firmware.
 6. **Standalone**: `meshfu-rns` with its own page, container and RadioHead role, settings export and adoption by
    MeshFu.
 
-MeshFu 1.0 is phases 1 to 4; voice and the standalone form follow as they are ready.
+MeshFu 1.0 is phases 1 to 5 (voice included, as plugins); the standalone form follows as it is ready.
 
 ## Decisions to make
 
@@ -318,11 +318,14 @@ MeshFu 1.0 is phases 1 to 4; voice and the standalone form follow as they are re
    build MeshFu's shared inbox and map on its API. Recommended: (b) for the backend, MeshFu's own page parts for
    the screens.
 
-1. **Licensing.** Reticulum's license adds conditions (no use in systems meant to harm people, no use for AI
+1. **Licensing (recommended, 2026-12-07): keep the engine a separate program.** Reticulum's license adds conditions (no use in systems meant to harm people, no use for AI
    training) that the GPL does not allow to be added to a GPL program. Before MeshFu ships an image that contains
    Reticulum, MeshFu needs a decision: an additional permission in MeshFu's license for linking with Reticulum,
    or keeping Reticulum strictly separate (the engine as its own program, which the plan already makes possible).
    LXST stays an optional, separately installed add-on.
-2. **The engine's license and name.** MIT or GPL-3.0 for `meshfu-rns`; and a name.
-3. **Public testnet by default** or only local networks until someone chooses to join.
-4. **Voice in 1.0** or after.
+2. **The engine's license and name.** Recommended: MIT (matching the MeshChat code it builds on). Name proposals:
+   MeshFu Loom (recommended), MeshFu Rete, MeshFu Weave, MeshFu Warp, MeshFu Strand.
+3. **Decided 2026-12-07: join the public testnet by default.** A new node connects to a public testnet hub as
+   well as the local network. The first-run screen says so plainly, with one switch to stay local, and the
+   display name announced starts empty until the person sets one.
+4. **Decided 2026-12-07: voice is in 1.0, as the Voice plugin** (with Voice rooms), LXST installed separately.
