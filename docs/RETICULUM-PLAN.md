@@ -2,6 +2,11 @@
 
 Status: plan, 2026-12-07. Goal of MeshFu 1.0 (see [ROADMAP.md](../ROADMAP.md)).
 
+**Decided (2026-12-07):** the engine is built from MeshChatX's backend. The engine's core stays small; most
+features are plugins, because most people will not use every one. No firmware flasher in MeshFu: flashing stays
+with the external flashers, which track the many third-party firmwares; MeshFu provisions RNodes that already have
+their firmware.
+
 ## Goal
 
 Reticulum as a first-class network in MeshFu, beside Meshtastic and MeshCore: over LoRa and over everything else
@@ -83,12 +88,13 @@ interface setup is where MeshFu can make Reticulum easy for everyone.
 
 ### One engine, two shells
 
-**The engine** (a Python package, working name `meshfu-rns`) owns a complete Reticulum node:
+**The engine** (a Python package, working name `meshfu-rns`), built from MeshChatX's backend (its own code is
+0BSD, the MeshChat parts MIT), owns a complete Reticulum node:
 
 - its own Reticulum instance (with transport on or off), its identities, and its interfaces, configured through
   an API instead of a file (it writes the Reticulum config itself);
 - an LXMF router: delivery, propagation (use and host), stamps and tickets;
-- the services: telemetry, pages and files hosting, commands, paper messages, voice (where LXST is installed);
+- a plugin host: everything beyond the core is a plugin (see "Core and plugins" below);
 - a store (SQLite) for conversations, peers, telemetry and settings;
 - an HTTP and WebSocket API, in the shape of MeshFu's own (see [API.md](API.md)), so MeshFu, its own page or any
   other program can drive it.
@@ -105,9 +111,61 @@ built from MeshFu's page parts. It installs with `pip install meshfu-rns`, as a 
 image (the RadioHead's Reticulum role becomes this engine, so a RadioHead is a full Reticulum node by itself). A
 standalone engine can later be adopted by a MeshFu: MeshFu connects to its API instead of starting its own.
 
+### Core and plugins
+
+The **core** is what everyone needs to talk over Reticulum, and nothing more:
+
+- interfaces: setup by forms and presets, discovery, transport on or off, and RNode provisioning (below);
+- identities, announces and the people list, contacts across networks, blocking;
+- LXMF messaging: delivery states, resend, replies and reactions, images and files, paper messages, stamps and
+  tickets, and using propagation nodes (choose, sync);
+- location and telemetry on the map, in Sideband's format;
+- the API, the store, and settings export and import.
+
+**Plugins**, each switched on by an administrator like MeshFu's other plugins, with their own pane in MeshFu and in
+the standalone page:
+
+| Plugin | What it adds |
+|---|---|
+| Voice | LXST calls and push-to-talk; LXST is installed separately, never bundled |
+| Voice rooms | group voice compatible with Partyline (needs Voice) |
+| Rooms | RRC chat rooms: join, and host a hub |
+| Bulletin board | RetiBBS-style boards, joined with MeshFu's bulletin boards |
+| Pages | browse Nomad Network pages and download files |
+| Page hosting | serve pages and files from this node, with a Micron editor and preview |
+| Libraries | serve ZIM archives (Wikipedia and the like) as pages |
+| File sync | keep folders in step between nodes |
+| Propagation node | host store-and-forward for others |
+| HF and sound-card modems | Modem73 and its interface, with Hamlib rig control |
+| More interfaces | I2P (with i2pd), RNS over HTTP, Bluetooth LE to Columba phones, Pipe-based links |
+| Bots | answer messages and rooms; LXMFy bots beside MeshFu |
+| Remote administration | `rnx` commands and, opt-in, an `rnsh` shell, for allowed identities only |
+| Network tools | path, probe, status, announce stream, `rncp` file transfer |
+| Monitoring | interface and traffic metrics to MeshFu's telemetry, Prometheus and InfluxDB |
+
+A plugin has an engine part (a Python module loaded into the engine when switched on, with its own routes under
+the engine's API) and a page part. Plugins that need outside programs (LXST, i2pd, Modem73, LXMFy) find them
+installed beside the engine, the way the Handheld radios plugin finds CHIRP, and say plainly when they are missing.
+
+### RNode provisioning (no flashing)
+
+For a board that already runs RNode firmware, however it was flashed:
+
+- find it on USB or Bluetooth and read what it is (`rnodeconf`'s information: firmware version, board, frequency
+  range, whether it is provisioned);
+- set it up for use: frequency, bandwidth, spreading factor, coding rate and power, checked against the region's
+  rules; TNC mode on or off; Bluetooth on, off or pairing; display settings;
+- add it as an interface in the same step, or update an interface after a change;
+- back up and restore its settings.
+
+Writing or updating firmware, and the first-time device provisioning that flashers do together with the firmware
+(`rnodeconf --autoinstall`), stay with the external flashers. MeshFu says so and links to them when a board has no
+or outdated RNode firmware.
+
 ### Compatibility rules
 
-- Speak the protocols, do not copy code: LXMF fields as defined by LXMF, Sideband's telemetry format, Nomad
+- Reuse MeshChatX's code with its notices kept (0BSD, MIT); never copy Sideband's (CC BY-NC-SA) or LXST's (CC
+  BY-NC-ND). Speak the protocols: LXMF fields as defined by LXMF, Sideband's telemetry format, Nomad
   Network's page and file requests, LXST through the LXST package itself. Sideband, MeshChat, MeshChatX, Nomad
   Network and lxmd must all see a MeshFu node as one of their own.
 - Never break the Reticulum default: an interface set up in MeshFu is an ordinary Reticulum interface; the
@@ -123,9 +181,7 @@ standalone engine can later be adopted by a MeshFu: MeshFu connects to its API i
   (`ble-reticulum`), where the server has Bluetooth; Modem73 (Reticulum through any HF, VHF or UHF radio with a
   sound card interface, using MeshFu's rig control from Hamlib when it is there); RNS over HTTP, for places where
   only web traffic gets through.
-- **Flash and set up RNodes** from the page, fully offline: install or update RNode firmware on a supported LoRa
-  board (as `rnodeconf` and the flashers in Sideband and MeshChatX do), then add it as an interface in one step.
-  It sits beside MeshFu's other flashers (Pocket, handhelds).
+- **Provision RNodes** from the page (see "RNode provisioning" above); flashing firmware stays outside MeshFu.
 - **Presets**: "Join the public testnet", "My local network", "LoRa with my RNode (US 915)", "Connect to my
   RadioHead", "Run a hub for others" (TCP server with transport on), "Over I2P".
 - **Finding things**: list serial ports and RNodes found on USB, RadioHeads found on the local network, and
@@ -236,18 +292,17 @@ standalone engine can later be adopted by a MeshFu: MeshFu connects to its API i
 
 ## Phases
 
-1. **Engine core**: own Reticulum instance, interfaces by API with presets (TCP, AutoInterface, UDP, RNode,
-   KISS), identities, LXMF messaging with delivery states and resend, replies and reactions, the driver in
-   MeshFu switched to the engine. *Ends when MeshFu talks to Sideband and MeshChat over the local network, the
-   internet and LoRa, with no config file edited.*
-2. **Store and forward, discovery, rooms**: propagation use and hosting, peers list, identities and QR cards,
-   stamps and tickets, paper messages, blocking, RRC rooms (join and host).
+1. **Engine core from MeshChatX's backend**: own Reticulum instance, interfaces by API with presets (TCP,
+   AutoInterface, UDP, RNode, KISS), RNode provisioning, identities, LXMF messaging with delivery states and
+   resend, replies and reactions, the plugin host, the driver in MeshFu switched to the engine. *Ends when MeshFu
+   talks to Sideband and MeshChat over the local network, the internet and LoRa, with no config file edited.*
+2. **Core completed, first plugins**: peers list, identities and QR cards, stamps and tickets, paper messages,
+   blocking (core); Propagation node and Rooms (plugins).
 3. **Rich messages and the map**: images, files, voice notes, Sideband telemetry and location on the map,
    groups, bridges, "reach a person".
-4. **Pages and tools**: Nomad Network browsing and hosting with a Micron editor, ZIM libraries, file sync, network
-   tools, `rncp`, remote commands, bots, bulletin boards, monitoring, RNode flashing, I2P, Bluetooth LE, Modem73,
-   RNS over HTTP and the rest of the interfaces.
-5. **Voice**: LXST calls and push-to-talk, as an optional add-on.
+4. **Plugins**: Pages, Page hosting, Libraries, File sync, Network tools, Remote administration, Bots, Bulletin
+   board, Monitoring, More interfaces, HF and sound-card modems.
+5. **Voice plugins**: Voice (LXST calls and push-to-talk) and Voice rooms, installed separately.
 6. **Standalone**: `meshfu-rns` with its own page, container and RadioHead role, settings export and adoption by
    MeshFu.
 
@@ -255,7 +310,7 @@ MeshFu 1.0 is phases 1 to 4; voice and the standalone form follow as they are re
 
 ## Decisions to make
 
-0. **Build the engine, or start from MeshChatX.** MeshChatX already does much of this plan in the same shape (a
+0. **Decided 2026-12-07: start from MeshChatX** (option b below). **Build the engine, or start from MeshChatX.** MeshChatX already does much of this plan in the same shape (a
    Python backend with a web page), and its 0BSD and MIT licenses allow MeshFu to reuse its code. Its own
    maintenance ends in 2028, so MeshFu would own whatever it takes. Options: (a) write the engine fresh, reading
    MeshChatX for guidance; (b) start the engine from MeshChatX's backend and keep its compatible behavior;
