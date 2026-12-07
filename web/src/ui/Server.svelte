@@ -8,6 +8,43 @@
   const stamp = (t: number) => { const x = new Date(t * 1000); return dateText(x) + ' ' + timeText(x) }
 
   let { part }: { part: 'server' | 'upkeep' | 'data' } = $props()
+  // instance settings: one YAML file to carry this server's whole configuration to another (services/instance.py)
+  let phraseOut = $state(''), phraseIn = $state(''), instText = $state(''), instName = $state(''), instPreview: any = $state(null), instConfirm = $state(''), instBusy = $state('')
+  async function exportInstance() {
+    if (phraseOut && phraseOut.length < 10) { say('Choose a passphrase of at least 10 characters, or none.'); return }
+    instBusy = 'export'
+    try {
+      const r = await fetch('/api/instance/export', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ passphrase: phraseOut }) })
+      if (!r.ok) { say((await r.json().catch(() => ({}))).detail || 'The export did not work.'); return }
+      const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob())
+      a.download = (r.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'meshfu-instance.yaml'; a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000)
+      say(phraseOut ? 'Exported, with the secrets encrypted by your passphrase.' : 'Exported without secrets.')
+    } finally { instBusy = '' }
+  }
+  async function pickInstance(e: Event) {
+    const f = (e.currentTarget as HTMLInputElement).files?.[0]; if (!f) return
+    instText = await f.text(); instName = f.name; instPreview = null; instConfirm = ''
+    // a file with encrypted secrets is checked once its passphrase is given
+    if (/^secrets:\s*\n\s+kdf:/m.test(instText) && !phraseIn) { say('This file holds encrypted secrets: type its passphrase, then press Check.'); return }
+    await previewInstance()
+  }
+  async function previewInstance() {
+    instPreview = await attempt(() => api('/api/instance/preview', 'POST', { yaml: instText, passphrase: phraseIn }))
+  }
+  async function importInstance() {
+    instBusy = 'import'
+    const out = await attempt(() => api('/api/instance/import', 'POST', { yaml: instText, passphrase: phraseIn, confirm: instConfirm.trim() }))
+    if (!out) { instBusy = ''; return }
+    say('Imported. MeshFu is restarting with the imported settings…')
+    instBusy = 'restart'
+    await new Promise((r) => setTimeout(r, 3000))
+    for (let i = 0; i < 60; i++) {
+      if (await fetch('/api/config').then((r) => r.ok).catch(() => false)) { location.reload(); return }
+      await new Promise((r) => setTimeout(r, 1000))
+    }
+    instBusy = ''; say('MeshFu has not come back yet. Reload the page in a little while.')
+  }
   let d: any = $state(null)                       // the settings as last read, edited in place and saved a section at a time
   const ADVERTS: Record<string, string> = { advert: 'Advert (zero hop)', advert_flood: 'Advert (flood)', announce: 'Announce' }
   const CLEARS: [string, string][] = [['messages', 'Messages'], ['nodes', 'Nodes, with their tracks and readings'], ['tracks', 'Movement tracks only'], ['readings', 'Telemetry readings only'],
@@ -259,6 +296,23 @@
       <p class="small soft">For a complete copy of this install, with keys and accounts, use Server backup on the Admin page.</p>
     </div>
     <div class="card">
+      <h3>Instance settings</h3>
+      <p class="small soft">This server's whole configuration as one YAML file: radios and their options, accounts and roles, plugins, hooks, bridges, scheduled messages, people, the channel library, drawings, routes, your notes on nodes, Handheld radios lists and every setting. No messages, history, map files or pictures. Import it into another MeshFu and that server continues as this one was.</p>
+      <div class="row wrap"><input type="password" bind:value={phraseOut} placeholder="Passphrase for the secrets (optional)" autocomplete="new-password" style="width:18em" />
+        <button disabled={!!instBusy} onclick={exportInstance}>{instBusy === 'export' ? 'Exporting…' : 'Export instance settings'}</button></div>
+      <p class="small soft">With a passphrase (10 characters or more) the passwords, channel keys and other secrets go into the file encrypted with it; you need it again to import. Without one the file holds no secrets.</p>
+      <div class="row wrap" style="margin-top:0.6em"><label class="button filebtn">{instName ? 'Another file…' : 'Import instance settings…'}<input type="file" accept=".yaml,.yml,application/yaml,text/yaml" hidden onchange={pickInstance} /></label>
+        {#if instText}<input type="password" bind:value={phraseIn} placeholder="Its passphrase, if it has secrets" autocomplete="off" style="width:16em" /><button onclick={previewInstance}>Check</button>{/if}</div>
+      {#if instPreview}
+        <div class="small preview">
+          <p><strong translate="no">{instName}</strong>: exported {instPreview.exported} from MeshFu {instPreview.meshfu}, {instPreview.secrets ? 'with its secrets' : 'without secrets'}.</p>
+          <p>{instPreview.radios.length} radio{instPreview.radios.length === 1 ? '' : 's'} ({instPreview.radios.map((r: any) => r.label).join(', ') || 'none'}), {instPreview.counts.accounts} accounts, {instPreview.counts.plugins} plugin settings, {instPreview.counts.hooks} hooks, {instPreview.counts.bridges} bridges, {instPreview.counts.scheduled} scheduled messages, {instPreview.counts.routes} routes, {instPreview.node_notes} node notes, {instPreview.files.length} files, {instPreview.settings.length} groups of settings.</p>
+          <p class="bad">Importing replaces this server's settings, radios and accounts with these. Messages and history stay. A full backup of this server is taken first, and MeshFu restarts; everyone signs in again.{instPreview.secrets ? '' : ' The file has no secrets: accounts keep this server\'s password where the name exists here, others cannot sign in until a password is set, and other secrets must be entered again.'}</p>
+          <div class="row wrap"><input bind:value={instConfirm} placeholder="Type IMPORT" style="width:9em" /><button class="danger" disabled={instConfirm.trim() !== 'IMPORT' || !!instBusy} onclick={importInstance}>{instBusy === 'import' ? 'Importing…' : instBusy === 'restart' ? 'Restarting…' : 'Replace the settings and restart'}</button></div>
+        </div>
+      {/if}
+    </div>
+    <div class="card">
       <h3>Fault finding</h3>
       <p class="small soft">The snapshot holds versions, the state of each radio, row counts, these settings and the recent log. It holds no connection addresses, keys, passwords, names of people, messages or positions. The support bundle is the snapshot and the whole log in one zip. The log can name radios and nodes: read it before sending it to anyone.</p>
       <div class="row wrap"><a class="button" href="/api/upkeep/snapshot" download>Download debug snapshot</a><a class="button" href="/api/upkeep/bundle" download>Download support bundle</a></div>
@@ -278,6 +332,7 @@
 </div>
 
 <style>
+  .preview { border-left: 3px solid var(--line); padding: 0.2em 0.8em; margin-top: 0.6em; } .preview p { margin: 0.3em 0; }
   .page { flex: 1; overflow-y: auto; padding: 1em; display: flex; flex-direction: column; gap: 0.8em; max-width: 56em; }
   .line { padding: 0.35em 0; border-bottom: 1px solid var(--line); } .line button { padding: 0.15em 0.6em; }
   .wrap { flex-wrap: wrap; }

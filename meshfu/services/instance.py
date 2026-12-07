@@ -1,0 +1,218 @@
+"""Export an instance's settings to one YAML file, and import them into another MeshFu so it continues as it was.
+
+In the file: everything that is configured, not what was heard. Radios (with their options), the radio kinds that
+are on, accounts and roles, plugins (on or off, options, granted permissions, files installed here, what each
+account keeps in them), web hooks, bridges, scheduled messages, people, the channel library, drawings, saved routes,
+the notes kept about nodes (nickname, color, team, tags and the like), the Handheld radios lists and library blocks,
+the transceiver settings file, and every setting under Settings (server, map layers, TAK, weather, automation,
+public page, feeds and the rest).
+
+Not in it: messages, packets, positions, telemetry, incidents, games, bulletin posts, the audit log, sessions, map
+files, pictures, certificates, backups and other binary files.
+
+Secrets (account passwords, channel keys, hook secrets, broker and service passwords: everything this server keeps
+sealed) are never written in the clear. With a passphrase they go into the file's `secrets` section, encrypted with
+a key made from the passphrase (scrypt, then Fernet); in the rest of the file each one is a placeholder
+`{$secret: N}`. Without a passphrase the file has no secrets: an import then keeps the passwords of accounts that
+exist on the new server under the same name, and leaves other secrets empty, to be entered again.
+
+Import replaces the settings of this server with those in the file. Before it writes anything it takes a full
+backup of this install (core/backup.py) into data/instance-backups/; MeshFu then restarts so that every part starts
+from the imported settings.
+"""
+import base64, json, os, secrets as rnd, time
+
+import yaml
+
+FORMAT, VERSION = "meshfu-instance", 1
+VOLATILE_PREFS = {"advert_last", "glass_unreviewed", "home_picture", "dark"}   # moments, pictures and states, not settings
+TABLES = ("radios", "accounts", "plugins", "plugin_store", "hooks", "bridges", "scheduled", "people", "channel_lib", "drawings", "routes")
+JSON_COLUMNS = {("radios", "options"), ("hooks", "kinds"), ("routes", "stops"), ("routes", "line"), ("drawings", "geometry"), ("plugins", "granted")}
+NODE_NOTES = ("nickname", "color", "owned", "notes", "pin_lat", "pin_lon", "person_id", "icon", "team", "tags")
+SKIP_COLUMNS = {("hooks", "last_t"), ("hooks", "last_result"), ("scheduled", "last_t"), ("scheduled", "last_result")}
+
+
+class InstanceError(Exception):
+    pass
+
+
+def _key(passphrase, salt, n=2 ** 15, r=8, p=1):
+    from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+    return base64.urlsafe_b64encode(Scrypt(salt=salt, length=32, n=n, r=r, p=p).derive(passphrase.encode("utf-8")))
+
+
+def _rows(store, table):
+    cols = [c["name"] for c in store._all("PRAGMA table_info(%s)" % table)]
+    out = []
+    for r in store._all("SELECT * FROM %s" % table):
+        row = {}
+        for c in cols:
+            if (table, c) in SKIP_COLUMNS:
+                continue
+            v = r[c]
+            if (table, c) in JSON_COLUMNS and isinstance(v, str):
+                try:
+                    v = json.loads(v)
+                except ValueError:
+                    pass
+            row[c] = v
+        out.append(row)
+    return out
+
+
+class Instance:
+    def __init__(self, store, vault, data_dir, version):
+        self.store, self.vault, self.dir, self.version = store, vault, data_dir, version
+
+    # ---- export ---------------------------------------------------------------------------------
+    def export(self, passphrase=None):
+        found = []                                       # the secrets, in the order their placeholders number them
+
+        def hide(v):
+            if isinstance(v, str) and v.startswith(self.vault.MARK):
+                found.append(self.vault.open(v))
+                return {"$secret": len(found) - 1}
+            if isinstance(v, dict):
+                return {k: hide(x) for k, x in v.items()}
+            if isinstance(v, list):
+                return [hide(x) for x in v]
+            return v
+
+        doc = {"format": FORMAT, "version": VERSION, "meshfu": self.version, "exported": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        prefs = {}
+        for r in self.store._all("SELECT key, value FROM prefs"):
+            if r["key"] in VOLATILE_PREFS:
+                continue
+            try:
+                prefs[r["key"]] = json.loads(r["value"])
+            except (TypeError, ValueError):
+                prefs[r["key"]] = r["value"]
+        doc["settings"] = hide(prefs)
+        tables = {}
+        for t in TABLES:
+            rows = _rows(self.store, t)
+            if t == "accounts":
+                for row in rows:
+                    found.append(row.pop("pw") or "")
+                    row["pw"] = {"$secret": len(found) - 1}
+            tables[t] = hide(rows)
+        doc["tables"] = tables
+        cols = ", ".join(("radio_id", "node_id", "long_name", "short_name") + NODE_NOTES)
+        notes = [dict(r) for r in self.store._all("SELECT %s FROM nodes" % cols)]
+        doc["node_notes"] = [n for n in notes if any(n.get(k) not in (None, "", 0) for k in NODE_NOTES)]
+        doc["files"] = self._files()
+        if passphrase:
+            salt = rnd.token_bytes(16)
+            from cryptography.fernet import Fernet
+            doc["secrets"] = {"kdf": "scrypt", "n": 2 ** 15, "r": 8, "p": 1, "salt": base64.b64encode(salt).decode(),
+                              "data": Fernet(_key(passphrase, salt)).encrypt(json.dumps(found).encode()).decode()}
+        else:
+            doc["secrets"] = None
+        head = ("# MeshFu instance settings. Import it under Settings, Server, Import instance.\n"
+                "# Secrets are %s.\n" % ("encrypted with the passphrase chosen at export" if passphrase else "NOT included (no passphrase was given)"))
+        return head + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=120)
+
+    def _files(self):
+        """Text files that are settings: plugins installed here, the transceiver file, the Handheld radios lists and library."""
+        out = {}
+        wanted = [("plugins", lambda n: n.endswith(".html")), ("handhelds/lists", lambda n: n.endswith(".csv") or n == "index.json"),
+                  ("handhelds", lambda n: n == "library.json"), ("", lambda n: n == "sticks.json")]
+        for folder, ok in wanted:
+            base = os.path.join(self.dir, folder) if folder else self.dir
+            if not os.path.isdir(base):
+                continue
+            for n in sorted(os.listdir(base)):
+                p = os.path.join(base, n)
+                if os.path.isfile(p) and ok(n) and os.path.getsize(p) < 2_000_000:
+                    try:
+                        out[(folder + "/" if folder else "") + n] = open(p, encoding="utf-8").read()
+                    except UnicodeDecodeError:
+                        pass
+        return out
+
+    # ---- import ---------------------------------------------------------------------------------
+    def read(self, text, passphrase=None):
+        """Parse and check a file; returns (doc, secrets list or None)."""
+        try:
+            doc = yaml.safe_load(text)
+        except yaml.YAMLError as e:
+            raise InstanceError("This is not a YAML file MeshFu can read: %s" % str(e).split("\n")[0])
+        if not isinstance(doc, dict) or doc.get("format") != FORMAT:
+            raise InstanceError("This is not a MeshFu instance file.")
+        if int(doc.get("version") or 0) > VERSION:
+            raise InstanceError("This file was made by a newer MeshFu (format %s); update this server first." % doc.get("version"))
+        found = None
+        sec = doc.get("secrets")
+        if sec:
+            if not passphrase:
+                raise InstanceError("This file's secrets are encrypted: give the passphrase used when it was exported.")
+            from cryptography.fernet import Fernet, InvalidToken
+            try:
+                key = _key(passphrase, base64.b64decode(sec["salt"]), int(sec["n"]), int(sec["r"]), int(sec["p"]))
+                found = json.loads(Fernet(key).decrypt(sec["data"].encode()))
+            except (InvalidToken, KeyError, ValueError, TypeError):
+                raise InstanceError("The passphrase does not open this file's secrets.")
+        return doc, found
+
+    def preview(self, text, passphrase=None):
+        doc, found = self.read(text, passphrase)
+        t = doc.get("tables") or {}
+        return {"meshfu": doc.get("meshfu"), "exported": doc.get("exported"), "secrets": found is not None,
+                "radios": [{"id": r.get("id"), "label": r.get("label"), "protocol": r.get("protocol")} for r in t.get("radios") or []],
+                "counts": {k: len(t.get(k) or []) for k in TABLES}, "settings": sorted((doc.get("settings") or {}).keys()),
+                "node_notes": len(doc.get("node_notes") or []), "files": sorted((doc.get("files") or {}).keys())}
+
+    def apply(self, text, passphrase=None):
+        """Replace this server's settings with the file's. The caller stops the radios before and restarts after."""
+        doc, found = self.read(text, passphrase)
+        keep_pw = {r["name"]: r["pw"] for r in self.store._all("SELECT name, pw FROM accounts")}
+
+        def fill(v, sealed=True):
+            if isinstance(v, dict) and set(v) == {"$secret"}:
+                plain = found[int(v["$secret"])] if found is not None else ""
+                return self.vault.seal(plain) if sealed else plain
+            if isinstance(v, dict):
+                return {k: fill(x, sealed) for k, x in v.items()}
+            if isinstance(v, list):
+                return [fill(x, sealed) for x in v]
+            return v
+
+        s = self.store
+        s._run("DELETE FROM prefs WHERE key NOT IN (%s)" % ",".join("?" * len(VOLATILE_PREFS)), tuple(VOLATILE_PREFS))
+        for k, v in fill(doc.get("settings") or {}).items():
+            s.set_pref(k, v)
+        tables = doc.get("tables") or {}
+        for t in TABLES:
+            if t not in tables:
+                continue
+            have = {c["name"] for c in s._all("PRAGMA table_info(%s)" % t)}
+            s._run("DELETE FROM %s" % t)
+            if t == "accounts":
+                s._run("DELETE FROM sessions")
+            for row in tables[t] or []:
+                row = dict(row)
+                if t == "accounts":
+                    pw = fill(row.get("pw"), sealed=False)
+                    row["pw"] = pw or keep_pw.get(row.get("name")) or ""
+                row = {k: fill(v) for k, v in row.items() if k in have}
+                for (tt, c) in JSON_COLUMNS:
+                    if tt == t and c in row and not isinstance(row[c], str) and row[c] is not None:
+                        row[c] = json.dumps(row[c])
+                cols = list(row)
+                s._run("INSERT INTO %s (%s) VALUES (%s)" % (t, ",".join(cols), ",".join("?" * len(cols))), tuple(row[c] for c in cols))
+        for n in doc.get("node_notes") or []:
+            s._run("INSERT OR IGNORE INTO nodes (radio_id, node_id, long_name, short_name) VALUES (?,?,?,?)",
+                   (n["radio_id"], n["node_id"], n.get("long_name"), n.get("short_name")))
+            sets = [k for k in NODE_NOTES if k in n]
+            s._run("UPDATE nodes SET %s WHERE radio_id=? AND node_id=?" % ",".join("%s=?" % k for k in sets),
+                   tuple(n[k] for k in sets) + (n["radio_id"], n["node_id"]))
+        for rel, body in (doc.get("files") or {}).items():
+            path = os.path.normpath(os.path.join(self.dir, rel))
+            if not path.startswith(os.path.normpath(self.dir) + os.sep) or ".." in rel.split("/"):
+                continue
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path + ".new", "w", encoding="utf-8") as f:
+                f.write(body)
+            os.replace(path + ".new", path)
+        return {"radios": len(tables.get("radios") or []), "accounts": len(tables.get("accounts") or []),
+                "settings": len(doc.get("settings") or {}), "secrets": found is not None}

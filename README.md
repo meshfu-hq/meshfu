@@ -49,6 +49,8 @@ On Linux, or inside WSL 2 on Windows, with Docker:
 Then open `https://<this machine>:8200/` and make the first administrator. Everything MeshFu keeps is in one folder;
 moving to another machine means copying that folder. `docs/CONTAINER.md` has the details, including what the
 container is given and a narrower setup.
+To carry only the settings (radios, accounts, plugins, hooks and the rest, without the history), use **Export
+instance settings** under Settings, Data: one YAML file, with the secrets encrypted by a passphrase you choose.
 
 To run from source without a container: Python 3.11 or later, `pip install ".[meshtastic]"`, build the page
 (`cd web && npm ci && npx vite build`), then `meshfu`. Settings are environment variables (`meshfu/config.py`).

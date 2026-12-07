@@ -5,7 +5,7 @@ tokens, roles, live events, examples) is in [API.md](API.md).
 
 **Role** is the least an account needs: `viewer` < `operator` < `admin`; `none` means no sign-in. **Plugin**: the
 route answers 404 while that plugin is switched off. A description in italics is the handler's name: that route
-has no written description yet. 394 routes.
+has no written description yet. 397 routes.
 
 ## accounts
 
@@ -255,6 +255,14 @@ has no written description yet. 394 routes.
 | PUT | `/api/installer/official/file` | admin |  | The release file the person downloaded from tak.gov in their own browser, handed over as the body of the request. |
 | POST | `/api/installer/opentakserver` | admin |  | _installer ots_ |
 | DELETE | `/api/installer/opentakserver` | admin |  | _installer ots remove_ |
+
+## instance
+
+| Method | Path | Role | Plugin | What it does |
+|---|---|---|---|---|
+| POST | `/api/instance/export` | admin |  | This server's settings as one YAML file (no messages, history or binary files). With a passphrase the secrets are in it, encrypted with that passphrase; without one there are none. |
+| POST | `/api/instance/import` | admin |  | Replace this server's settings with an instance file's, then restart: {yaml, passphrase, confirm: "IMPORT"}. A full backup of this install is taken first (data/instance-backups/). |
+| POST | `/api/instance/preview` | admin |  | What an instance file holds, without changing anything: {yaml, passphrase}. |
 
 ## irc
 

@@ -1,0 +1,119 @@
+"""Export an instance's settings and import them into a fresh server, which then continues as the first was."""
+import base64, os, time
+
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+
+from meshfu.api.app import create_app
+from meshfu.config import Config
+
+H = {"Authorization": "Bearer tok"}
+KEY = base64.b64encode(bytes(range(32))).decode()
+HOOK_SECRET, PHRASE = "hook-secret-xyz-123", "correct horse battery staple"
+PLUGIN = "<!-- name: Hello -->\n<!-- needs: nodes -->\n<!-- option: greet | Greeting | text | hi -->\n<p>hello</p>\n"
+
+
+def server(tmp_path, name):
+    d = tmp_path / name
+    d.mkdir()
+    c = TestClient(create_app(Config(data_dir=str(d), demo=True, token="tok")))
+    c.__enter__()
+    c.app.state.restart = lambda: None              # a test server does not restart itself
+    return c
+
+
+def wait(fn, seconds=10):
+    end = time.time() + seconds
+    while time.time() < end:
+        if fn():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+@pytest.fixture
+def a(tmp_path):
+    c = server(tmp_path, "a")
+    c.post("/api/kinds/demo", json={}, headers=H)
+    c.post("/api/radios", json={"protocol": "demo", "conn": "demo:", "label": "Ridge relay"}, headers=H)
+    c.post("/api/accounts", json={"name": "vic", "role": "operator", "password": "vic password 1"}, headers=H)
+    assert c.post("/api/hooks", json={"url": "http://127.0.0.1:9/x", "kinds": ["message"], "secret": HOOK_SECRET}, headers=H).status_code == 200
+    c.post("/api/library", json={"name": "Family", "key_b64": KEY}, headers=H)
+    c.post("/api/plugins", json={"id": "hello", "code": PLUGIN}, headers=H)
+    c.put("/api/plugins/hello", json={"enabled": True}, headers=H)
+    c.put("/api/plugins/hello/options", json={"greet": "howdy"}, headers=H)
+    assert wait(lambda: c.get("/api/radios/dm1/nodes", headers=H).json())
+    node = c.get("/api/radios/dm1/nodes", headers=H).json()[0]["node_id"]
+    assert c.patch("/api/radios/dm1/nodes/%s" % node, json={"nickname": "Uncle Bob", "team": True}, headers=H).status_code == 200
+    c.put("/api/plugins/handhelds", json={"enabled": True}, headers=H)
+    c.post("/api/handhelds/lists", json={"name": "Plan", "csv": "Location,Frequency,Name\n0,146.52,CALL\n"}, headers=H)
+    c.node = node
+    yield c
+    c.__exit__(None, None, None)
+
+
+def test_export_with_passphrase_and_import_into_a_fresh_server(a, tmp_path):
+    r = a.post("/api/instance/export", json={"passphrase": PHRASE}, headers=H)
+    assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
+    text = r.text
+    for secret in (HOOK_SECRET, KEY, "enc:"):
+        assert secret not in text, secret                                           # nothing secret in the clear
+    doc = yaml.safe_load(text)
+    assert doc["format"] == "meshfu-instance" and doc["secrets"]["kdf"] == "scrypt"
+    assert [r["id"] for r in doc["tables"]["radios"]] == ["dm1"] and doc["files"]["plugins/hello.html"] == PLUGIN
+
+    b = server(tmp_path, "b")
+    try:
+        assert b.post("/api/instance/preview", json={"yaml": text, "passphrase": "wrong passphrase!"}, headers=H).status_code == 400
+        assert b.post("/api/instance/import", json={"yaml": text, "passphrase": PHRASE}, headers=H).status_code == 400   # not confirmed
+        p = b.post("/api/instance/preview", json={"yaml": text, "passphrase": PHRASE}, headers=H).json()
+        assert p["secrets"] and p["counts"]["radios"] == 1 and p["counts"]["accounts"] == 1 and p["node_notes"] == 1
+        restarted = []
+        b.app.state.restart = lambda: restarted.append(True)
+        out = b.post("/api/instance/import", json={"yaml": text, "passphrase": PHRASE, "confirm": "IMPORT"}, headers=H).json()
+        assert out["restarting"] and out["backup"].startswith("before-import-") and wait(lambda: restarted)
+        assert os.path.exists(os.path.join(str(tmp_path / "b"), "instance-backups", out["backup"]))
+        st = b.app.state
+        # what a restart reads from the database and the data folder is all there
+        row = st.store._one("SELECT * FROM radios WHERE id='dm1'")
+        assert row["label"] == "Ridge relay" and row["protocol"] == "demo"
+        assert st.store._one("SELECT pw FROM accounts WHERE name='vic'")["pw"]
+        hook = st.store._one("SELECT secret FROM hooks")
+        lib = st.store._one("SELECT key_b64 FROM channel_lib")
+        from meshfu.core.secrets import Vault
+        v = Vault(os.path.join(str(tmp_path / "b"), "secret.key"))
+        assert v.open(hook["secret"]) == HOOK_SECRET and v.open(lib["key_b64"]) == KEY     # sealed again with B's own key
+        assert st.store._one("SELECT enabled FROM plugins WHERE id='hello'")["enabled"]
+        assert os.path.isfile(os.path.join(str(tmp_path / "b"), "plugins", "hello.html"))
+        note = st.store._one("SELECT nickname, team, tags FROM nodes WHERE node_id=?", (a.node,))
+        assert note == a.app.state.store._one("SELECT nickname, team, tags FROM nodes WHERE node_id=?", (a.node,)) and note["nickname"] == "Uncle Bob"
+        assert os.path.isfile(os.path.join(str(tmp_path / "b"), "handhelds", "lists", "index.json"))
+        # the imported account signs in with its old password on the new server
+        assert b.post("/api/login", json={"name": "vic", "password": "vic password 1"}).status_code == 200
+    finally:
+        b.__exit__(None, None, None)
+
+
+def test_export_without_passphrase_has_no_secrets(a, tmp_path):
+    text = a.post("/api/instance/export", json={}, headers=H).text
+    doc = yaml.safe_load(text)
+    assert doc["secrets"] is None and HOOK_SECRET not in text and KEY not in text and "$secret" in text
+    assert "NOT included" in text.splitlines()[1]
+    assert a.post("/api/instance/export", json={"passphrase": "short"}, headers=H).status_code == 400
+    b = server(tmp_path, "c")
+    try:
+        b.post("/api/accounts", json={"name": "vic", "role": "viewer", "password": "kept on c 123"}, headers=H)
+        b.app.state.restart = lambda: None
+        assert b.post("/api/instance/import", json={"yaml": text, "confirm": "IMPORT"}, headers=H).status_code == 200
+        acc = b.app.state.store._one("SELECT role FROM accounts WHERE name='vic'")
+        assert acc["role"] == "operator"                                             # the file's role
+        assert b.post("/api/login", json={"name": "vic", "password": "kept on c 123"}).status_code == 200   # this server's password kept
+        assert b.app.state.store._one("SELECT secret FROM hooks")["secret"] in ("", None)   # secrets left empty
+    finally:
+        b.__exit__(None, None, None)
+
+
+def test_not_an_instance_file(a):
+    for bad in ("just: some yaml\n", "{{{ not yaml", "format: meshfu-instance\nversion: 99\n"):
+        assert a.post("/api/instance/preview", json={"yaml": bad}, headers=H).status_code == 400

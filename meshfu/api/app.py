@@ -1,6 +1,6 @@
 """The web API. Paths, row shapes and event names follow Multimesh's docs/API.md (version 1) wherever they can;
 what is new here is marked NEW in docs/API.md of this repository."""
-import asyncio, json, os, re, time
+import asyncio, json, os, re, sys, time
 from collections import deque
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
@@ -2256,6 +2256,58 @@ def create_app(cfg, host_options=None):
     from ..services.takadmin import TakAdmin, TakAdminError
     takadmin = TakAdmin(store, cfg.data_dir, vault)
     app.state.takadmin = takadmin
+
+    # ---- export and import of the whole instance's settings (services/instance.py)
+    from ..services.instance import Instance, InstanceError
+    instance = Instance(store, vault, cfg.data_dir if cfg.db_path != ":memory:" else "", __version__)
+    app.state.restart = lambda: os.execv(sys.executable, [sys.executable] + sys.argv)      # tests replace it
+
+    @app.post("/api/instance/export")
+    def instance_export(body: dict = Body(...), who=admin):
+        """This server's settings as one YAML file (no messages, history or binary files). With a passphrase the
+        secrets are in it, encrypted with that passphrase; without one there are none."""
+        phrase = str(body.get("passphrase") or "")
+        if phrase and len(phrase) < 10:
+            raise HTTPException(400, "Choose a passphrase of at least 10 characters.")
+        text = instance.export(phrase or None)
+        store.audit(who["name"], "instance exported", "with secrets" if phrase else "without secrets")
+        name = "meshfu-instance-%s.yaml" % time.strftime("%Y-%m-%d")
+        return Response(text, media_type="application/yaml; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="%s"' % name})
+
+    @app.post("/api/instance/preview")
+    def instance_preview(body: dict = Body(...), who=admin):
+        """What an instance file holds, without changing anything: {yaml, passphrase}."""
+        try:
+            return instance.preview(str(body.get("yaml") or ""), str(body.get("passphrase") or "") or None)
+        except InstanceError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/instance/import")
+    async def instance_import(body: dict = Body(...), who=admin):
+        """Replace this server's settings with an instance file's, then restart: {yaml, passphrase, confirm: "IMPORT"}.
+        A full backup of this install is taken first (data/instance-backups/)."""
+        if body.get("confirm") != "IMPORT":
+            raise HTTPException(400, "Type IMPORT to confirm: this server's settings are replaced.")
+        text, phrase = str(body.get("yaml") or ""), str(body.get("passphrase") or "") or None
+        try:
+            instance.read(text, phrase)
+        except InstanceError as e:
+            raise HTTPException(400, str(e))
+        if not instance.dir:
+            raise HTTPException(400, "This server keeps nothing on disk.")
+        folder = os.path.join(cfg.data_dir, "instance-backups")
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        backup_path = os.path.join(folder, "before-import-%s.tar.gz" % time.strftime("%Y%m%d-%H%M%S"))
+        await asyncio.get_running_loop().run_in_executor(None, install_backup.make, cfg, backup_path)
+        store.audit(who["name"], "instance imported", os.path.basename(backup_path))
+        await host.close()                                   # no radio keeps running with the old settings
+        host.radios.clear()
+        try:
+            out = instance.apply(text, phrase)
+        except InstanceError as e:
+            raise HTTPException(400, str(e))
+        asyncio.get_running_loop().call_later(1.5, app.state.restart)   # after this answer has gone out
+        return dict(out, backup=os.path.basename(backup_path), restarting=True)
 
     # ---- the Handheld radios plugin (services/handhelds.py): CHIRP CSV channel lists, programmed into analog handhelds through CHIRP
     from ..services.handhelds import Handhelds, HandheldError
