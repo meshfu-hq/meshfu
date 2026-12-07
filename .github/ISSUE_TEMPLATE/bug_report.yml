@@ -1,0 +1,17 @@
+name: Report a bug
+description: Something in MeshFu, Pocket or RadioHead does not work as it should.
+title: "Bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        In MeshFu, the 🐞 button makes a report with the details that help (versions, the radios' states, the
+        server log), with keys, passwords and positions removed. Press **Copy for GitHub** there and paste it below.
+  - type: textarea
+    id: report
+    attributes:
+      label: The report
+      description: What went wrong, what you did just before, and what you expected.
+    validations:
+      required: true

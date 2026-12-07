@@ -30,6 +30,25 @@ installing and removing are recorded in the audit log.
 
 A file is at most 256 KB.
 
+## Your first plugin, step by step
+
+1. **Write one HTML file** with the header lines below and your script. Plain JavaScript runs as it is: there is
+   nothing to build. Start from the small example below, or from the larger one in
+   [`examples/checkin.html`](examples/checkin.html).
+2. **Install it.** Sign in as an administrator, open the Plugin manager (in the sidebar), and under
+   **Install a plugin** pick your file and press **Install**. Its file name becomes its ID: up to 24 letters, digits, `-` or `_`,
+   then `.html`. A script can do the same with `POST /api/plugins` and `{"id": "...", "code": "..."}` (see
+   [API.md](API.md)).
+3. **Enable it.** It starts disabled; enabling it shows the permissions it asks for. It then appears in the
+   sidebar for everyone allowed to use it.
+4. **Try it without radios.** A server started with `MESHFU_DEMO=1` offers a demo network (pretend nodes and
+   messages) under Radios, which a plugin sees like any other radio. One click removes it again.
+5. **Change and reinstall.** Installing a file with the same ID replaces it; reopen the pane to run the new copy.
+   The browser's developer tools show the plugin's console messages and errors (the plugin is the frame inside
+   the page).
+6. **Share it.** A plugin is one file: send it, put it in a repository, or offer it for MeshFu itself with a pull
+   request that adds it to `meshfu/plugins/` (then it ships with MeshFu and starts enabled).
+
 ## What a plugin looks like
 
 ```html
@@ -87,6 +106,9 @@ event fires when they change.
 | `places` | look up place names stored on the server (no internet lookup) |
 | `map` | draw its own shapes on the main map |
 
+Two more words, `maps` and `internet`, appear in the Plugin manager for built-in plugins only (route planning and
+printing, and the few built-in parts that reach the internet). A file plugin has no calls that use them.
+
 A request for a permission the plugin did not list is refused. A plugin never gets more than the signed-in account may do: a
 read-only account cannot send through a plugin either.
 
@@ -112,6 +134,8 @@ Every function returns a promise, except `on`, `distance` and `bearing`.
 |---|---|---|
 | `meshfu.api` | | `1` |
 | `meshfu.lang`, `meshfu.units` | | the person's language (for example `en-US`) and units (`imperial` or `metric`), as plain values |
+| `meshfu.zone` | | the time zone the person chose (for example `America/Denver`), or empty for the browser's own |
+| `theme()` | | `{name, vars}`: the current theme and its colors (the same as the `theme` event) |
 | `who()` | | `{name, role}` of the signed-in account |
 | `radios()` | nodes | `[{id, name, kind, connected, me}]` |
 | `nodes()` | nodes | every node, see below |
@@ -144,7 +168,8 @@ A **node** is `{radio, id, name, short, mine, lat, lon, alt, exact, heard, snr, 
 coarsely; `heard` is seconds since 1970; `mine` marks the server's own radios.
 
 **Events** for `on`: `node` (needs nodes; a node as above), `location` (needs location; as `here()`),
-`message` (needs messages), `packet` (needs packets), `theme` (the colors changed).
+`message` (needs messages), `packet` (needs packets), `theme` (the colors changed), `options` (an administrator
+changed the plugin's options; read them again with `options()`).
 
 ## Looks
 
@@ -152,3 +177,25 @@ The frame is given the page's colors as CSS variables, and they follow the theme
 `--bg`, `--panel`, `--ink`, `--soft`, `--line`, `--accent`, `--bad`, `--ok`. Buttons, inputs and tables are
 styled already. Ready classes: `card`, `row`, `grow`, `soft`, `small`, `big`, `bad`, `ok`, `primary` (button).
 A plugin that draws on a canvas should draw again on the `theme` event.
+
+## A larger example
+
+[`examples/checkin.html`](examples/checkin.html) is a complete plugin of about 60 lines: it lists the nodes heard
+in the last few hours and sends a check-in message to a channel with one click. It shows options (one of them
+`quick`), `meshfu.store` for the time of the last check-in, `nodeLink` and `clock`, live `node` events, and
+`send` with its error handling. It is tested against the demo network.
+
+## Built-in plugins (for contributors)
+
+A feature that needs the server (a radio, a file on disk, a background job) is a built-in plugin instead of a file.
+It is part of MeshFu's source and is switched on and off like any other plugin:
+
+- an entry in `BUILT` in `meshfu/services/plugins.py` (name, icon, permissions, whether a new install starts with it
+  on, an `about` line, and optional settings);
+- its server part as a service in `meshfu/services/`, with its routes in `meshfu/api/app.py` under one prefix that
+  is listed in `PARTS`, so that every route answers 404 while the plugin is off;
+- its pane as a Svelte component in `web/src/ui/`, shown by `App.svelte` for the tab `plugin:<id>`;
+- tests in `tests/` (`tests/test_handhelds.py` and `tests/test_provision.py` are good models).
+
+Work that can stall (a radio, a slow device, outside code) runs in a separate process, as the Handheld radios
+plugin runs CHIRP, so that it can never hang the server.

@@ -1,0 +1,36 @@
+name: Suggest a feature
+description: An idea for MeshFu, MeshFu Pocket, MeshFu RadioHead, a plugin or the website.
+title: "Idea: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: project
+    attributes:
+      label: Which part is it about?
+      options:
+        - MeshFu
+        - A MeshFu plugin
+        - Handheld radios (CHIRP)
+        - MeshFu Pocket
+        - MeshFu RadioHead
+        - The website
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to do that you can't today?
+      description: The situation and what gets in the way. This helps more than a solution alone.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How you picture it working. Sketches and examples welcome.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Filled in when you come from MeshFu's "Suggest a feature" button.

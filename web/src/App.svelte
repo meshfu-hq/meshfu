@@ -37,6 +37,7 @@
   import Provision from './ui/Provision.svelte'
   import Handhelds from './ui/Handhelds.svelte'
   import BugReport from './ui/BugReport.svelte'
+  import FeatureIdea from './ui/FeatureIdea.svelte'
   import TakInstall from './ui/TakInstall.svelte'
   import RadioBar from './ui/RadioBar.svelte'
   import Plugins from './ui/Plugins.svelte'
@@ -146,7 +147,7 @@
         <option value="off">🔕 No alerts</option><option value="private">🔔 Direct and private</option><option value="all">🔔 All messages</option>
       </select>
       <button class="plain" onclick={() => (prefs.theme = look.theme === 'light' || look.theme === 'contrast' ? 'dark' : 'light')} title={t('Switch between light and dark')} aria-label={t('Switch between light and dark')}>{look.theme === 'light' || look.theme === 'contrast' ? '🌙' : '☀️'}</button>
-      <button class="plain" onclick={() => (app.showBug = true)} title="Report a bug" aria-label="Report a bug">🐞</button>
+      <button class="plain" onclick={() => (app.showIdea = true)} title="Suggest a feature" aria-label="Suggest a feature">💡</button><button class="plain" onclick={() => (app.showBug = true)} title="Report a bug" aria-label="Report a bug">🐞</button>
       <span class="who small">{app.me.name} · {app.me.role}</span>
       <button class="plain" onclick={signOut} title="Sign out" aria-label="Sign out"><span class="word">{t('Sign out')}</span><span class="ico" aria-hidden="true">⏻</span></button>
     </header>
@@ -215,6 +216,7 @@
     {#if app.nodeBox}<NodeBox />{/if}
     {#if app.showLocation}<LocationBox />{/if}
     {#if app.showBug}<BugReport />{/if}
+    {#if app.showIdea}<FeatureIdea />{/if}
     {#if app.notice}<div class="toast" role="status">{app.notice}</div>{/if}
   </div>
 {/if}

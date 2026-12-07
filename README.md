@@ -28,6 +28,16 @@ can open. It works with no internet connection.
 - **Resources:** a dashboard of what MeshFu, each radio and each managed server costs the machine.
 - **Go dark:** one switch that stops every transmitter MeshFu controls and every request to the outside.
 
+## Documentation
+
+- [Plugin guide](docs/PLUGINS.md): write your own plugin in one HTML file.
+- [API guide](docs/API.md) and [API reference](docs/API-REFERENCE.md): talk to MeshFu from scripts and other programs.
+- [Running in a container](docs/CONTAINER.md) and the [design](docs/DESIGN.md).
+- [Roadmap](ROADMAP.md): what comes next.
+
+Ideas and faults: **💡 Suggest a feature** and **🐞 Report a bug** in MeshFu, or the
+[issues](https://github.com/arugulax/meshfu/issues/new/choose) here.
+
 ## Install
 
 On Linux, or inside WSL 2 on Windows, with Docker:

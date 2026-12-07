@@ -89,7 +89,7 @@
       <div><h3>Go dark</h3><p>One switch stops every transmitter MeshFu controls and every request to the outside, and says which radios it could not silence.</p></div>
       <div><h3>In your language</h3><p>The page ships in English with Spanish and French language packs. Incoming messages can be translated on the server, with no outside service.</p></div>
       <div><h3>Resources in view</h3><p>A dashboard shows how much processor time and memory MeshFu, each radio and each TAK, voice or video server use.</p></div>
-      <div><h3>Plugins</h3><p>Most of what follows is a plugin you switch on or off. You can write your own in one HTML file.</p></div>
+      <div><h3>Plugins</h3><p>Most of what follows is a plugin you switch on or off. You can write your own in one HTML file: see the <a href="https://github.com/arugulax/meshfu/blob/main/docs/PLUGINS.md">plugin guide</a> and the <a href="https://github.com/arugulax/meshfu/blob/main/docs/API.md">API guide</a>.</p></div>
       <div><h3>Honest connection status</h3><p>Every radio shows how it is reached and when it last heard anything, so a link that is up but silent is not mistaken for a working radio.</p></div>
       <div><h3>Report a bug</h3><p>Anyone signed in can file a report with a dump of the server's log. Text that looks like a key, password or position is removed first, and the report stays on your server until you pass it on.</p></div>
     </div>
@@ -220,7 +220,7 @@ docker compose up -d</pre>
       <div><h3>What the container is given</h3><p>The usual setup is a privileged container on the host's network with the Docker socket, so that USB radios, Bluetooth and the TAK installer work without per-machine settings. That is full control of the machine. A narrower setup is documented for when that is not wanted.</p></div>
       <div><h3>First visit</h3><p>The first user to open the page creates the administrator account. After that MeshFu offers, once, to set up a TAK server. Nothing else is asked.</p></div>
     </div>
-    <p class="note"><strong>Version 0.9 is a beta.</strong> The source is at <a href="https://github.com/arugulax/meshfu">github.com/arugulax/meshfu</a>. It has been run on Linux as a container; the Windows path through WSL has been written but not yet run on a Windows machine. Expect rough edges and tell us about them.</p>
+    <p class="note"><strong>Version 0.9 is a beta.</strong> The source is at <a href="https://github.com/arugulax/meshfu">github.com/arugulax/meshfu</a>. It has been run on Linux as a container; the Windows path through WSL has been written but not yet run on a Windows machine. Expect rough edges and tell us about them. What comes next is on the <a href="https://github.com/arugulax/meshfu/blob/main/ROADMAP.md">roadmap</a>.</p>
   </div>
 </section>
 
@@ -267,7 +267,7 @@ docker compose up -d</pre>
 
 <footer>
   <div class="wrap">
-    <p><strong>MeshFu</strong> · free software under the GNU General Public License, version 3 · <a href="licenses.html">Licenses and notices</a></p>
+    <p><strong>MeshFu</strong> · free software under the GNU General Public License, version 3 · <a href="licenses.html">Licenses and notices</a> · <a href="https://github.com/arugulax/meshfu/issues/new?template=feature_request.yml">Suggest a feature</a></p>
     <p>MeshFu is an independent project. It is not affiliated with Meshtastic LLC, the MeshCore project, the Reticulum project, the TAK Product Center or any other organization named on this site.</p>
     <p>This site sets no cookies of its own. The Ko-fi button is loaded from ko-fi.com.</p>
   </div>

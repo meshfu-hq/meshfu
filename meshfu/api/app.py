@@ -248,6 +248,7 @@ def create_app(cfg, host_options=None):
     # ---- signing in (NEW: accounts, levels, break glass)
     @app.get("/api/config")
     def config():
+        """The server's version, API level, page build and the radio kinds on offer. No sign-in."""
         return {"version": __version__, "build": page_build(), "api": API_LEVEL, "protocols": {k: v for k, v in PROTOCOLS.items() if k != "demo" or cfg.demo},
                 "setup": not auth.has_accounts(), "password": True, "tiles": "/api/layers/server/{z}/{x}/{y}" if cfg.tiles else "", "tiles_attribution": cfg.tiles_attribution, "maps": maps.about()}
 
@@ -263,6 +264,7 @@ def create_app(cfg, host_options=None):
 
     @app.post("/api/login")
     def login(request: Request, body: dict = Body(...)):
+        """Sign in with {name, password} (or a one-time emergency code as {code}); sets the session cookie."""
         if not same_site(request):
             raise HTTPException(403, "This request came from another website.")
         try:
@@ -278,6 +280,7 @@ def create_app(cfg, host_options=None):
 
     @app.post("/api/logout")
     def logout(request: Request):
+        """End this session."""
         auth.logout(token_of(request))
         resp = JSONResponse({"ok": True})
         resp.delete_cookie(COOKIE)
@@ -285,20 +288,24 @@ def create_app(cfg, host_options=None):
 
     @app.get("/api/me")
     def me(who=viewer):
+        """The signed-in account: name, role and how the session ends."""
         offer = who["role"] == "admin" and not store.pref("installer_offered") and not (store.pref("takadmin") or {}).get("servers")      # the TAK installer, offered once
         return dict(who, glass_unreviewed=(store.pref("glass_unreviewed") or 0) if who["role"] == "admin" else None, tak_offer=bool(offer))
 
     @app.get("/api/accounts")
     def accounts(who=admin):
+        """Every account and its role."""
         return auth.accounts()
 
     @app.post("/api/accounts")
     def account_add(body: dict = Body(...), who=admin):
+        """Make an account: {name, role, password}."""
         auth.add_account(body.get("name"), body.get("role"), body.get("password"), by=who["name"])
         return auth.accounts()
 
     @app.patch("/api/accounts/{account_id}")
     def account_edit(account_id: int, body: dict = Body(...), who=admin):
+        """Change an account's role or password, or switch it off."""
         auth.edit_account(account_id, who["name"], role=body.get("role"), password=body.get("password"), disabled=body.get("disabled"))
         return auth.accounts()
 
@@ -314,10 +321,12 @@ def create_app(cfg, host_options=None):
     # ---- radios
     @app.get("/api/radios")
     def radios_list(who=viewer):
+        """Every radio: its kind, connection, state, how it is linked, when it last heard anything, and what it can do."""
         return [radio_view(r) for r in store.radios()]
 
     @app.post("/api/radios")
     async def radio_add(body: dict = Body(...), who=admin):
+        """Add a radio: {protocol, conn, label, options}."""
         protocol, conn = body.get("protocol"), (body.get("conn") or "").strip()
         if protocol not in PROTOCOLS or (protocol == "demo" and not cfg.demo):
             raise HTTPException(400, "Unknown radio type.")
@@ -345,6 +354,7 @@ def create_app(cfg, host_options=None):
 
     @app.patch("/api/radios/{radio_id}")
     def radio_edit(radio_id: str, body: dict = Body(...), who=admin):
+        """Change a radio's label, color or options."""
         radio_or_404(radio_id)
         r = store.update_radio(radio_id, **{k: body[k] for k in ("label", "color") if k in body})
         hub.publish(None, "radios", None)
@@ -352,6 +362,7 @@ def create_app(cfg, host_options=None):
 
     @app.delete("/api/radios/{radio_id}")
     async def radio_remove(radio_id: str, who=admin):
+        """Remove a radio and everything stored for it (nodes, messages, positions). The radio itself is not changed."""
         radio_or_404(radio_id)
         r = store.radio(radio_id)
         await host.remove(radio_id)
@@ -367,6 +378,7 @@ def create_app(cfg, host_options=None):
 
     @app.post("/api/radios/{radio_id}/connect")
     async def radio_connect(radio_id: str, who=operator):
+        """Connect a radio that was disconnected."""
         r = radio_or_404(radio_id)
         if dark["on"]:
             raise HTTPException(409, "MeshFu is dark. Go live to connect radios.")
@@ -381,6 +393,7 @@ def create_app(cfg, host_options=None):
 
     @app.post("/api/radios/{radio_id}/disconnect")
     async def radio_disconnect(radio_id: str, who=operator):
+        """Disconnect a radio for everyone until it is connected again."""
         radio_or_404(radio_id)
         store.update_radio(radio_id, enabled=0)
         await host.get(radio_id).stop()
@@ -411,6 +424,7 @@ def create_app(cfg, host_options=None):
 
     @app.put("/api/radios/{radio_id}/channels/{slot}")
     async def channel_write(radio_id: str, slot: int, body: dict = Body(...), who=admin):
+        """Write a channel into a radio: name, key, role."""
         radio_or_404(radio_id)
         key_b64, lib_name = wanted_key(body, radios.proc(radio_id).about.get("key_lengths") or (16,))
         name = body["name"] if "name" in body else (lib_name or "")
@@ -438,6 +452,7 @@ def create_app(cfg, host_options=None):
 
     @app.delete("/api/radios/{radio_id}/channels/{slot}")
     async def channel_remove(radio_id: str, slot: int, messages: int = 0, who=admin):
+        """Remove a channel from a radio."""
         radio_or_404(radio_id)
         rows = await radios.clear_channel(radio_id, slot, bool(messages))
         store.audit(who["name"], "channel removed", "%s slot %d" % (radio_id, slot))
@@ -522,6 +537,7 @@ def create_app(cfg, host_options=None):
     # ---- where the server is
     @app.get("/api/location")
     def location_get(who=viewer):
+        """This server's position and where it comes from (GPS, a radio, or set by hand)."""
         return location.view()
 
     tz_cache = {}
@@ -804,10 +820,12 @@ def create_app(cfg, host_options=None):
     # ---- web hooks
     @app.get("/api/hooks")
     def hooks_list(who=admin):
+        """The web hooks: URLs this server calls on events."""
         return hooks.list()
 
     @app.post("/api/hooks")
     def hook_add(body: dict = Body(...), who=admin):
+        """Add a web hook: {url, kinds, secret}; with a secret each call carries an HMAC signature."""
         hooks.add(body)
         return hooks.list()
 
@@ -823,6 +841,7 @@ def create_app(cfg, host_options=None):
 
     @app.post("/api/hooks/{hook_id}/test")
     async def hook_test(hook_id: int, who=admin):
+        """Call a web hook once with a test event."""
         return {"result": await hooks.test(hook_id)}
 
     # ---- choices for the whole program
@@ -945,11 +964,13 @@ def create_app(cfg, host_options=None):
     # ---- the radio's own settings and buttons
     @app.get("/api/radios/{radio_id}/settings")
     async def settings(radio_id: str, who=admin):
+        """A radio's own settings, as far as its kind can tell them."""
         radio_or_404(radio_id)
         return await radios.proc(radio_id).call("settings", timeout=60)
 
     @app.put("/api/radios/{radio_id}/settings")
     async def settings_write(radio_id: str, body: dict = Body(...), who=admin):
+        """Change a radio's own settings (administrators)."""
         radio_or_404(radio_id)
         done = await radios.proc(radio_id).call("set_settings", timeout=120, values=body.get("values") or {})
         store.audit(who["name"], "radio settings saved", "%s: %s" % (radio_id, ", ".join(done)))
@@ -1061,6 +1082,7 @@ def create_app(cfg, host_options=None):
 
     @app.post("/api/radios/{radio_id}/waypoints")
     async def waypoint_send(radio_id: str, body: dict = Body(...), who=operator):
+        """Send a waypoint to the mesh."""
         radio_or_404(radio_id)
         radios.gate.ok(radio_id, False)
         return await radios.proc(radio_id).call("send_waypoint", **{k: body[k] for k in ("name", "lat", "lon", "description", "icon", "expire_hours", "channel", "wp_id") if k in body})
@@ -1126,6 +1148,7 @@ def create_app(cfg, host_options=None):
 
     @app.get("/api/radios/{radio_id}/stats")
     def radio_stats(radio_id: str, hours: int = 24, who=viewer):
+        """A radio's traffic statistics."""
         radio_or_404(radio_id)
         return diagnostics.stats(store, radio_id, max(1, min(hours, 168)))
 
@@ -1142,15 +1165,18 @@ def create_app(cfg, host_options=None):
     # ---- nodes
     @app.get("/api/nodes")
     def nodes_all(who=viewer):
+        """The nodes of every radio together."""
         return {"nodes": store.nodes(), "me": {rid: p.status["me"] for rid, p in host.radios.items()}}
 
     @app.get("/api/radios/{radio_id}/nodes")
     def nodes(radio_id: str, who=viewer):
+        """The nodes a radio knows, with position, signal, battery and when each was last heard."""
         radio_or_404(radio_id)
         return store.nodes(radio_id)
 
     @app.patch("/api/radios/{radio_id}/nodes/{node_id}")
     def node_edit(radio_id: str, node_id: str, body: dict = Body(...), who=operator):
+        """Change what this server keeps about a node: nickname, notes, color, team, tags, the person it belongs to, and whether it is one of ours."""
         if not store.node(radio_id, node_id):
             raise HTTPException(404, "Node not found.")
         fields = {k: body[k] for k in ("nickname", "color", "notes", "owned", "person_id") if k in body}
@@ -1232,10 +1258,12 @@ def create_app(cfg, host_options=None):
 
     @app.get("/api/radios/{radio_id}/nodes/{node_id}/history")
     def node_history(radio_id: str, node_id: str, hours: float = 168, who=viewer):
+        """A node's readings and positions over time."""
         return store.history(radio_id, node_id, hours)
 
     @app.get("/api/radios/{radio_id}/tracks")
     def tracks(radio_id: str, hours: float = 24, node_id: str | None = None, who=viewer):
+        """Positions over time, oldest first (?id= one node, ?hours= up to 720)."""
         return store.tracks(radio_id, hours, node_id)
 
     # ---- messages
@@ -1245,11 +1273,13 @@ def create_app(cfg, host_options=None):
 
     @app.get("/api/radios/{radio_id}/messages")
     def messages(radio_id: str, channel: int = 0, peer: str | None = None, before: int | None = None, limit: int = 200, who=viewer):
+        """The messages of one conversation: ?channel=N for a channel, ?peer=ID for a direct conversation."""
         radio_or_404(radio_id)
         return store.messages(radio_id, channel, peer, before, limit)
 
     @app.post("/api/radios/{radio_id}/messages")
     async def send(radio_id: str, body: dict = Body(...), who=operator):
+        """Send a text: {text, channel} to a channel or {text, peer} to one node; optional reply_to."""
         radio_or_404(radio_id)
         text = (body.get("text") or "").strip()
         if not text:
@@ -1265,6 +1295,7 @@ def create_app(cfg, host_options=None):
 
     @app.delete("/api/radios/{radio_id}/messages")
     def messages_delete(radio_id: str, channel: int | None = None, peer: str | None = None, who=operator):
+        """Delete the stored messages of one conversation (?channel= or ?peer=) on this server."""
         n = store.delete_messages(radio_id, channel, peer)
         hub.publish(radio_id, "cleared", {"channel": channel, "peer": peer})
         return {"deleted": n}
@@ -1461,6 +1492,7 @@ def create_app(cfg, host_options=None):
 
     @app.get("/api/kinds")
     def kinds_get(who=viewer):
+        """The kinds of radio and feed, and which are switched on."""
         return kinds_view()
 
     @app.post("/api/kinds/{kind}")
@@ -2698,10 +2730,12 @@ def create_app(cfg, host_options=None):
     # ---- go dark (services/dark.py)
     @app.get("/api/dark")
     def dark_view(who=viewer):
+        """Whether the server has gone dark (everything that transmits stopped)."""
         return darkness.view()
 
     @app.post("/api/dark")
     async def dark_set(body: dict = Body(...), who=operator):
+        """Go dark, or come back: {on: true|false}."""
         return await darkness.go(bool(body.get("on")), who["name"])
 
     def page_build():

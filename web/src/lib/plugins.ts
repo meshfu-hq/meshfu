@@ -74,7 +74,7 @@ const SHIM = `(function () {
       show: function (geojson) { return call('map.show', geojson); },
       clear: function () { return call('map.show', null); },
     },
-    on: function (kind, fn) { (subs[kind] = subs[kind] || []).push(fn); if (kind !== 'theme') call('listen', kind).catch(function (err) { console.error(err); }); },
+    on: function (kind, fn) { (subs[kind] = subs[kind] || []).push(fn); if (kind !== 'theme' && kind !== 'options') call('listen', kind).catch(function (err) { console.error(err); }); },
     store: {
       get: function (key, otherwise) { return call('store.get', key).then(function (v) { return v === undefined || v === null ? otherwise : v; }); },
       set: function (key, value) { return call('store.set', [key, value]); },

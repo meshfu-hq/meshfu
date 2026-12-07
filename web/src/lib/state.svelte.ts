@@ -35,6 +35,7 @@ export const app = $state({
   location: null as any,
   showLocation: false,
   showBug: false,
+  showIdea: false,
   alerts: (localStorage.getItem('meshfu-alerts') || 'private') as 'off' | 'private' | 'all',
   packets: [] as any[],
   tak: null as any,

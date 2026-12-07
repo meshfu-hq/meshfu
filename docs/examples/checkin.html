@@ -1,0 +1,61 @@
+<!-- name: Check-in -->
+<!-- about: Who has been heard lately, and a one-click check-in message to a channel -->
+<!-- icon: ✅ -->
+<!-- needs: nodes send -->
+<!-- api: 1 -->
+<!-- option: hours | Count nodes heard in the last (hours) | number | 2 | quick -->
+<!-- option: text | Check-in message | text | Checking in, all well -->
+<h2>Check-in</h2>
+<div class="card">
+  <div class="row"><select id="radio"></select><select id="channel"></select>
+    <button class="primary" id="send">Send check-in</button></div>
+  <p class="small soft" id="last"></p>
+</div>
+<div class="card">
+  <p><span class="big" id="count">…</span> <span class="soft" id="window"></span></p>
+  <div id="list"></div>
+</div>
+<script>
+  const $ = (id) => document.getElementById(id)
+  let opts = {}
+
+  async function drawNodes() {
+    const since = Date.now() / 1000 - (Number(opts.hours) || 2) * 3600
+    const nodes = (await meshfu.nodes()).filter((n) => !n.mine && n.heard && n.heard >= since)
+    nodes.sort((a, b) => b.heard - a.heard)
+    $('count').textContent = nodes.length
+    $('window').textContent = 'nodes heard in the last ' + (Number(opts.hours) || 2) + ' h'
+    $('list').replaceChildren(...nodes.slice(0, 50).map((n) => {
+      const row = document.createElement('div')
+      row.className = 'row small'
+      row.append(meshfu.nodeLink(n), ' · ', meshfu.clock(n.heard))
+      return row
+    }))
+  }
+
+  async function setup() {
+    opts = await meshfu.options()
+    const radios = (await meshfu.radios()).filter((r) => r.connected)
+    $('radio').replaceChildren(...radios.map((r) => new Option(r.name, r.id)))
+    $('channel').replaceChildren(...[0, 1, 2, 3].map((c) => new Option(c === 0 ? 'Primary channel' : 'Channel ' + c, c)))
+    const last = await meshfu.store.get('last', null)
+    $('last').textContent = last ? 'Last check-in: ' + meshfu.clock(last, true) : 'No check-in sent from here yet.'
+    drawNodes()
+  }
+
+  $('send').onclick = async () => {
+    try {
+      await meshfu.send({ radio: $('radio').value, channel: Number($('channel').value), text: String(opts.text || 'Checking in') })
+      const now = Date.now() / 1000
+      await meshfu.store.set('last', now)
+      $('last').textContent = 'Last check-in: ' + meshfu.clock(now, true)
+      meshfu.say('Check-in sent.')
+    } catch (e) {
+      meshfu.say('Not sent: ' + (e.message || e))
+    }
+  }
+
+  meshfu.on('node', drawNodes)
+  meshfu.on('options', setup)
+  setup()
+</script>

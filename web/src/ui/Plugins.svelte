@@ -58,7 +58,7 @@
     <div class="card">
       <h3>Install a plugin</h3>
       <div class="row"><input type="file" accept=".html,.htm,text/html" bind:this={picker} aria-label="Plugin file" style="width:auto" /><button class="primary" onclick={install}>Install</button></div>
-      <p class="small soft">A plugin is a single HTML file (up to 256 KB). The file name becomes its ID: up to 24 letters, digits, hyphens or underscores. Installing a file with the same ID as an included plugin replaces it until you remove it. Developer guide: docs/PLUGINS.md.</p>
+      <p class="small soft">A plugin is a single HTML file (up to 256 KB). The file name becomes its ID: up to 24 letters, digits, hyphens or underscores. Installing a file with the same ID as an included plugin replaces it until you remove it. Developer guide: docs/PLUGINS.md. How to write one: the <a href="https://github.com/arugulax/meshfu/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener noreferrer">plugin guide</a>.</p>
     </div>
   {/if}
 
