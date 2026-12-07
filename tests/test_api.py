@@ -104,5 +104,5 @@ def test_how_a_radio_is_reached_is_said(client):
     r = client.post("/api/radios", json={"protocol": "meshtastic", "conn": "tcp:127.0.0.1:1"}, headers=H).json()
     rows = {x["protocol"]: x for x in client.get("/api/radios", headers=H).json()}
     assert rows["meshtastic"]["link"]["how"] == "network" and "still say connected" in rows["meshtastic"]["link"]["note"]
-    assert rows["demo"]["link"]["how"] == "pretend radio" and "last_heard" in rows["demo"]
+    assert rows["demo"]["link"]["how"] == "simulated radio" and "last_heard" in rows["demo"]
     client.delete("/api/radios/%s" % r["id"], headers=H)
