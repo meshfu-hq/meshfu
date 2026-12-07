@@ -9,7 +9,7 @@ MeshFu itself is under the GNU General Public License, version 3. Three lists ar
 import importlib.metadata, json, os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LICENSE_NAME = "GNU General Public License, version 3 (GPL-3.0-only)"
+LICENSE_NAME = "GNU General Public License, version 3 (GPL-3.0-only), with an additional permission for Reticulum and LXMF"
 TEXT_FILES = ("license", "licence", "copying", "notice", "authors")
 
 # License texts for packages that are installed without one, taken from their makers' own repositories.
@@ -63,8 +63,8 @@ FETCHED = [
 ]
 
 
-def own_text():
-    for path in (os.path.join(HERE, "LICENSE"), os.path.join(os.path.dirname(HERE), "LICENSE")):
+def own_text(name="LICENSE"):
+    for path in (os.path.join(HERE, name), os.path.join(os.path.dirname(HERE), name)):
         try:
             with open(path, encoding="utf-8") as fh:
                 return fh.read()
@@ -147,5 +147,8 @@ def notices():
     out += ["", "", "Software MeshFu fetches at a person's request (not part of MeshFu, not shipped with it)", "-" * 84, ""]
     for c in FETCHED:
         out += ["%s: %s Terms: %s. %s" % (c["name"], c["what"], c["terms"], c["home"])]
+    exc = own_text("LICENSE-EXCEPTION")
+    if exc:
+        out += ["", ""] + [exc.rstrip()]
     out += ["", "", "The GNU General Public License, version 3", "-" * 41, "", own_text() or "(The license text was not found beside this copy. It is at https://www.gnu.org/licenses/gpl-3.0.txt)"]
     return "\n".join(out) + "\n"

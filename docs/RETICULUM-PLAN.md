@@ -88,7 +88,7 @@ interface setup is where MeshFu can make Reticulum easy for everyone.
 
 ### One engine, two shells
 
-**The engine** (a Python package, working name `meshfu-rns`), built from MeshChatX's backend (its own code is
+**The engine** (**MeshFu Loom**, Python package `meshfu-loom`), built from MeshChatX's backend (its own code is
 0BSD, the MeshChat parts MIT), owns a complete Reticulum node:
 
 - its own Reticulum instance (with transport on or off), its identities, and its interfaces, configured through
@@ -107,7 +107,7 @@ plugins and API treat Reticulum like the other networks. MeshFu starts and stops
 its API on the local machine. Several engines (identities or separated networks) can run at once, each a radio.
 
 **On its own** the engine ships with a small web page of its own (inbox, peers, map, interfaces, pages, tools),
-built from MeshFu's page parts. It installs with `pip install meshfu-rns`, as a container, or on a Raspberry Pi
+built from MeshFu's page parts. It installs with `pip install meshfu-loom`, as a container, or on a Raspberry Pi
 image (the RadioHead's Reticulum role becomes this engine, so a RadioHead is a full Reticulum node by itself). A
 standalone engine can later be adopted by a MeshFu: MeshFu connects to its API instead of starting its own.
 
@@ -272,7 +272,7 @@ or outdated RNode firmware.
 
 ## Standalone form
 
-- `meshfu-rns`: the engine and its own page. Minimal install: Python, Reticulum, LXMF; optional LXST for voice,
+- MeshFu Loom (`meshfu-loom`): the engine and its own page. Minimal install: Python, Reticulum, LXMF; optional LXST for voice,
   codec2 and Opus for voice notes.
 - Runs as a service with a web page on the local network, like MeshChat, without accounts beyond one password,
   or with MeshFu's accounts when run inside MeshFu.
@@ -303,7 +303,7 @@ or outdated RNode firmware.
 4. **Plugins**: Pages, Page hosting, Libraries, File sync, Network tools, Remote administration, Bots, Bulletin
    board, Monitoring, More interfaces, HF and sound-card modems.
 5. **Voice plugins**: Voice (LXST calls and push-to-talk) and Voice rooms, installed separately.
-6. **Standalone**: `meshfu-rns` with its own page, container and RadioHead role, settings export and adoption by
+6. **Standalone**: MeshFu Loom (`meshfu-loom`) with its own page, container and RadioHead role, settings export and adoption by
    MeshFu.
 
 MeshFu 1.0 is phases 1 to 5 (voice included, as plugins); the standalone form follows as it is ready.
@@ -318,13 +318,13 @@ MeshFu 1.0 is phases 1 to 5 (voice included, as plugins); the standalone form fo
    build MeshFu's shared inbox and map on its API. Recommended: (b) for the backend, MeshFu's own page parts for
    the screens.
 
-1. **Licensing (recommended, 2026-12-07): keep the engine a separate program.** Reticulum's license adds conditions (no use in systems meant to harm people, no use for AI
-   training) that the GPL does not allow to be added to a GPL program. Before MeshFu ships an image that contains
-   Reticulum, MeshFu needs a decision: an additional permission in MeshFu's license for linking with Reticulum,
-   or keeping Reticulum strictly separate (the engine as its own program, which the plan already makes possible).
-   LXST stays an optional, separately installed add-on.
-2. **The engine's license and name.** Recommended: MIT (matching the MeshChat code it builds on). Name proposals:
-   MeshFu Loom (recommended), MeshFu Rete, MeshFu Weave, MeshFu Warp, MeshFu Strand.
+1. **Decided 2026-12-07: an additional permission.** MeshFu stays GPL-3.0-only with an additional permission
+   (GPL section 7) for linking and combining with Reticulum and LXMF: `LICENSE-EXCEPTION`. It covers MeshFu's own
+   code only; other GPL libraries (the Meshtastic Python library) keep their authors' terms, so Reticulum and the
+   Meshtastic library are not loaded into the same process: Loom runs in its own process (as planned), and the
+   in-process Reticulum driver moves into Loom in phase 1. LXST stays a separately installed add-on.
+2. **Decided 2026-12-07: the name is MeshFu Loom** (`meshfu-loom`). Its license: MIT, matching the MeshChat code
+   it builds on, unless decided otherwise.
 3. **Decided 2026-12-07: join the public testnet by default.** A new node connects to a public testnet hub as
    well as the local network. The first-run screen says so plainly, with one switch to stay local, and the
    display name announced starts empty until the person sets one.

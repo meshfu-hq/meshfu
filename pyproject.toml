@@ -8,7 +8,7 @@ description = "Web-native client for Meshtastic and MeshCore radios "
 version = "0.9.0"
 requires-python = ">=3.11"
 license = "GPL-3.0-only"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "LICENSE-EXCEPTION"]
 dependencies = ["fastapi>=0.115", "uvicorn[standard]>=0.30", "qrcode>=7", "cryptography>=42", "pyyaml>=6"]
 
 [project.optional-dependencies]
@@ -35,7 +35,7 @@ meshfu = "meshfu.__main__:main"
 include = ["meshfu*"]
 
 [tool.setuptools.package-data]
-meshfu = ["static/*", "static/assets/*", "mecp_en.json", "plugins/*.html", "handhelds_samples/*", "handhelds_pin.json", "lang/*.json", "page_licenses.json", "LICENSE"]
+meshfu = ["static/*", "static/assets/*", "mecp_en.json", "plugins/*.html", "handhelds_samples/*", "handhelds_pin.json", "lang/*.json", "page_licenses.json", "LICENSE", "LICENSE-EXCEPTION"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

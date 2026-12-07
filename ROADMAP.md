@@ -17,7 +17,7 @@ Reticulum beyond LoRa, as a first-class network next to Meshtastic and MeshCore:
 - Nomad Network pages and file transfers;
 - the same inbox, map, bridges and plugins as the other networks.
 
-The full plan, including a standalone form for people who want a Reticulum node without the rest of MeshFu:
+The engine is **MeshFu Loom**, built from MeshChatX. The full plan, including a standalone form for people who want a Reticulum node without the rest of MeshFu:
 [docs/RETICULUM-PLAN.md](docs/RETICULUM-PLAN.md).
 
 ## Integrated external apps

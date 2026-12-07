@@ -27,6 +27,8 @@ COPY --from=page /src/meshfu/static ./meshfu/static
 COPY --from=page /src/meshfu/page_licenses.json ./meshfu/page_licenses.json
 COPY LICENSE ./LICENSE
 COPY LICENSE ./meshfu/LICENSE
+COPY LICENSE-EXCEPTION ./LICENSE-EXCEPTION
+COPY LICENSE-EXCEPTION ./meshfu/LICENSE-EXCEPTION
 RUN pip install --no-cache-dir ".[${EXTRAS}]" && mkdir /data && chown meshfu:meshfu /data
 USER meshfu
 ENV MESHFU_DATA=/data MESHFU_HOST=0.0.0.0 MESHFU_PORT=8200 PYTHONUNBUFFERED=1

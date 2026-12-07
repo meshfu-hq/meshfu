@@ -1,0 +1,18 @@
+MeshFu: additional permission for Reticulum and LXMF
+=====================================================
+
+Additional permission under GNU GPL version 3 section 7
+
+If you modify this Program, or any covered work, by linking or combining it with the Reticulum Network Stack or
+LXMF (or a modified version of either), containing parts covered by the terms of the Reticulum License, the
+licensors of this Program grant you additional permission to convey the resulting work. Corresponding Source for
+a non-source form of such a combination shall include the source code for the parts of the Reticulum Network
+Stack and LXMF used as well as that of the covered work.
+
+This permission is given by the copyright holders of MeshFu for MeshFu's own code. It does not change the terms
+of any other program or library that is under the GNU GPL and may be combined with MeshFu (for example the
+Meshtastic Python library); those terms are their authors' to set. It covers the Reticulum Network Stack and LXMF
+only, not other software under other licenses (for example LXST).
+
+The conditions of use in the Reticulum License itself (no use in systems that can purposefully harm people; no
+use for AI training data) still apply to Reticulum and LXMF, and to whoever uses them.

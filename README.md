@@ -64,7 +64,8 @@ path through WSL has not been run on a Windows machine. Reports are welcome.
 
 ## License
 
-MeshFu is free software under the GNU General Public License, version 3 (`LICENSE`). It comes with no warranty.
+MeshFu is free software under the GNU General Public License, version 3 (`LICENSE`), with an additional permission
+for combining it with Reticulum and LXMF (`LICENSE-EXCEPTION`). It comes with no warranty.
 
 It is built with other people's software, each part under its own license; the app's About screen lists every part
 of the copy in hand and hands out one file with all the license texts. Two things to know:
