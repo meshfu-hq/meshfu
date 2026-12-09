@@ -222,8 +222,12 @@ in Loom, gets the same, made finer:
 - **Approved plugins from other developers** show a notice before they are added: the MeshFu project has checked
   this version, but it is written and maintained by a third party, not by MeshFu. With it, a standard warning about
   plugin safety: a plugin runs code on this server, so grant only what it needs, keep it up to date, and switch it off
-  if it behaves unexpectedly. Plugins that have not been checked show a stronger warning, and only administrators
-  can add them.
+  if it behaves unexpectedly. Third-party plugins that have not been checked show a stronger warning.
+- **Only administrators add plugins and apps,** of any kind.
+- **Interface version 2 for third parties.** Version 1's broad permissions stay for official plugins only; a
+  third-party plugin must be written for version 2. Third-party plugins written for version 1 stop running from the
+  release that brings version 2.
+- The API design for all of this: [docs/API-PLAN.md](docs/API-PLAN.md).
 - **Fine-grained grants:** read or send, and for which radios, networks, channels, rooms and contacts; positions
   (this server's, or others', and how precise); contacts and history (dates only, or content); files and folders;
   the map; the internet (which addresses); radio settings; Loom's settings; accounts. Administrator rights are never
