@@ -211,6 +211,13 @@ Each keeps its own license and runs beside MeshFu, not inside it.
 
 **Both**
 
+- **Text to speech, also over analog radio:** messages and alerts read aloud on the server or in the browser, and
+  sent as speech over a voice radio (GMRS or amateur) so people with ordinary handhelds hear them: a mesh message
+  for someone without a mesh radio, a duress or check-in alert, a weather warning. Spoken offline with an existing
+  voice engine (such as Piper or eSpeak NG), and keyed through a radio interface (a sound-card cable with push to
+  talk, or Hamlib). Off at first, with a choice of what may be spoken and a limit on how often. It follows the rules
+  of the band: the station's call sign spoken as required, only on services where the licence allows it (not FRS),
+  and nothing sent that is not allowed there.
 - **Drill mode:** practice traffic and events for exercises, marked so they cannot be taken for real ones.
 - **Two MeshFu servers kept in step:** waypoints, drawings and rosters shared between servers, over the mesh or the
   internet.
