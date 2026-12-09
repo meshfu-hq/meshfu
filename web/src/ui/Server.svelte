@@ -1,7 +1,7 @@
 <script lang="ts">
   // The settings of the whole install (services/upkeep.py), for administrators: three sections of the Settings page.
   import { onDestroy } from 'svelte'
-  import { app, attempt, say, nodeName } from '../lib/state.svelte'
+  import { app, attempt, say, nodeName, listed } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import NodeLink from './NodeLink.svelte'
   import { dateText, timeText } from '../lib/prefs.svelte'
@@ -121,7 +121,7 @@
 
   // ---- choosing a node (blocked nodes, blocked MECP senders)
   let pickRadio = $state(''), pickNode = $state(''), pickRadio2 = $state(''), pickNode2 = $state('')
-  const nodesOf = (rid: string) => [...(app.nodes[rid] || [])].sort((a: any, b: any) => nodeName(rid, a.node_id).localeCompare(nodeName(rid, b.node_id)))
+  const nodesOf = (rid: string) => (app.nodes[rid] || []).filter(listed).sort((a: any, b: any) => nodeName(rid, a.node_id).localeCompare(nodeName(rid, b.node_id)))
 
   // ---- alerts
   let calls = $state(''), recent: any[] = $state([])

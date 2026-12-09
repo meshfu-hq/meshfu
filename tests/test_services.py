@@ -116,9 +116,13 @@ def test_people_prefs_export_and_hooks(client):
     people = client.post("/api/people", json={"name": "Al", "nodes": [{"radio": rid, "node_id": "!demo0001"}]}, headers=H).json()
     assert people[0]["nodes"] == [{"radio": rid, "node_id": "!demo0001"}]
     client.patch("/api/people/%d" % people[0]["id"], json={"remove": [{"radio": rid, "node_id": "!demo0001"}], "name": "Alan"}, headers=H)
-    assert client.get("/api/people", headers=H).json()[0] | {"created": 0, "id": 0} == {"id": 0, "name": "Alan", "color": None, "notes": None, "created": 0, "nodes": []}
+    assert client.get("/api/people", headers=H).json()[0] | {"created": 0, "id": 0} == {"id": 0, "name": "Alan", "color": None, "notes": None, "created": 0, "nodes": [], "prefer": None}
     assert client.put("/api/prefs", json={"mine_color": "red"}, headers=H).status_code == 400
     assert client.put("/api/prefs", json={"mine_color": "#112233"}, headers=H).json()["mine_color"] == "#112233"
+    assert client.get("/api/prefs", headers=H).json()["rnx_role"] == "admin"                 # remote commands: admins unless lowered
+    assert client.put("/api/prefs", json={"rnx_role": "viewer"}, headers=H).status_code == 400
+    assert client.put("/api/prefs", json={"rnx_role": "operator"}, headers=H).json()["rnx_role"] == "operator"
+    client.put("/api/prefs", json={"rnx_role": "admin"}, headers=H)
 
     sent = []
     client.app.state.hooks._send = lambda url, body, secret: sent.append((url, json.loads(body), secret)) or 200
@@ -133,6 +137,26 @@ def test_people_prefs_export_and_hooks(client):
     csv = client.get("/api/export", headers=H).text
     assert csv.splitlines()[0].startswith("id,radio_id,t,direction") and "'=1+1" in csv
     assert client.get("/api/export?format=json", headers=H).json()[0]["text"] == "=1+1"
+
+
+def test_reach_a_person(client):
+    a, b = add_demo(client, 2)
+    wait(lambda: all(len(client.get("/api/radios/%s/nodes" % r, headers=H).json()) == 5 for r in (a, b)))
+    pid = client.post("/api/people", json={"name": "Dana", "nodes": [{"radio": a, "node_id": "!demo0001"}, {"radio": b, "node_id": "!demo0002"}]},
+                      headers=H).json()[0]["id"]
+    ways = client.get("/api/people/%d/ways" % pid, headers=H).json()["ways"]
+    assert len(ways) == 2 and all(w["can_send"] for w in ways)
+    client.patch("/api/people/%d" % pid, json={"prefer": {"radio": b, "node_id": "!demo0002"}}, headers=H)
+    assert client.get("/api/people", headers=H).json()[0]["prefer"] == {"radio": b, "node_id": "!demo0002"}
+    r = client.post("/api/people/%d/send" % pid, json={"text": "where are you?"}, headers=H).json()
+    assert r["way"]["radio"] == b and r["way"]["preferred"] and [w["radio"] for w in r["others"]] == [a]
+    r = client.post("/api/people/%d/send" % pid, json={"text": "this way", "radio": a, "node_id": "!demo0001"}, headers=H).json()
+    assert r["way"]["radio"] == a                                                    # one tap to choose another way
+    assert client.post("/api/people/%d/send" % pid, json={"text": "x", "radio": a, "node_id": "!nope"}, headers=H).status_code == 400
+    client.post("/api/radios/%s/disconnect" % b, headers=H)                         # the preferred radio is off: the other way
+    wait(lambda: not [w for w in client.get("/api/people/%d/ways" % pid, headers=H).json()["ways"] if w["radio"] == b and w["connected"]])
+    assert client.post("/api/people/%d/send" % pid, json={"text": "still there?"}, headers=H).json()["way"]["radio"] == a
+    assert client.post("/api/people/999/send", json={"text": "x"}, headers=H).status_code == 404
 
 
 def test_settings_actions_asking_backup_and_restore(client):
@@ -438,3 +462,18 @@ def test_position_sharing_controls(client):
     assert client.put("/api/radios/%s/channels/3/precision" % rid, json={"precision": 13}, headers=H).status_code == 404
     assert client.put("/api/tak", json={"share_self": "1km"}, headers=H).status_code == 200 and client.get("/api/tak", headers=H).json()["share_self"] == "1km"
     assert client.put("/api/tak", json={"share_self": "everything"}, headers=H).status_code == 400
+
+
+def test_the_sounds_that_come_with_meshfu(client):
+    """50 ringtones, notification sounds and alarms, served to the page, with their licence beside them."""
+    import os
+    folder = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "meshfu", "static", "sounds")
+    names = [n for n in os.listdir(folder) if n.endswith(".ogg")]
+    assert len(names) == 50 and {n.split("-")[0] for n in names} == {"ring", "note", "alarm"}
+    r = client.get("/sounds/note-ariel.ogg")
+    assert r.status_code == 200 and r.content[:4] == b"OggS"
+    assert "Apache License" in client.get("/sounds/NOTICE.txt").text
+    src = open(os.path.join(os.path.dirname(folder), "..", "..", "web", "src", "lib", "sounds.svelte.ts")).read()
+    for n in names:                                         # every file can be chosen on the page, and every choice has a file
+        kind, name = n[:-4].split("-", 1)
+        assert "'%s'" % name in src

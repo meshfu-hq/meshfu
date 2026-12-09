@@ -1,14 +1,16 @@
 import asyncio, os, socket, subprocess, sys
 import pytest
 
-pytest.importorskip("LXMF")
+pytest.importorskip("meshfu_loom")
 from meshfu.drivers.base import RadioError
 from meshfu.drivers.host import DriverHost
 from meshfu.drivers.reticulum_driver import parse_conn
 
 
 def test_conn():
-    assert parse_conn("rns:10.0.0.1:4242") == ("10.0.0.1", 4242)
+    assert parse_conn("rns:10.0.0.1:4242") == ("managed", ("10.0.0.1", 4242))
+    assert parse_conn("loom:") == ("managed", None)
+    assert parse_conn("loom:http://10.0.0.5:8740") == ("remote", "http://10.0.0.5:8740")
     with pytest.raises(RadioError):
         parse_conn("tcp:host:1")
 
@@ -42,7 +44,8 @@ def test_messages_with_a_loopback_peer(tmp_path):
                 await asyncio.sleep(0.1)
             assert [f["text"] for f in facts("message")] == ["echo: hello"] and facts("message")[0]["from_name"] == "Echo peer"
             assert facts("ack")[0]["ack"] == "delivered"
-            assert oct(os.stat(str(tmp_path / "me" / "identity")).st_mode)[-3:] == "600"
+            ids = tmp_path / "me" / "loom" / "identities"
+            assert [oct(os.stat(str(p)).st_mode)[-3:] for p in ids.iterdir()] == ["600"]
             # ---- a file there and back
             import base64
             events = []
@@ -84,6 +87,53 @@ def test_messages_with_a_loopback_peer(tmp_path):
             assert by["/file/notes.txt"]["file"]["name"] == "notes.txt" and not by["/page/none.mu"]["ok"]
             assert sorted(f["name"] for f in await r.call("files")) == ["notes one.txt", "notes.txt"]
             await r.call("forget_file", file_id=by["/file/notes.txt"]["file"]["id"])
+            # ---- position: asked of the peer, it lands on MeshFu's map; ours goes to Loom; the contact card
+            await r.call("node_tool", name="position", node_id=address)
+            for _ in range(900):
+                if any(f.get("node_id") == address for f in facts("position")):
+                    break
+                await asyncio.sleep(0.1)
+            pos = [f for f in facts("position") if f.get("node_id") == address][0]
+            assert abs(pos["lat"] - 44.26) < 1e-6 and abs(pos["lon"] + 72.58) < 1e-6 and pos["alt"] == 250
+            assert any(k == "tool" and d["node_id"] == address and d["ok"] for k, d in events)
+            assert not [f for f in facts("message") if not f["text"].startswith("echo:")]        # the answer is not a message
+            await r.call("set_position", lat=44.1, lon=-72.4, alt=300)
+            assert any(f.get("source") == "station" and f["lat"] == 44.1 for f in facts("position"))
+            assert (await r.call("export_card")).startswith("lxma://" + r.status["me"]["id"] + ":")
+            with pytest.raises(RadioError):
+                await r.call("import_contact", text="nonsense")
+            # ---- a group is a private channel: sent to each member, bridgeable
+            import json, urllib.request
+            ep = await r.call("loom_endpoint")
+            req = urllib.request.Request(ep["url"] + "/api/groups", method="POST", data=json.dumps({"name": "Echo team", "members": [address]}).encode(),
+                                         headers={"Authorization": "Bearer " + ep["token"], "Content-Type": "application/json"})
+            gid = json.loads(urllib.request.urlopen(req).read())["id"]
+            for _ in range(100):
+                if await r.call("channels"):
+                    break
+                await asyncio.sleep(0.1)
+            chans = await r.call("channels")
+            assert chans[0]["name"] == "Echo team" and chans[0]["private"] and len(chans[0]["fp"]) == 16 and chans[0]["index"] == 0
+            # its location setting works like a Meshtastic channel's precision; a person's like a MeshCore contact's
+            assert chans[0]["precision"] == 0
+            assert (await r.call("set_channel", index=0, name="Echo team", key_b64="", precision=16))[0]["precision"] == 16
+            with pytest.raises(RadioError):
+                await r.call("set_channel", index=0, name="Renamed", key_b64="", precision=None)
+            cl = await r.call("contact_location", node_id=address)
+            assert cl["known"] and cl["setting"] is None and cl["share"] is False
+            assert (await r.call("contact_location", node_id=address, bits=13))["setting"] == 13
+            assert (await r.call("contact_location", node_id=address, bits=None))["setting"] is None
+            with pytest.raises(RadioError, match="Remote administration"):
+                await r.call("rnx_command", node_id=address, command="uptime")
+            sent = await r.call("send_text", text="to the team", channel=0)
+            for _ in range(900):
+                if any(f["text"] == "echo: to the team" for f in facts("message")):
+                    break
+                await asyncio.sleep(0.1)
+            assert any(f["text"] == "echo: to the team" for f in facts("message"))      # the echo peer answers it directly
+            assert sent["packet_id"] and gid
+            with pytest.raises(RadioError):
+                await r.call("send_text", text="x", channel=5)
             # ---- the node that holds messages: none chosen, so nothing to ask
             assert (await r.call("propagation"))["node"] is None
             with pytest.raises(RadioError):

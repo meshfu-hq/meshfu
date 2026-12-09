@@ -27,6 +27,7 @@ bulletins, and telemetry values. Anything else is logged by its type and otherwi
 import re, socket, threading, time
 
 from .base import Driver, RadioError
+from .. import __version__
 
 CALL = re.compile(r"^[A-Z0-9]{1,6}(-[A-Z0-9]{1,2})?$")
 LINE = re.compile(r"^([A-Z0-9-]{1,9})>([A-Z0-9-]{1,9})((?:,[A-Za-z0-9*-]{1,10})*):(.+)$", re.S)
@@ -294,7 +295,7 @@ class AprsDriver(Driver):
                 self.sock = socket.create_connection((self.host, self.port), timeout=20)
                 self.sock.settimeout(90)
                 if self.kind == "is":
-                    login = "user %s pass %s vers MeshFu 0.9.0%s\r\n" % (self.call or "N0CALL", self.passcode if self.call else "-1", (" filter " + self.filter) if self.filter else "")
+                    login = "user %s pass %s vers MeshFu %s%s\r\n" % (self.call or "N0CALL", self.passcode if self.call else "-1", __version__, (" filter " + self.filter) if self.filter else "")
                     self.sock.sendall(login.encode())
                 self.set_state("connected")
                 wait = 5

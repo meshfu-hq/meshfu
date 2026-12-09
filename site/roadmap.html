@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MeshFu roadmap: what comes next</title>
+<meta name="description" content="Where MeshFu is going: the 0.98 testing preview, what 1.0 needs, more Reticulum, and radio programs MeshFu will bring in.">
+<link rel="canonical" href="https://meshfu.com/roadmap.html">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0f1820">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MeshFu">
+<meta property="og:title" content="MeshFu roadmap: what comes next">
+<meta property="og:description" content="Where MeshFu is going: the 0.98 testing preview, what 1.0 needs, more Reticulum, and radio programs MeshFu will bring in.">
+<meta property="og:url" content="https://meshfu.com/roadmap.html">
+<meta property="og:image" content="https://meshfu.com/img/og-meshfu.png">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="MeshFu roadmap: what comes next">
+<meta name="twitter:description" content="Where MeshFu is going: the 0.98 testing preview, what 1.0 needs, more Reticulum, and radio programs MeshFu will bring in.">
+<meta name="twitter:image" content="https://meshfu.com/img/og-meshfu.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<script src="theme.js"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="mast">
+  <div class="wrap">
+    <div class="bar">
+      <a class="brand" href="./"><img src="img/logo.svg" alt="">MeshFu</a>
+      <nav aria-label="Pages">
+        <a href="./">MeshFu</a>
+        <a href="loom.html">Loom</a>
+        <a href="pocket.html">Pocket</a>
+        <a href="radiohead.html">RadioHead</a>
+        <a href="roadmap.html">Roadmap</a>
+        <a href="faq.html">FAQ</a>
+        <a href="licenses.html">Licenses</a>
+      </nav>
+    </div>
+    <div class="hero single" id="top">
+      <div>
+        <span class="status">Roadmap</span>
+        <h1>Where MeshFu <em>is going</em></h1>
+        <p>Plans change with what people need. Suggest something with Suggest a feature in MeshFu, or <a href="https://github.com/arugulax/meshfu/issues/new?template=feature_request.yml" style="color:#6cb6ff">open an issue</a>.</p>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<section id="now">
+  <div class="wrap">
+    <div class="kicker">Now</div>
+    <h2>0.98, a testing preview</h2>
+    <p class="lede">Most features work; some bugs remain in less common setups. This preview is out so people can try it while those are worked out. Version 0.9 stays the release GitHub points to until 1.0.</p>
+    <div class="cols">
+      <div><h3>Full Reticulum</h3><p>Through <a href="loom.html">MeshFu Loom</a>, a separate program MeshFu starts for each Reticulum radio. Reticulum now works over the internet and the local network, not only through a LoRa radio.</p></div>
+      <div><h3>Messages that wait</h3><p>Messages for people who are offline are held by mailboxes on the network (Reticulum calls them propagation nodes) until they collect them.</p></div>
+      <div><h3>Pages and files</h3><p>Read Nomad Network pages, download their files, and serve your own.</p></div>
+      <div><h3>One inbox</h3><p>Reticulum shares the inbox, map, bridges and plugins with Meshtastic and MeshCore.</p></div>
+      <div><h3>Voice</h3><p>Calls and voice rooms over fast links, with the Loom Voice add-on.</p></div>
+      <div><h3>The rest</h3><p>Meshtastic and MeshCore radios, maps, routes, TAK, plugins and the Handheld radios plugin. MeshFu Pocket 0.9 and MeshFu RadioHead 0.5.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="one">
+  <div class="wrap">
+    <div class="kicker">Next</div>
+    <h2>1.0</h2>
+    <div class="plain">
+      <p>Finish the checks with other Reticulum apps: voice calls with Columba on a real phone, MeshChatX's side of a call, address cards and paper messages with Sideband, and setting up an RNode on a real board.</p>
+      <p>Voice notes recorded in the browser that other apps can play. Some browsers record a format they do not.</p>
+      <p>Fix the bugs people report from 0.98.</p>
+      <p>Publish Loom and its add-ons on PyPI, so <code>pip install meshfu-loom</code> works.</p>
+      <p>The full Reticulum plan is in the repository: <a href="https://github.com/arugulax/meshfu/blob/main/docs/RETICULUM-PLAN.md">docs/RETICULUM-PLAN.md</a>.</p>
+    </div>
+  </div>
+</section>
+
+<section id="reticulum">
+  <div class="wrap">
+    <div class="kicker">After 1.0</div>
+    <h2>More Reticulum</h2>
+    <div class="cols">
+      <div><h3>File sync</h3><p>Folders kept the same on several nodes.</p></div>
+      <div><h3>Bulletin boards</h3><p>Reticulum's own boards, read and written from MeshFu.</p></div>
+      <div><h3>HF and sound-card modems</h3><p>Reticulum over long-distance HF radio.</p></div>
+      <div><h3>Bluetooth to Columba</h3><p>A phone running Columba linked to MeshFu without a network.</p></div>
+      <div><h3>Reticulum over HTTP</h3><p>For networks that let nothing else through.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="apps">
+  <div class="wrap">
+    <div class="kicker">Integrated external apps</div>
+    <h2>Good radio programs, brought in</h2>
+    <p class="lede">Some of the best radio software already exists as its own program. MeshFu brings such programs in the way the Handheld radios plugin brings in CHIRP: the program stays itself, and MeshFu gives it a page, accounts, the map and the rest of MeshFu.</p>
+    <div class="cols">
+      <div><h3>Its own program</h3><p>Each runs separately, so one that stalls never stops MeshFu.</p></div>
+      <div><h3>Tested versions only</h3><p>A weekly job checks for new versions, tests them against MeshFu, and only then publishes them.</p></div>
+      <div><h3>One-click updates</h3><p>An update checks itself before it is used, and can go back to the version before.</p></div>
+      <div><h3>Off until wanted</h3><p>An administrator switches each one on. Each keeps its own license.</p></div>
+    </div>
+    <h3 class="sub">Planned, roughly in this order</h3>
+    <div class="scroll">
+      <table>
+        <thead><tr><th></th><th>Program</th><th>What it adds</th></tr></thead>
+        <tbody>
+          <tr><td>1</td><td>Hamlib (rigctld)</td><td>Sets a radio's frequency and mode, for hundreds of models. Several of the programs below build on it.</td></tr>
+          <tr><td>2</td><td>Pat (Winlink)</td><td>Email over radio, used by emergency groups, with Pat's own page inside MeshFu.</td></tr>
+          <tr><td>3</td><td>JS8Call</td><td>Typed chat over HF radio that can pass messages along through other stations, in MeshFu's inbox like any other network.</td></tr>
+          <tr><td>4</td><td>WSJT-X (FT8, FT4)</td><td>Shows on MeshFu's map which bands are open and to where.</td></tr>
+          <tr><td>5</td><td>rtl_433</td><td>Readings from hundreds of wireless sensors (weather stations, thermometers, tire pressure), picked up with a cheap SDR receiver, in MeshFu's telemetry charts.</td></tr>
+          <tr><td>6</td><td>multimon-ng (SAME)</td><td>The alert codes NOAA Weather Radio broadcasts, decoded and raised as MeshFu alerts.</td></tr>
+          <tr><td>7</td><td>SatDump</td><td>Weather-satellite pictures received with an SDR and laid over the map, with no internet.</td></tr>
+          <tr><td>8</td><td>OpenWebRX+</td><td>A radio receiver in the browser, with a waterfall and many decoders, as a page MeshFu manages.</td></tr>
+          <tr><td>9</td><td>Satellite passes (predict or Gpredict)</td><td>When the ISS and the amateur satellites pass overhead. The ISS relays APRS, which MeshFu already speaks.</td></tr>
+          <tr><td>10</td><td>Wavelog</td><td>A logbook on the web, so contacts made with any of the above are logged by themselves.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="family">
+  <div class="wrap">
+    <div class="kicker">Complementary projects</div>
+    <h2>Pocket and RadioHead</h2>
+    <div class="cols">
+      <div><h3><a href="pocket.html">MeshFu Pocket</a></h3><p>Maps and simple navigation. More of the Meshtastic app's settings on the reader itself.</p></div>
+      <div><h3><a href="radiohead.html">MeshFu RadioHead</a></h3><p>Proven on more Raspberry Pi models and radio sticks.</p></div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p><strong>MeshFu</strong> · <a href="./">Home</a> · <a href="faq.html">FAQ</a> · <a href="licenses.html">Licenses and notices</a> · <a href="https://github.com/arugulax/meshfu/issues/new?template=feature_request.yml">Suggest a feature</a></p>
+    <p>MeshFu is an independent project. It is not affiliated with the makers of the programs named on this page.</p>
+    <p>This site sets no cookies of its own. The Ko-fi button is loaded from ko-fi.com.</p>
+  </div>
+</footer>
+
+<div class="kofi-foot" style="text-align:center;padding:0 0 40px">
+  <span id="kofi-image"><a href='https://ko-fi.com/X3U521F6CP' target='_blank' rel='noopener'><img height='36' style='border:0px;height:36px;' src='https://storage.ko-fi.com/cdn/kofi5.png?v=6' border='0' alt='Support this project at ko-fi.com' /></a></span>
+  <script type='text/javascript' src='https://storage.ko-fi.com/cdn/widget/Widget_2.js'></script>
+  <script type='text/javascript'>
+    if (window.kofiwidget2) {
+      kofiwidget2.init('Support this project on Ko-fi', '#72a4f2', 'X3U521F6CP');
+      kofiwidget2.draw();
+      document.getElementById('kofi-image').hidden = true; // the button stands in for the picture
+    }
+  </script>
+</div>
+</body>
+</html>

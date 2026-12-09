@@ -151,6 +151,8 @@ class RadioProc:
                 if d.get("raw_b64"):
                     d["raw"] = base64.b64decode(d.pop("raw_b64"))
                 self.host.on_packet(self.radio_id, d)
+            elif msg.get("ev") == "channels":            # the driver's channels changed: read them again (with keys)
+                asyncio.create_task(self._learn())
             elif "ev" in msg:
                 self.host.on_event(self.radio_id, msg["ev"], msg.get("data"))
 

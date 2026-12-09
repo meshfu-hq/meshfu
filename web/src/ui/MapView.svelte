@@ -1,8 +1,8 @@
 <script lang="ts">
   import NodeLink from './NodeLink.svelte'
-  import { onMount, onDestroy } from 'svelte'
+  import { onMount, onDestroy, untrack } from 'svelte'
   import maplibregl from 'maplibre-gl'
-  import { app, radioColor, radioLabel, nodeName, nodeColor, ago, clock, openConv, attempt, say, tagsOf, STANDARD_TAGS } from '../lib/state.svelte'
+  import { app, radioColor, radioLabel, nodeName, findNode, nodeColor, ago, clock, openConv, attempt, say, tagsOf, STANDARD_TAGS, listed } from '../lib/state.svelte'
   import { chooseEmoji } from '../lib/emoji'
   import { api } from '../lib/api'
   import { prefs, coords, filteredOut, trackKey, toggleTrack, dist as inUnits, tempText, windText, precipText, showRadio, paneOpt } from '../lib/prefs.svelte'
@@ -40,14 +40,18 @@
     if (chan) { const p = chanPos[n.node_id]; if (p) return [p.lon, p.lat]; if (chanPrivate && !(n.precision != null && n.precision < 32)) return null }
     return n.lat != null ? [n.lon, n.lat] : null
   }
+  // the list beside the map draws this many rows at first: thousands of rows made the page slow
+  let rows = $state(200)
+  $effect(() => { void hours; void tagFilter; void chan; void JSON.stringify(hidden); void paneOpt('map', 'sort'); void paneOpt('map', 'only'); rows = 200 })
   const hasTag = (n: any) => !tagFilter || (tagFilter === 'Team member' ? !!n.team : tagFilter === 'Personal node' ? !!n.owned : tagsOf(n).includes(tagFilter))
   const shown = $derived.by(() => {
     const since = hours ? Date.now() / 1000 - hours * 3600 : 0
     const out: any[] = []
     for (const r of app.radios) {
       if (hidden[r.id] || (chan && r.id !== chanRadio)) continue
+      if (r.status?.state !== 'connected' && !prefs.keepOffline.includes(r.id)) continue      // a radio that is not connected: its nodes go, unless kept
       for (const n of app.nodes[r.id] || [])
-        if ((n.last_heard || 0) >= since && (!chan || !chanPrivate || members?.has(n.node_id) || app.my[r.id]?.id === n.node_id) && hasTag(n) && !filteredOut(n, app.location?.fix)) out.push(n)
+        if ((n.last_heard || 0) >= since && (!chan || !chanPrivate || members?.has(n.node_id) || app.my[r.id]?.id === n.node_id) && hasTag(n) && listed(n) && !filteredOut(n, app.location?.fix)) out.push(n)
     }
     const how = paneOpt('map', 'sort'), here = app.location?.fix
     const far = (n: any) => { const at = place(n); return at && here ? dist({ lat: here.lat, lon: here.lon }, { lat: at[1], lon: at[0] }) : 1e9 }
@@ -275,7 +279,7 @@
         m = new maplibregl.Marker({ element: dot }).setLngLat(at).addTo(map)
         markers.set(key, m)
         dot.addEventListener('click', () => {
-          const node = (app.nodes[n.radio_id] || []).find((x) => x.node_id === n.node_id) || n, here = place(node)
+          const node = findNode(n.radio_id, n.node_id) || n, here = place(node)
           if (routeFrom && routeFrom.key !== key && here) {       // the second end of a route between two nodes
             app.navTarget = { lon: here[0], lat: here[1], name: nodeName(n.radio_id, n.node_id), from: { lon: routeFrom.lon, lat: routeFrom.lat, name: routeFrom.name } }
             routeFrom = null; closePopups(); app.tab = 'plugin:plan'
@@ -297,8 +301,12 @@
       // the popup stays open until it is closed by its × (or by clicking its marker again), and is left alone while open
       const pop = m.getPopup()
       const sig = [n.nickname, n.long_name, n.color, n.icon, n.picture, n.owned, n.team, n.tags, n.battery, n.hops, Math.round((n.last_heard || 0) / 60)].join('|')
-      if (!pop) m.setPopup(new maplibregl.Popup({ offset: 14, closeOnClick: false, maxWidth: '300px' }).setDOMContent(popup(n)))
-      else if ((dot as any)._sig !== sig && !(pop.isOpen() && pop.getElement()?.contains(document.activeElement))) pop.setDOMContent(popup(n))
+      // a popup's contents are made when it opens, and made again while open only when the node changed
+      if (!pop) {
+        const p = new maplibregl.Popup({ offset: 14, closeOnClick: false, maxWidth: '300px' }).setDOMContent(document.createElement('div'))
+        p.on('open', () => p.setDOMContent(popup(untrack(() => findNode(n.radio_id, n.node_id)) || n)))
+        m.setPopup(p)
+      } else if ((dot as any)._sig !== sig && pop.isOpen() && !pop.getElement()?.contains(document.activeElement)) pop.setDOMContent(untrack(() => popup(n)))
       ;(dot as any)._sig = sig
     }
     for (const [key, m] of markers) if (!want.has(key)) { m.remove(); markers.delete(key) }
@@ -310,7 +318,7 @@
     if (!map) return false
     const span = String(paneOpt('map', 'span'))
     const f = app.location?.fix
-    const own = Object.entries(app.my).map(([rid, me]: [string, any]) => (app.nodes[rid] || []).find((n) => n.node_id === me?.id)).find((n) => n && place(n))
+    const own = Object.entries(app.my).map(([rid, me]: [string, any]) => findNode(rid, me?.id)).find((n) => n && place(n))
     const center: [number, number] | null = f ? [f.lon, f.lat] : own ? place(own) : null
     if (span !== 'fit' && center) {
       const half = Number(span) / 2, dy = half / 110.54, dx = half / (111.32 * Math.max(0.2, Math.cos((center[1] * Math.PI) / 180)))
@@ -482,7 +490,7 @@
     const info: typeof trailInfo = {}, lines: any[] = [], dots: any[] = []
     for (const [key, pts] of Object.entries(by)) {
       const [rid, nid] = [key.split('|')[0], key.slice(key.indexOf('|') + 1)]
-      const n = (app.nodes[rid] || []).find((x) => x.node_id === nid)
+      const n = findNode(rid, nid)
       const color = n ? nodeColor(n) : radioColor(rid)
       let km = 0
       for (let i = 1; i < pts.length; i++) km += dist(pts[i - 1], pts[i])
@@ -504,12 +512,12 @@
     }
   }
   // drawn again when the choice changes, and a little after a tracked node reports a new place
-  const trailSig = $derived(wanted.join(',') + '@' + prefs.trailHours + '@' + wanted.map((k) => { const n = (app.nodes[k.split('|')[0]] || []).find((x) => x.node_id === k.slice(k.indexOf('|') + 1)); return n ? n.lat + ',' + n.lon : '' }).join(';'))
+  const trailSig = $derived(wanted.join(',') + '@' + prefs.trailHours + '@' + wanted.map((k) => { const n = findNode(k.split('|')[0], k.slice(k.indexOf('|') + 1)); return n ? n.lat + ',' + n.lon : '' }).join(';'))
   $effect(() => { void trailSig; trailsSoon() })
   $effect(() => {                                  // follow
     const k = prefs.follow
     if (!ready || !k || !map) return
-    const n = (app.nodes[k.split('|')[0]] || []).find((x) => x.node_id === k.slice(k.indexOf('|') + 1))
+    const n = findNode(k.split('|')[0], k.slice(k.indexOf('|') + 1))
     const at = n && place(n)
     if (at) map.easeTo({ center: at, duration: 600 })
   })
@@ -741,7 +749,7 @@
   $effect(() => {
     const f = app.focus
     if (!ready || !f || !map) return
-    const n = (app.nodes[f.radio] || []).find((x) => x.node_id === f.node)
+    const n = findNode(f.radio, f.node)
     if (n && place(n)) show(n)
   })
 
@@ -927,6 +935,9 @@
       {#each app.radios as r}
         <label class="row"><input type="checkbox" checked={!hidden[r.id]} onchange={(e) => showRadio(r.id, e.currentTarget.checked)} style="width:auto" />
           <span class="dot" style="background:{radioColor(r.id)}"></span>{r.label}</label>
+        {#if r.status?.state !== 'connected'}
+          <label class="row offline soft" title="While this radio is not connected its nodes are not drawn. Tick to keep showing the nodes it last heard."><input type="checkbox" checked={prefs.keepOffline.includes(r.id)} onchange={(e) => (prefs.keepOffline = e.currentTarget.checked ? [...prefs.keepOffline.filter((x) => x !== r.id), r.id] : prefs.keepOffline.filter((x) => x !== r.id))} style="width:auto" /> not connected: keep its nodes on the map</label>
+        {/if}
       {/each}
     </div>
     <div class="small soft count">{shown.length} nodes, {placed.length} with a position{#if app.tak?.units?.length} · {app.tak.units.length} TAK user{app.tak.units.length > 1 ? 's' : ''}{/if}{#if !base} · no map tiles are configured, so only nodes are shown{/if}</div>
@@ -941,7 +952,7 @@
       </form>
     {:else if app.me.role !== 'viewer' && wpRadios.length}<div class="filters small soft">Right-click (or long-press) the map to share a waypoint.</div>{/if}
     <div class="nodes">
-      {#each shown as n (n.radio_id + '|' + n.node_id)}
+      {#each shown.slice(0, rows) as n (n.radio_id + '|' + n.node_id)}
         {@const key = trackKey(n.radio_id, n.node_id)}
         {@const tracked = prefs.tracked.includes(key)}
         <div class="noderow" class:tracked>
@@ -957,6 +968,7 @@
           <button class="mini" class:on={tracked} onclick={() => toggleTrack(key)} aria-pressed={tracked} title={tracked ? 'Stop tracking this node' : 'Track this node and show its trail'} aria-label="Track">{tracked ? '★' : '☆'}</button>
         </div>
       {/each}
+      {#if shown.length > rows}<button class="more" onclick={() => (rows += 500)}>Show {Math.min(500, shown.length - rows)} more of {shown.length - rows} not shown</button>{/if}
     </div>
   </aside>
 </div>
@@ -966,6 +978,8 @@
   .map { flex: 1; min-width: 0; }
   aside { width: 18em; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--panel); }
   .filters, .radios, .count { padding: 0.5em 0.7em 0; }
+  .more { margin: 0.5em 0.7em; }
+  .offline { margin-left: 1.4em; font-size: 0.92em; }
   .radios label { margin: 0.2em 0; color: var(--ink); }
   .nodes { flex: 1; overflow-y: auto; margin-top: 0.5em; border-top: 1px solid var(--line); }
   aside.nolist .nodes { display: none; } aside.nolist { height: auto; }

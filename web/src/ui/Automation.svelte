@@ -1,6 +1,6 @@
 <script lang="ts">
   // The Automation plugin: rules, areas and notification addresses (services/automation.py). Administrators only.
-  import { app, attempt, say, nodeName } from '../lib/state.svelte'
+  import { app, attempt, say, nodeName, listed } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import { dateText, timeText } from '../lib/prefs.svelte'
 
@@ -81,7 +81,7 @@
             <label for="rx">On radio</label><select id="rx" bind:value={edit.then.radio}>{#each app.radios as r (r.id)}<option value={r.id}>{r.label || r.id}</option>{/each}</select>
             <label for="ry">To</label><select id="ry" bind:value={edit.then.target}><option value="channel">A private channel</option><option value="node">One node</option></select>
             {#if edit.then.target === 'channel'}<label for="rz">Channel</label><select id="rz" bind:value={edit.then.channel} translate="no">{#each privateChannels(edit.then.radio) as c (c.index)}<option value={c.index}>{c.name || 'channel ' + c.index}</option>{:else}<option value={-1}>This radio has no private channel</option>{/each}</select>
-            {:else}<label for="rp">Node</label><select id="rp" bind:value={edit.then.peer} translate="no"><option value="">Choose…</option>{#each app.nodes[edit.then.radio] || [] as n (n.node_id)}<option value={n.node_id}>{nodeName(edit.then.radio, n.node_id)}</option>{/each}</select>{/if}
+            {:else}<label for="rp">Node</label><select id="rp" bind:value={edit.then.peer} translate="no"><option value="">Choose…</option>{#each (app.nodes[edit.then.radio] || []).filter(listed) as n (n.node_id)}<option value={n.node_id}>{nodeName(edit.then.radio, n.node_id)}</option>{/each}</select>{/if}
           {:else if edit.then.type === 'notify'}
             <label for="rq">To</label><select id="rq" bind:value={edit.then.to}>{#each v.notify as n (n.id)}<option value={n.id}>{n.name}</option>{:else}<option value="">Add a notification address below first</option>{/each}</select>
           {/if}

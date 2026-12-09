@@ -24,7 +24,7 @@
 <meta name="twitter:image" content="https://meshfu.com/img/og-meshfu.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebSite", "name": "MeshFu", "url": "https://meshfu.com/"}</script>
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "MeshFu", "softwareVersion": "0.9", "applicationCategory": "CommunicationApplication", "operatingSystem": "Linux (Docker); Windows through WSL 2", "description": "Self-hosted web client for mesh radios: Meshtastic, MeshCore, experimental Reticulum, APRS, SMS and more, with offline maps, route planning, TAK server integration and emergency tools.", "url": "https://meshfu.com/", "image": "https://meshfu.com/img/og-meshfu.png", "screenshot": "https://meshfu.com/img/map.png", "license": "https://www.gnu.org/licenses/gpl-3.0.html", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "codeRepository": "https://github.com/arugulax/meshfu"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "MeshFu", "softwareVersion": "0.98", "applicationCategory": "CommunicationApplication", "operatingSystem": "Linux (Docker); Windows through WSL 2", "description": "Self-hosted web client for mesh radios: Meshtastic, MeshCore, Reticulum, APRS, SMS and more, with offline maps, route planning, TAK server integration and emergency tools.", "url": "https://meshfu.com/", "image": "https://meshfu.com/img/og-meshfu.png", "screenshot": "https://meshfu.com/img/map.png", "license": "https://www.gnu.org/licenses/gpl-3.0.html", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "codeRepository": "https://github.com/arugulax/meshfu"}</script>
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
 <script src="theme.js"></script>
 <link rel="stylesheet" href="style.css">
@@ -40,9 +40,12 @@
         <a href="#maps">Maps</a>
         <a href="#tak">TAK</a>
         <a href="#install">Install</a>
-        <a href="#licenses">Licenses</a>
+        <a href="loom.html">Loom</a>
         <a href="pocket.html">Pocket</a>
         <a href="radiohead.html">RadioHead</a>
+        <a href="roadmap.html">Roadmap</a>
+        <a href="faq.html">FAQ</a>
+        <a href="#licenses">Licenses</a>
       </nav>
     </div>
     <div class="hero" id="top">
@@ -54,7 +57,7 @@
           <a class="btn go" href="#install">How it installs</a>
           <a class="btn" href="https://github.com/arugulax/meshfu">Source on GitHub</a>
         </div>
-        <span class="status below">Version 0.9 · beta</span>
+        <span class="status below">Version 0.98 · testing preview</span>
       </div>
       <div class="log" role="img" aria-label="An example of MeshFu's packet log: messages and positions arriving from several radios">
         <div><span class="t">19:02:11</span> <span class="rx">rx</span> meshtastic <b>Hut crew</b> text  snr 6.5  1 hop</div>
@@ -128,7 +131,7 @@
         <tbody>
           <tr><td>Meshtastic</td><td>USB, network or Bluetooth</td><td class="yes">Send and receive</td><td>Channels, direct messages, replies, reactions, waypoints, radio settings, backup and restore</td></tr>
           <tr><td>MeshCore</td><td>USB, network or Bluetooth (companion radio)</td><td class="yes">Send and receive</td><td>Channels, direct messages with delivery confirmation, contacts by card, repeater management</td></tr>
-          <tr><td>Reticulum <span class="exp">Experimental</span></td><td>A Reticulum node of yours that has a LoRa radio</td><td class="yes">Send and receive</td><td>LoRa only for now: direct conversations, files and pages. Full Reticulum support is planned. Its license conditions are shown for acceptance when it is switched on</td></tr>
+          <tr><td>Reticulum <span class="exp">Preview</span></td><td>LoRa radios, the local network, the internet, packet radio, through <a href="loom.html">MeshFu Loom</a></td><td class="yes">Send and receive</td><td>Conversations, groups, files and pictures; messages held for people who are offline; Nomad Network pages; voice calls with an add-on. Works with Sideband, MeshChat and Nomad Network. Its license conditions are shown for acceptance when it is switched on</td></tr>
           <tr><td>Meshtastic over MQTT</td><td>An MQTT broker</td><td class="yes">Send and receive</td><td>No radio needed; listen-only by default</td></tr>
           <tr><td>APRS</td><td>The APRS internet service, or a KISS modem such as Direwolf</td><td class="yes">Send and receive</td><td>Receive only until you give your call sign; then it sends too. An amateur call sign works on either source, a GMRS call sign through a radio modem</td></tr>
           <tr><td>SMS</td><td>A cellular modem in the server</td><td class="yes">Send and receive</td><td>A phone number is a conversation; a group of numbers can be bridged to a mesh channel</td></tr>
@@ -140,7 +143,7 @@
       </table>
     </div>
     <p class="note"><strong>What is switched on.</strong> Every kind of radio in this table is in MeshFu, but only Meshtastic is switched on to begin with. An administrator switches on the others with one press each, so a radio type you do not use costs no memory or processor time. Reticulum's license adds conditions of use, shown before it is switched on and on the <a href="licenses.html#conditions">licenses page</a>.</p>
-    <p class="note"><strong>What has been proven so far.</strong> Meshtastic and MeshCore have been run against real radios, and Reticulum over LoRa in an experimental setup. The other rows have been tested only against simulated devices and feeds. This table will say so until that changes.</p>
+    <p class="note"><strong>What has been proven so far.</strong> Meshtastic and MeshCore have been run against real radios. Reticulum has been run over LoRa, the local network and the internet, and against Sideband and MeshChat. The other rows have been tested only against simulated devices and feeds. This table will say so until that changes.</p>
     <div class="cols">
       <div><h3>Bridges</h3><p>A private channel on one mesh can be carried to a private channel on another, in one direction or both, with a rate limit. Open channels are never bridged.</p></div>
       <div><h3>Emergency reports</h3><p>MeshFu reads and writes MECP emergency reports. A MAYDAY or URGENT sounds on every open page, opens an incident, and is resent until someone acknowledges it.</p></div>
@@ -220,7 +223,7 @@ docker compose up -d</pre>
       <div><h3>What the container is given</h3><p>The usual setup is a privileged container on the host's network with the Docker socket, so that USB radios, Bluetooth and the TAK installer work without per-machine settings. That is full control of the machine. A narrower setup is documented for when that is not wanted.</p></div>
       <div><h3>First visit</h3><p>The first user to open the page creates the administrator account. After that MeshFu offers, once, to set up a TAK server. Nothing else is asked.</p></div>
     </div>
-    <p class="note"><strong>Version 0.9 is a beta.</strong> The source is at <a href="https://github.com/arugulax/meshfu">github.com/arugulax/meshfu</a>. It has been run on Linux as a container; the Windows path through WSL has been written but not yet run on a Windows machine. Expect rough edges and tell us about them. What comes next is on the <a href="https://github.com/arugulax/meshfu/blob/main/ROADMAP.md">roadmap</a>.</p>
+    <p class="note"><strong>Version 0.98 is a testing preview.</strong> Most features work; some bugs remain in less common setups. The source is at <a href="https://github.com/arugulax/meshfu">github.com/arugulax/meshfu</a>. It has been run on Linux as a container; the Windows path through WSL has been written but not yet run on a Windows machine. Tell us what breaks. What comes next is on the <a href="roadmap.html">roadmap</a>, and short answers to common questions are in the <a href="faq.html">FAQ</a>.</p>
   </div>
 </section>
 
@@ -245,8 +248,9 @@ docker compose up -d</pre>
   <div class="wrap">
     <div class="kicker">Complementary projects</div>
     <h2>Beyond the browser tab</h2>
-    <p class="lede">Two smaller projects take MeshFu where a server and a browser cannot go.</p>
+    <p class="lede">Loom does Reticulum for MeshFu and also runs on its own. Two smaller projects take MeshFu where a server and a browser cannot go.</p>
     <div class="cards">
+      <a class="cardlink" href="loom.html"><img src="img/loom-logo.svg" alt="" width="56" height="56"><span><strong>MeshFu Loom</strong> <span class="exp">v0.98 · preview</span><br>A complete Reticulum node set up from a web page. MeshFu uses it for every Reticulum radio, and it runs on its own too. Kept separate so MeshFu stays small for people who only use Meshtastic or MeshCore.</span></a>
       <a class="cardlink" href="pocket.html"><img src="img/pocket-logo.svg" alt="" width="56" height="56"><span><strong>MeshFu Pocket</strong> <span class="exp">v0.9</span><br>Open firmware that turns a small e-ink reader into an e-book reader and a Meshtastic messenger, paired with a radio by Bluetooth.</span></a>
       <a class="cardlink" href="radiohead.html"><img src="img/radiohead-logo.svg" alt="" width="56" height="56"><span><strong>MeshFu RadioHead</strong> <span class="exp">v0.5 · experimental</span><br>A Raspberry Pi image that holds the radios where the antennas are, while MeshFu runs on a machine indoors.</span></a>
     </div>
@@ -267,7 +271,7 @@ docker compose up -d</pre>
 
 <footer>
   <div class="wrap">
-    <p><strong>MeshFu</strong> · free software under the GNU General Public License, version 3 · <a href="licenses.html">Licenses and notices</a> · <a href="https://github.com/arugulax/meshfu/issues/new?template=feature_request.yml">Suggest a feature</a></p>
+    <p><strong>MeshFu</strong> · free software under the GNU General Public License, version 3 · <a href="roadmap.html">Roadmap</a> · <a href="faq.html">FAQ</a> · <a href="licenses.html">Licenses and notices</a> · <a href="https://github.com/arugulax/meshfu/issues/new?template=feature_request.yml">Suggest a feature</a></p>
     <p>MeshFu is an independent project. It is not affiliated with Meshtastic LLC, the MeshCore project, the Reticulum project, the TAK Product Center or any other organization named on this site.</p>
     <p>This site sets no cookies of its own. The Ko-fi button is loaded from ko-fi.com.</p>
   </div>

@@ -1,0 +1,6 @@
+The sounds in this folder are from the Android Open Source Project
+(https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/data/sounds/),
+Copyright The Android Open Source Project, licensed under the Apache License, Version 2.0
+(LICENSE-Apache-2.0.txt in this folder). They are unchanged; only the file names were changed
+(a category prefix, lower case): ring-* from ringtones/ogg, note-* from notifications/ogg and
+alarm-* from alarms/ogg.

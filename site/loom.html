@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MeshFu Loom: a Reticulum node you set up from a web page</title>
+<meta name="description" content="MeshFu Loom is a complete Reticulum node with messaging, mailboxes, pages and plugins, set up from a web page. It runs inside MeshFu or on its own. v0.98, testing preview.">
+<link rel="canonical" href="https://meshfu.com/loom.html">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0f1820">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MeshFu">
+<meta property="og:title" content="MeshFu Loom: a Reticulum node you set up from a web page">
+<meta property="og:description" content="A complete Reticulum node with messaging, mailboxes, pages and plugins, set up from a web page. Inside MeshFu or on its own.">
+<meta property="og:url" content="https://meshfu.com/loom.html">
+<meta property="og:image" content="https://meshfu.com/img/og-meshfu.png">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="MeshFu Loom: a Reticulum node you set up from a web page">
+<meta name="twitter:description" content="A complete Reticulum node with messaging, mailboxes, pages and plugins, set up from a web page. Inside MeshFu or on its own.">
+<meta name="twitter:image" content="https://meshfu.com/img/og-meshfu.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "MeshFu Loom", "softwareVersion": "0.98", "applicationCategory": "CommunicationApplication", "operatingSystem": "Linux, macOS, Windows (Python)", "description": "A complete Reticulum node with LXMF messaging, set up from a web page instead of a config file. Runs on its own or inside MeshFu.", "url": "https://meshfu.com/loom.html", "license": "https://opensource.org/license/mit", "isAccessibleForFree": true, "codeRepository": "https://github.com/arugulax/meshfu-loom", "isPartOf": {"@type": "WebSite", "name": "MeshFu", "url": "https://meshfu.com/"}}</script>
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<script src="theme.js"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="mast">
+  <div class="wrap">
+    <div class="bar">
+      <a class="brand" href="./"><img src="img/logo.svg" alt="">MeshFu</a>
+      <nav aria-label="Pages">
+        <a href="./">MeshFu</a>
+        <a href="loom.html">Loom</a>
+        <a href="pocket.html">Pocket</a>
+        <a href="radiohead.html">RadioHead</a>
+        <a href="roadmap.html">Roadmap</a>
+        <a href="faq.html">FAQ</a>
+        <a href="licenses.html">Licenses</a>
+      </nav>
+    </div>
+    <div class="hero single" id="top">
+      <div>
+        <span class="status">Version 0.98 · testing preview</span>
+        <h1 class="named"><img src="img/loom-logo.svg" alt="" width="144" height="144"><span>MeshFu <em>Loom</em></span></h1>
+        <p>A complete Reticulum node that you set up from a web page instead of a settings file. MeshFu uses it for every Reticulum radio, and you can also run it on its own.</p>
+        <p>Reticulum is a mesh network that works over almost anything: LoRa radios, the local network, the internet, packet radio. Loom gives it messages, mailboxes, pages and plugins, and works with the apps people already use on it, such as Sideband, MeshChat, Columba and Nomad Network.</p>
+        <div class="cta">
+          <a class="btn go" href="#run">Run it</a>
+          <a class="btn" href="https://github.com/arugulax/meshfu-loom">Source on GitHub</a>
+        </div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<section id="why">
+  <div class="wrap">
+    <div class="kicker">Why it is separate</div>
+    <h2>Reticulum is big. Most people do not need all of it.</h2>
+    <p class="lede">Reticulum can do far more than Meshtastic or MeshCore: hold mail for people who are offline, host pages, run group chats, carry voice calls, serve whole libraries. Someone who only uses Meshtastic or MeshCore needs none of that.</p>
+    <div class="cols">
+      <div><h3>MeshFu stays small</h3><p>All of Reticulum lives in Loom, not in MeshFu. If you never switch Reticulum on, none of it is started and none of it uses memory or processor time.</p></div>
+      <div><h3>A node on its own</h3><p>Some people want a Reticulum node and nothing else, for example on a small computer by the antenna. Loom runs by itself, with its own page, and MeshFu can connect to it later.</p></div>
+      <div><h3>Extras stay extras</h3><p>Inside Loom, almost everything beyond messages is a plugin, off until you switch it on. Voice and libraries are separate add-ons you install only if you want them.</p></div>
+      <div><h3>Licenses stay clear</h3><p>Reticulum and its messaging library come with their own terms. Running them in their own program keeps them apart from the other radio libraries MeshFu uses. Loom itself is under the MIT license.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="what">
+  <div class="wrap">
+    <div class="kicker">What it does</div>
+    <h2>Everything a Reticulum node needs</h2>
+    <div class="cols">
+      <div><h3>Connections from a form</h3><p>The local network, the public Reticulum network through community hubs, a RadioHead or another node, a LoRa radio running RNode firmware, packet radio and more. LoRa settings are checked against your region's limits.</p></div>
+      <div><h3>Messages</h3><p>Conversations with delivery marks, replies, reactions, files, pictures and groups. A message to someone who is away waits, and goes when they are heard again.</p></div>
+      <div><h3>Mailboxes</h3><p>Reticulum calls them propagation nodes: they hold messages for people who are offline until they collect them. Loom uses them, and can be one for your area.</p></div>
+      <div><h3>Pages and files</h3><p>Read Nomad Network pages (simple text pages served over the mesh), download their files, and serve pages of your own, with an editor.</p></div>
+      <div><h3>People</h3><p>Favorites, address cards with a QR code, blocking, and messages on paper: an encrypted message as a QR code to print or show.</p></div>
+      <div><h3>Location, if you want</h3><p>Sharing your position is off until you switch it on, and you choose how precise it is for each person and each group.</p></div>
+      <div><h3>Radio setup without flashing</h3><p>Read a board that already runs RNode firmware, set its radio values, and add it as a connection in one step. Loom never writes firmware.</p></div>
+      <div><h3>An API</h3><p>Everything the page does is also available to other programs, with live events. This is how MeshFu talks to it.</p></div>
+    </div>
+    <h3 class="sub">Plugins in the box</h3>
+    <p class="small" style="margin-top:0.4rem">Each one is off until you switch it on in Loom's settings, and then has its own tab.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Plugin</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td>Pages</td><td>Browse Nomad Network pages and download files.</td></tr>
+          <tr><td>Page hosting</td><td>Serve your own pages and files to Nomad Network, MeshChat and Loom users. Pages are only shown, never run, so nothing a visitor sends runs on your machine.</td></tr>
+          <tr><td>Propagation node</td><td>Be the area's mailbox: hold messages for people who are offline.</td></tr>
+          <tr><td>Rooms</td><td>Group chat rooms. Join rooms on any hub you hear, or host a hub yourself.</td></tr>
+          <tr><td>Network tools</td><td>See your connections and traffic, the routes the node knows, the way to a destination, a speed test to another node, and who has announced themselves.</td></tr>
+          <tr><td>Monitoring</td><td>Numbers for Prometheus or InfluxDB, for people who already watch their machines that way.</td></tr>
+          <tr><td>Bots</td><td>Answers by rule, a ping, an away message. Limited to a few answers a minute, and never an answer to an answer.</td></tr>
+          <tr><td>Remote administration</td><td>Let chosen people run commands on this node over the mesh. Off, and nobody allowed, until you decide otherwise.</td></tr>
+          <tr><td>More connections</td><td>I2P, for people who already run it.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="addons">
+  <div class="wrap">
+    <div class="kicker">Add-ons</div>
+    <h2>Voice and libraries, installed separately</h2>
+    <p class="lede">Two add-ons live in their own repositories, because the libraries they need come with licenses that Loom itself does not have.</p>
+    <div class="cols">
+      <div><h3>Voice</h3><p>Calls with Sideband and other Reticulum phones, push to talk, voice rooms (like a radio net), voicemail, and hosting your own voice room server. The browser is the microphone and speaker. It needs LXST, Reticulum's voice library, which you install yourself: its license forbids commercial use and changed copies, so it is never bundled. MIT license. <a href="https://github.com/arugulax/meshfu-loom-voice">meshfu-loom-voice</a></p></div>
+      <div><h3>Library</h3><p>Serves ZIM archives (Wikipedia, dictionaries, medical and how-to references from the Kiwix library) as pages anyone on the mesh can read and search, with no internet. It uses libzim, which is GPL, so this add-on is GPL too. <a href="https://github.com/arugulax/meshfu-loom-library">meshfu-loom-library</a></p></div>
+    </div>
+    <p class="note"><strong>Voice needs a fast link.</strong> Calls work over the internet, the local network and fast radios. A typical LoRa setting is far too slow: a call rings but does not hold.</p>
+  </div>
+</section>
+
+<section id="run">
+  <div class="wrap">
+    <div class="kicker">Run it</div>
+    <h2>Inside MeshFu, or on its own</h2>
+    <p class="lede">In MeshFu, nothing needs installing: switch Reticulum on, add a Reticulum radio, and MeshFu starts a Loom for it. Administrators reach that Loom's own page from the radio. To run Loom by itself, you need Python 3.10 or newer.</p>
+<pre><span class="c"># Loom on its own (not on PyPI yet; this installs the release from GitHub)</span>
+pip install https://github.com/arugulax/meshfu-loom/releases/download/v0.98.0/meshfu_loom-0.98.0-py3-none-any.whl
+meshfu-loom serve      <span class="c"># the page is at http://127.0.0.1:8740/</span>
+meshfu-loom token      <span class="c"># the password the page asks for</span>
+
+<span class="c"># the add-ons, if you want them, then switch them on in Loom's settings</span>
+pip install lxst https://github.com/arugulax/meshfu-loom-voice/releases/download/v0.98.0/meshfu_loom_voice-0.98.0-py3-none-any.whl
+pip install https://github.com/arugulax/meshfu-loom-library/releases/download/v0.98.0/meshfu_loom_library-0.98.0-py3-none-any.whl</pre>
+    <div class="cols">
+      <div><h3>The public network</h3><p>On first start, a new node joins the public Reticulum network through two community hubs, and finds nodes on your local network. The page says so, with one switch to stay off the public network. Your node's name stays empty until you set one.</p></div>
+      <div><h3>From other computers</h3><p>The page answers only on the machine itself at first. To open it from elsewhere, run it with https (<code>--host 0.0.0.0 --cert ... --key ...</code>) or behind a web server that adds https.</p></div>
+      <div><h3>The add-ons and MeshFu</h3><p>MeshFu's container includes Loom, but not the Voice and Library add-ons yet. For now, install them beside a Loom you run on its own, and connect MeshFu to that Loom.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="state">
+  <div class="wrap">
+    <div class="kicker">Where it stands</div>
+    <h2>Version 0.98, a testing preview</h2>
+    <div class="plain">
+      <p>Most features work; some bugs remain in less common setups. Loom has exchanged messages, files, pictures, replies and reactions with Sideband and Reticulum MeshChat, left messages in mailboxes for them, and held voice calls with Sideband in both directions.</p>
+      <p>Not checked yet: voice calls with Columba (it needs a real phone), MeshChatX's side of a call, address cards and paper messages with Sideband, and setting up an RNode on a real board. Voice notes recorded in some browsers cannot yet be played by other apps. What comes next is on the <a href="roadmap.html">roadmap</a>.</p>
+      <p>The source is at <a href="https://github.com/arugulax/meshfu-loom">github.com/arugulax/meshfu-loom</a>. Loom started from the code of MeshChatX, and the repository credits it.</p>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p><strong>MeshFu</strong> · <a href="./">Home</a> · <a href="faq.html">FAQ</a> · <a href="licenses.html">Licenses and notices</a> · <a href="https://github.com/arugulax/meshfu/issues/new?template=feature_request.yml">Suggest a feature</a></p>
+    <p>MeshFu Loom is an independent project. It is not affiliated with the Reticulum project or the makers of Sideband, MeshChat, MeshChatX, Columba, Nomad Network or Partyline.</p>
+    <p>This site sets no cookies of its own. The Ko-fi button is loaded from ko-fi.com.</p>
+  </div>
+</footer>
+
+<div class="kofi-foot" style="text-align:center;padding:0 0 40px">
+  <span id="kofi-image"><a href='https://ko-fi.com/X3U521F6CP' target='_blank' rel='noopener'><img height='36' style='border:0px;height:36px;' src='https://storage.ko-fi.com/cdn/kofi5.png?v=6' border='0' alt='Support this project at ko-fi.com' /></a></span>
+  <script type='text/javascript' src='https://storage.ko-fi.com/cdn/widget/Widget_2.js'></script>
+  <script type='text/javascript'>
+    if (window.kofiwidget2) {
+      kofiwidget2.init('Support this project on Ko-fi', '#72a4f2', 'X3U521F6CP');
+      kofiwidget2.draw();
+      document.getElementById('kofi-image').hidden = true; // the button stands in for the picture
+    }
+  </script>
+</div>
+</body>
+</html>

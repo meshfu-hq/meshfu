@@ -43,7 +43,7 @@ from ..services.maps import Maps, MapsError, gpx, kml, tak_package
 
 COOKIE = "mm_session"
 API_LEVEL = 3
-PROTOCOLS = {"meshtastic": "Meshtastic", "meshcore": "MeshCore", "meshtastic-mqtt": "Meshtastic over MQTT", "reticulum": "Reticulum (LoRa only for now)", "meshcom": "MeshCom", "lora-sdr": "LoRa by SDR (receive only)", "aprs": "APRS", "sms": "SMS (cellular modem)", "iridium": "Iridium satellite", "adsb": "Aircraft (ADS-B)", "ais": "Ships (AIS)", "demo": "Demo"}
+PROTOCOLS = {"meshtastic": "Meshtastic", "meshcore": "MeshCore", "meshtastic-mqtt": "Meshtastic over MQTT", "reticulum": "Reticulum", "meshcom": "MeshCom", "lora-sdr": "LoRa by SDR (receive only)", "aprs": "APRS", "sms": "SMS (cellular modem)", "iridium": "Iridium satellite", "adsb": "Aircraft (ADS-B)", "ais": "Ships (AIS)", "demo": "Demo"}
 
 
 def create_app(cfg, host_options=None):
@@ -228,8 +228,10 @@ def create_app(cfg, host_options=None):
         """How a radio is reached, in words, so that "connected" is not taken for more than it means: {how, note}."""
         c = str(conn or "")
         if protocol == "reticulum":
-            return {"how": "network link to a Reticulum node", "note": "Reticulum in MeshFu is for LoRa only for now: it reaches a Reticulum node that has a LoRa radio. Connected means "
-                    "the link to that node is up; whether the node's LoRa radio is working cannot be seen from here. Full Reticulum support is planned."}
+            if c.startswith("loom:http"):
+                return {"how": "MeshFu Loom running elsewhere", "note": "Connected means that Loom answers. Which of its interfaces are up is on its page."}
+            return {"how": "MeshFu Loom run by this server", "note": "Connected means this server's Reticulum node is running. Which of its interfaces "
+                    "(local network, public hubs, a RadioHead, LoRa) are up is on the radio's node page."}
         if protocol == "meshtastic-mqtt":
             return {"how": "MQTT broker", "note": "Connected means the broker answers. No radio is involved on this side."}
         if protocol == "aprs":
@@ -521,9 +523,57 @@ def create_app(cfg, host_options=None):
         hub.publish(None, "people", None)
         return store.people()
 
+    def ways_to(person_id):
+        """A person's nodes on every radio, best way first: the one they prefer if its radio is connected, then the
+        ones on connected radios heard most recently, then the rest."""
+        person = store.person(person_id)
+        if not person:
+            raise HTTPException(404, "No such person.")
+        prefer = json.loads(person.get("prefer") or "null") or {}
+        out = []
+        for w in store.ways(person_id):
+            p = host.get(w["radio_id"])
+            connected = bool(p and p.status.get("state") == "connected")
+            direct = bool(p and "direct" in (p.about.get("capabilities") or ()))
+            out.append({"radio": w["radio_id"], "radio_label": w["label"] or w["radio_id"], "protocol": w["protocol"], "node_id": w["node_id"],
+                        "name": w["nickname"] or w["long_name"], "last_heard": w["last_heard"], "hops": w["hops"], "connected": connected,
+                        "can_send": connected and direct,
+                        "preferred": prefer.get("radio") == w["radio_id"] and prefer.get("node_id") == w["node_id"]})
+        out.sort(key=lambda w: (not w["can_send"], not w["preferred"], -(w["last_heard"] or 0)))
+        return person, out
+
+    @app.get("/api/people/{person_id}/ways")
+    def person_ways(person_id: int, who=viewer):
+        """How a person can be reached, best first (see "reach a person")."""
+        return {"ways": ways_to(person_id)[1]}
+
+    @app.post("/api/people/{person_id}/send")
+    async def person_send(person_id: int, body: dict = Body(...), who=operator):
+        """Send to a person by the best way, or by the one given ({"radio", "node_id"}); says which way it used."""
+        text = (body.get("text") or "").strip()
+        if not text:
+            raise HTTPException(400, "Nothing to send.")
+        person, ways = ways_to(person_id)
+        if body.get("radio"):
+            ways = [w for w in ways if w["radio"] == body["radio"] and w["node_id"] == body.get("node_id")]
+            if not ways:
+                raise HTTPException(400, "That is not one of %s's ways." % person["name"])
+        way = next((w for w in ways if w["can_send"]), None)
+        if not way:
+            raise HTTPException(409, "%s cannot be reached now: none of their radios here is connected." % person["name"])
+        try:
+            msg = await radios.send_text(way["radio"], text, peer=way["node_id"])
+        except RadioError as e:
+            raise HTTPException(400, str(e))
+        return {"way": way, "message": msg, "others": [w for w in ways if w is not way and w["can_send"]]}
+
     @app.patch("/api/people/{person_id}")
     def person_edit(person_id: int, body: dict = Body(...), who=operator):
-        store.edit_person(person_id, **{k: body[k] for k in ("name", "color", "notes") if k in body})
+        fields = {k: body[k] for k in ("name", "color", "notes") if k in body}
+        if "prefer" in body:
+            pr = body["prefer"]
+            fields["prefer"] = json.dumps({"radio": str(pr["radio"]), "node_id": str(pr["node_id"])}) if pr else None
+        store.edit_person(person_id, **fields)
         store.link_person(person_id, body.get("add"), body.get("remove"))
         hub.publish(None, "people", None)
         return store.people()
@@ -848,7 +898,8 @@ def create_app(cfg, host_options=None):
     MINE = "#2e7d32"
 
     def prefs_view():
-        return {"mine_color": store.pref("mine_color") or MINE, "mine_color_default": MINE, "home_icon": store.pref("home_icon") or "", "home_picture": store.pref("home_picture") or ""}
+        return {"mine_color": store.pref("mine_color") or MINE, "mine_color_default": MINE, "home_icon": store.pref("home_icon") or "", "home_picture": store.pref("home_picture") or "",
+                "rnx_role": store.pref("rnx_role") or "admin"}
 
     @app.get("/api/prefs")
     def prefs(who=viewer):
@@ -865,6 +916,10 @@ def create_app(cfg, host_options=None):
             store.set_pref("home_icon", str(body["home_icon"] or "")[:16])
         if body.get("home_picture") is None and "home_picture" in body:
             store.set_pref("home_picture", "")
+        if "rnx_role" in body:                  # who may run commands on other Reticulum nodes (rnx); admins unless chosen otherwise
+            if body["rnx_role"] not in ("admin", "operator"):
+                raise HTTPException(400, "The role must be operator or admin.")
+            store.set_pref("rnx_role", body["rnx_role"])
         if body.get("reset_mine"):
             store._run("UPDATE nodes SET color=NULL WHERE owned=1")
         hub.publish(None, "prefs", prefs_view())
@@ -1131,15 +1186,157 @@ def create_app(cfg, host_options=None):
         method = str(body.get("method") or "")
         if method not in (p.about.get("extras") or ()):
             raise HTTPException(400, "This radio does not support that.")
+        if method in ("loom_endpoint", "voicemail_audio"):   # server-side only: the Loom token, and sound served by /voicemail/<id>
+            raise HTTPException(403, "Not available from the page.")
+        if (method.startswith("voice_") or method.startswith("rooms_")) and method not in ("voice_status", "rooms_status", "rooms_servers") and rank(who["role"]) < rank("operator"):
+            raise HTTPException(403, "Calls require the operator role.")
         if method in ("remote_command", "remote_login", "flood_scope", "sync_time", "remote_settings", "remote_set", "remote_action") and rank(who["role"]) < rank("admin"):
             raise HTTPException(403, "This requires the admin role.")
+        if method == "rnx_command" and rank(who["role"]) < rank(store.pref("rnx_role") or "admin"):
+            raise HTTPException(403, "Running commands on other nodes requires the %s role." % (store.pref("rnx_role") or "admin"))
         args = body.get("args") if isinstance(body.get("args"), dict) else {}
-        out = await p.call(method, timeout=90, **args)
+        out = await p.call(method, timeout=450 if method == "rnx_command" else 90, **args)
         if method in ("remote_set", "remote_action"):
             store.audit(who["name"], "remote node changed via a radio", "%s %s: %s" % (radio_id, str(args.get("node_id"))[:12], method + " " + str(args.get("section") or args.get("name") or "")))
         if method == "remote_command":
             store.audit(who["name"], "command sent to a repeater", "%s %s: %s" % (radio_id, str(args.get("node_id"))[:12], str(args.get("command"))[:80]))
         return {"result": out}
+
+    # ---- a Reticulum radio's own page: MeshFu Loom's page and API, for administrators, through MeshFu's sign-in
+    LOOM_PATH = re.compile(r"^(api/[A-Za-z0-9_./%-]{0,200})?$")
+
+    async def loom_of(radio_id):
+        r = radio_or_404(radio_id)
+        if r["protocol"] != "reticulum":
+            raise HTTPException(404, "Not a Reticulum radio.")
+        p = radios.proc(radio_id)
+        if p is None or "loom_endpoint" not in (p.about.get("extras") or ()):
+            raise HTTPException(503, "This Reticulum radio is not running.")
+        try:
+            return await p.call("loom_endpoint", timeout=15)
+        except RadioError as e:
+            raise HTTPException(503, str(e))
+
+    @app.get("/loom/{radio_id}", include_in_schema=False)
+    def loom_slash(radio_id: str, who=admin):
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/loom/%s/" % radio_id)
+
+    @app.api_route("/loom/{radio_id}/{path:path}", methods=["GET", "POST", "PUT", "DELETE"], include_in_schema=False)
+    async def loom_page(radio_id: str, path: str, request: Request, who=admin):
+        """MeshFu Loom's own page and API for a Reticulum radio (interfaces, RNodes, identities, plugins), for administrators."""
+        import urllib.error, urllib.parse, urllib.request
+        from starlette.concurrency import run_in_threadpool
+        path = urllib.parse.quote(path, safe="/")     # the route hands it over decoded: names with spaces must pass
+        if not LOOM_PATH.match(path):
+            raise HTTPException(404, "Not found.")
+        ep = await loom_of(radio_id)
+        body = await request.body()
+        if len(body) > 16 * 1024 * 1024:
+            raise HTTPException(413, "Too large.")
+        url = ep["url"] + "/" + path + (("?" + request.url.query) if request.url.query else "")
+
+        def go():
+            req = urllib.request.Request(url, data=body or None, method=request.method,
+                                         headers={"Authorization": "Bearer " + ep["token"], "Content-Type": request.headers.get("content-type") or "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=120) as r:
+                    return r.status, dict(r.headers), r.read()
+            except urllib.error.HTTPError as e:
+                return e.code, dict(e.headers), e.read()
+            except (urllib.error.URLError, OSError) as e:
+                return 502, {"Content-Type": "application/json"}, json.dumps({"detail": "MeshFu Loom does not answer: %s" % getattr(e, "reason", e)}).encode()
+        status, headers, data = await run_in_threadpool(go)
+        if request.method != "GET" and status < 400:
+            store.audit(who["name"], "Reticulum node changed", "%s %s %s" % (radio_id, request.method, path[:80]))
+        keep = {k: v for k, v in headers.items() if k.lower() in ("content-type", "content-disposition", "cache-control")}
+        return Response(data, status_code=status, headers=keep)
+
+    @app.websocket("/loom/{radio_id}/api/events")
+    async def loom_events(sock: WebSocket, radio_id: str):
+        who = auth.who(token_of(sock))
+        if not same_site(sock) or not who or rank(who["role"]) < rank("admin"):
+            await sock.close(1008)
+            return
+        try:
+            ep = await loom_of(radio_id)
+        except HTTPException:
+            await sock.close(1011)
+            return
+        await sock.accept()
+        from websockets.asyncio.client import connect
+        try:
+            async with connect(ep["url"].replace("http", "ws", 1) + "/api/events", max_size=4 * 1024 * 1024) as up:
+                await up.send(json.dumps({"token": ep["token"]}))
+
+                async def pump():
+                    async for m in up:
+                        await sock.send_text(m if isinstance(m, str) else m.decode())
+                task = asyncio.create_task(pump())
+                try:
+                    while True:
+                        await sock.receive_text()            # what the page sends (its own sign-in) is not passed on
+                except (WebSocketDisconnect, RuntimeError):
+                    pass
+                finally:
+                    task.cancel()
+        except Exception:
+            try:
+                await sock.close(1011)
+            except Exception:
+                pass
+
+    @app.get("/api/radios/{radio_id}/voicemail/{mid}")
+    async def voicemail_audio(radio_id: str, mid: str, who=operator):
+        """A voicemail message's sound (WAV), from the Reticulum radio's Voice plugin."""
+        import base64
+        radio_or_404(radio_id)
+        p = radios.proc(radio_id)
+        if "voicemail_list" not in (p.about.get("extras") or ()):
+            raise HTTPException(404, "This radio takes no voicemail.")
+        data = await p.call("voicemail_audio", timeout=60, mid=mid)
+        return Response(base64.b64decode(data), media_type="audio/wav", headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+    @app.websocket("/api/radios/{radio_id}/voice/audio")
+    async def voice_audio(sock: WebSocket, radio_id: str):
+        """A call's sound between this page and the Reticulum radio's Voice plugin: 16-bit mono PCM at 48 kHz both
+        ways. For operators; Loom's token stays on this server."""
+        who = auth.who(token_of(sock))
+        if not same_site(sock) or not who or rank(who["role"]) < rank("operator"):
+            await sock.close(1008)
+            return
+        try:
+            ep = await loom_of(radio_id)
+        except HTTPException:
+            await sock.close(1011)
+            return
+        await sock.accept()
+        from websockets.asyncio.client import connect
+        import urllib.parse
+        try:
+            url = ep["url"].replace("http", "ws", 1) + "/api/plugins/voice/audio?" + urllib.parse.urlencode({"token": ep["token"]})
+            async with connect(url, max_size=1024 * 1024) as up:
+                async def pump():
+                    async for m in up:
+                        if isinstance(m, bytes):
+                            await sock.send_bytes(m)
+                task = asyncio.create_task(pump())
+                try:
+                    while True:
+                        msg = await sock.receive()
+                        if msg.get("type") == "websocket.disconnect":
+                            break
+                        if msg.get("bytes"):
+                            await up.send(msg["bytes"])
+                except (WebSocketDisconnect, RuntimeError):
+                    pass
+                finally:
+                    task.cancel()
+        except Exception:
+            try:
+                await sock.close(1011)
+            except Exception:
+                pass
 
     # ---- what the packet log says (NEW)
     def my_id(radio_id):
@@ -3054,6 +3251,8 @@ def create_app(cfg, host_options=None):
     static = cfg.static or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
     if os.path.isfile(os.path.join(static, "index.html")):
         app.mount("/assets", StaticFiles(directory=os.path.join(static, "assets")), name="assets")
+        if os.path.isdir(os.path.join(static, "sounds")):       # the ringtones and notification sounds that come with MeshFu (see sounds/NOTICE.txt)
+            app.mount("/sounds", StaticFiles(directory=os.path.join(static, "sounds")), name="sounds")
 
         @app.get("/")
         def page():

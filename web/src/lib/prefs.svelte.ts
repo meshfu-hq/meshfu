@@ -23,10 +23,11 @@ const first = {
   coordFormat: 'dd' as 'dd' | 'mgrs',        // how positions are written
   farFilter: false, farMax: 100, farUnit: 'mi' as 'mi' | 'km',   // hide nodes farther than this from the home base (map and lists; nothing is deleted)
   hideMqtt: false,                           // hide nodes only ever heard through an MQTT broker
+  anonPeers: false,                          // list Reticulum peers that announce no name (the public network has thousands)
   msgLimit: 0,                               // how many messages a conversation shows at most (0 = all loaded)
   soundOn: true,                             // notification sounds
   chatNotify: 'all' as 'all' | 'mentions',   // which channel messages alert: all of them, or only replies and mentions (direct messages always do)
-  sounds: {} as Record<string, { tone?: string; volume?: number; name?: string }>,   // per event: see lib/sounds.ts
+  sounds: {} as Record<string, { tone?: string; volume?: number; name?: string; repeat?: boolean }>,   // per event: see lib/sounds.svelte.ts
   batteryLow: 20,                            // a node of ours or a tracked one at or below this alerts once (0 = never)
   navOpen: true,                             // the left bar shows names, not only icons
   order: [] as string[],                     // the left bar's items, in the user's order (new ones go to the end)
@@ -38,6 +39,7 @@ const first = {
   tracked: [] as string[],                   // 'radio|node'
   follow: '',
   hiddenRadios: [] as string[],              // radios not shown on this device (map, inbox, monitor); they stay connected
+  keepOffline: [] as string[],               // radios whose nodes stay on the map while the radio is disconnected (otherwise they go)
   radioBar: true,                            // the strip of radios under the top bar
   panes: {} as Record<string, Record<string, boolean | string>>,   // per-panel choices (see lib/panes.ts)
   heat: 'off' as 'off' | 'nodes' | 'coverage' | 'reach' | 'hops',   // on the map: off, node density, where packets were heard (wardrive), or each node's estimated reach (terrain and hardware)

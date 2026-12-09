@@ -130,6 +130,11 @@ ALTER TABLE routes ADD COLUMN updated REAL;
 ALTER TABLE routes DROP COLUMN updated;
 ALTER TABLE routes DROP COLUMN planner;
 """),       # what brings a route back into the planner for editing, and when it was last changed
+    ("""
+ALTER TABLE people ADD COLUMN prefer TEXT;
+""", """
+ALTER TABLE people DROP COLUMN prefer;
+"""),       # the way a person prefers to be reached: {"radio", "node_id"}
 ]
 
 NODE_HEARD = ("long_name", "short_name", "hw", "role", "public_key", "battery", "voltage", "snr", "rssi", "hops", "via")
@@ -500,6 +505,7 @@ class Store:
     def people(self):
         out = self._all("SELECT * FROM people ORDER BY name")
         for p in out:
+            p["prefer"] = json.loads(p["prefer"]) if p.get("prefer") else None
             p["nodes"] = [{"radio": r["radio_id"], "node_id": r["node_id"]} for r in self._all("SELECT radio_id, node_id FROM nodes WHERE person_id=?", (p["id"],))]
         return out
 
@@ -514,9 +520,17 @@ class Store:
         for n in remove or ():
             self._run("UPDATE nodes SET person_id=NULL WHERE radio_id=? AND node_id=? AND person_id=?", (n["radio"], n["node_id"], pid))
 
+    def ways(self, pid):
+        """Every node of a person, on every radio: the ways to reach them."""
+        return self._all("SELECT n.radio_id, n.node_id, n.long_name, n.nickname, n.last_heard, n.hops, r.protocol, r.label "
+                         "FROM nodes n LEFT JOIN radios r ON r.id=n.radio_id WHERE n.person_id=?", (pid,))
+
+    def person(self, pid):
+        return self._one("SELECT * FROM people WHERE id=?", (pid,))
+
     def edit_person(self, pid, **fields):
         for k, v in fields.items():
-            if k not in ("name", "color", "notes"):
+            if k not in ("name", "color", "notes", "prefer"):
                 raise ValueError(k)
             self._run("UPDATE people SET %s=? WHERE id=?" % k, (v, pid))
 

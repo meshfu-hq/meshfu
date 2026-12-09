@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { EVENTS, TONES, soundOf, play, importSound, resetSound } from '../lib/sounds'
+  import { EVENTS, TONES, LIBRARY, soundOf, play, importSound, resetSound } from '../lib/sounds.svelte'
   // Settings: everything personal in one place. Most of it is stored in this browser; quick responses are stored
   // with the account so they follow the person to any device.
   import { app, attempt, say, setAlerts, radioColor } from '../lib/state.svelte'
@@ -163,13 +163,16 @@
       <div class="card">
         <h3>Notification sounds</h3>
         <label class="row check"><input type="checkbox" bind:checked={prefs.soundOn} /> Sound notifications</label>
-        <p class="small soft">Choose a tone for each event, or bring an audio file of up to 10 seconds and 2 MiB; it is kept in this browser. MAYDAY and URGENT ignore every mute and are never quieter than 10%. Preview plays even when sounds are off.</p>
+        <p class="small soft">Choose a tone for each event: a simple tone, one of the 50 notification sounds, ringtones and alarms that come with MeshFu, or an audio file of your own of up to 10 seconds and 2 MiB, kept in this browser. "Until acknowledged" repeats the sound until you press Acknowledge on the banner that appears. MAYDAY and URGENT ignore every mute and are never quieter than 10%. Preview plays even when sounds are off.</p>
         <table class="small tones"><tbody>
           {#each EVENTS as [id, title] (id)}
             {@const s = soundOf(id)}
             <tr><td>{title}</td>
               <td><select value={s.tone === 'file' ? 'file' : s.tone} aria-label={'Tone for ' + title} onchange={(e) => (prefs.sounds = { ...prefs.sounds, [id]: { ...prefs.sounds[id], tone: e.currentTarget.value } })}>
-                {#each TONES as [t, name]}<option value={t}>{name}</option>{/each}{#if s.tone === 'file'}<option value="file">{s.name || 'Your file'}</option>{/if}</select></td>
+                <optgroup label="Tones">{#each TONES as [t, name]}<option value={t}>{name}</option>{/each}</optgroup>
+                {#each LIBRARY as [group, list]}<optgroup label={group}>{#each list as [t, name]}<option value={t}>{name}</option>{/each}</optgroup>{/each}
+                {#if s.tone === 'file'}<option value="file">{s.name || 'Your file'}</option>{/if}</select></td>
+              <td><label class="row check" title="The sound comes again and again until Acknowledge is pressed"><input type="checkbox" checked={!!s.repeat} onchange={(e) => (prefs.sounds = { ...prefs.sounds, [id]: { ...prefs.sounds[id], repeat: e.currentTarget.checked } })} /> until acknowledged</label></td>
               <td class="row" style="gap:0.3em"><input type="range" min="0" max="100" step="5" value={s.volume} aria-label={'Volume for ' + title} style="width:7em;padding:0"
                   onchange={(e) => (prefs.sounds = { ...prefs.sounds, [id]: { ...prefs.sounds[id], volume: Number(e.currentTarget.value) } })} /><span style="width:3em">{s.volume}%</span>
                 <button class="mini" onclick={() => play(id, true)}>Preview</button>

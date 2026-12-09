@@ -4,11 +4,11 @@ A self-hosted web client for mesh radios. One server connects to your Meshtastic
 the same time and puts their messages, nodes and maps on one page that any phone, tablet or computer on your network
 can open. It works with no internet connection.
 
-**Version 0.9 is a beta.** Site: [meshfu.com](https://meshfu.com/)
+**Version 0.98 is a testing preview:** most features work; some bugs remain in less common setups. Site: [meshfu.com](https://meshfu.com/)
 
 ## What it does
 
-- **Radios:** Meshtastic, MeshCore, Reticulum (LoRa only for now; full support is planned), Meshtastic over MQTT, APRS, SMS through a cellular modem, Iridium short
+- **Radios:** Meshtastic, MeshCore, Reticulum (over LoRa, the local network and the internet, through [MeshFu Loom](https://github.com/arugulax/meshfu-loom), which runs as its own program), Meshtastic over MQTT, APRS, SMS through a cellular modem, Iridium short
   burst data, and receive-only feeds (MeshCom, LoRa by SDR, aircraft, ships). All are in the program; only Meshtastic
   is switched on to begin with, and an administrator switches on the others with one press each, so a kind you do
   not use costs nothing. Each radio runs in its own process.

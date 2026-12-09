@@ -1,8 +1,9 @@
 <script lang="ts">
   // Colors and where things sit. All of it is kept in this browser, so each device can be set its own way.
   import { prefs, look, THEMES, ACCENTS, PALETTES, resetLook, arrange, useUnits } from '../lib/prefs.svelte'
-  import { app, radioColor, attempt, say } from '../lib/state.svelte'
+  import { app, radioColor, attempt, say, unlistedCount } from '../lib/state.svelte'
   import { api } from '../lib/api'
+  const hiddenNow = $derived(unlistedCount())
   import { t, lang, useLanguage } from '../lib/i18n.svelte'
 
   let { items }: { items: [string, string, string][] } = $props()
@@ -95,6 +96,7 @@
       <input type="number" min="1" max="20000" bind:value={prefs.farMax} style="width:6em" aria-label="Distance" /> <select bind:value={prefs.farUnit} style="width:auto" aria-label="Unit"><option value="mi">miles</option><option value="km">km</option></select> from the home base</label>
     {#if prefs.farFilter && !app.location?.fix}<p class="small bad">The home base has no position yet, so no node is hidden by distance.</p>{/if}
     <label class="row check"><input type="checkbox" bind:checked={prefs.hideMqtt} /> Hide nodes heard only through an MQTT broker</label>
+    <label class="row check"><input type="checkbox" bind:checked={prefs.anonPeers} /> List Reticulum peers that announce no name{#if !prefs.anonPeers && hiddenNow} ({hiddenNow} not listed now){/if}</label>
     <label class="row check"><input type="checkbox" checked={prefs.trails !== 'off'} onchange={(e) => (prefs.trails = e.currentTarget.checked ? 'tracked' : 'off')} /> Show movement paths</label>
     <label for="lt">Path history window</label>
     <select id="lt" bind:value={prefs.trailHours}><option value={1}>1 hour</option><option value={4}>4 hours</option><option value={6}>6 hours</option><option value={24}>24 hours</option><option value={72}>3 days</option><option value={168}>7 days</option><option value={720}>30 days</option></select>

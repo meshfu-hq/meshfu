@@ -1,6 +1,6 @@
 <script lang="ts">
   // The three game plugins share this screen: tic-tac-toe, checkers and chess against another node (services/games.py).
-  import { app, attempt, say, nodeName } from '../lib/state.svelte'
+  import { app, attempt, say, nodeName, listed } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import NodeLink from './NodeLink.svelte'
 
@@ -17,7 +17,7 @@
   $effect(() => { openId; path = [] })
   const g = $derived(games.find((x) => x.id === openId))
   const radios = $derived(app.radios.filter((r: any) => r.status?.state === 'connected' && (r.about?.capabilities || []).includes('direct')))
-  const nodes = $derived([...(app.nodes[radio] || [])].filter((n: any) => n.node_id !== app.my[radio]?.id).sort((a: any, b: any) => nodeName(radio, a.node_id).localeCompare(nodeName(radio, b.node_id))))
+  const nodes = $derived((app.nodes[radio] || []).filter((n: any) => n.node_id !== app.my[radio]?.id && listed(n)).sort((a: any, b: any) => nodeName(radio, a.node_id).localeCompare(nodeName(radio, b.node_id))))
 
   async function act(id: number, action: string, body: any = {}) {
     busy = true

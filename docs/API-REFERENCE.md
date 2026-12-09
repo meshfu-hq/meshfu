@@ -5,7 +5,7 @@ tokens, roles, live events, examples) is in [API.md](API.md).
 
 **Role** is the least an account needs: `viewer` < `operator` < `admin`; `none` means no sign-in. **Plugin**: the
 route answers 404 while that plugin is switched off. A description in italics is the handler's name: that route
-has no written description yet. 397 routes.
+has no written description yet. 402 routes.
 
 ## accounts
 
@@ -401,6 +401,8 @@ has no written description yet. 397 routes.
 | POST | `/api/people` | operator |  | _person add_ |
 | PATCH | `/api/people/{person_id}` | operator |  | _person edit_ |
 | DELETE | `/api/people/{person_id}` | operator |  | _person remove_ |
+| POST | `/api/people/{person_id}/send` | operator |  | Send to a person by the best way, or by the one given ({"radio", "node_id"}); says which way it used. |
+| GET | `/api/people/{person_id}/ways` | viewer |  | How a person can be reached, best first (see "reach a person"). |
 
 ## pictures
 
@@ -522,6 +524,7 @@ has no written description yet. 397 routes.
 | PUT | `/api/radios/{radio_id}/settings` | admin |  | Change a radio's own settings (administrators). |
 | GET | `/api/radios/{radio_id}/stats` | viewer |  | A radio's traffic statistics. |
 | GET | `/api/radios/{radio_id}/tracks` | viewer |  | Positions over time, oldest first (?id= one node, ?hours= up to 720). |
+| GET | `/api/radios/{radio_id}/voicemail/{mid}` | operator |  | A voicemail message's sound (WAV), from the Reticulum radio's Voice plugin. |
 | POST | `/api/radios/{radio_id}/waypoints` | operator |  | Send a waypoint to the mesh. |
 | DELETE | `/api/radios/{radio_id}/waypoints/{wp_id}` | operator |  | _waypoint delete_ |
 
@@ -782,4 +785,6 @@ has no written description yet. 397 routes.
 
 | Method | Path | Role | Plugin | What it does |
 |---|---|---|---|---|
+| WS | `/api/radios/{radio_id}/voice/audio` | viewer |  | Live events; the same sign-in as every route (see API.md). |
+| WS | `/loom/{radio_id}/api/events` | admin |  | Live events of a Reticulum radio's node (MeshFu Loom), for its node page at /loom/<radio id>/. |
 | WS | `/ws` | viewer |  | Live events; the same sign-in as every route (see API.md). |

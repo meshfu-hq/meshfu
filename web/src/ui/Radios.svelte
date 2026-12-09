@@ -23,7 +23,7 @@
     meshtastic: 'A Meshtastic node connected to this server by USB, network or Bluetooth.',
     meshcore: 'A MeshCore companion radio connected by USB, network or Bluetooth.',
     'meshtastic-mqtt': 'Meshtastic traffic from an MQTT broker. No radio needed.',
-    reticulum: 'Reticulum over LoRa only, for now: MeshFu reaches a Reticulum node of yours that has a LoRa radio (rnsd, a radio head) over the network. Direct conversations only. Full Reticulum support, including other kinds of links, is planned.',
+    reticulum: 'Reticulum and LXMF messaging through MeshFu Loom: over the local network, the internet, a RadioHead or a LoRa board (RNode). Direct conversations, files, Nomad Network pages and messages left for later.',
     demo: 'A simulated radio with a few nodes, for trying things out.',
     'lora-sdr': 'Meshtastic heard with a software-defined radio and a LoRa decoder. Hears every packet in range on its frequency. Receive only.',
     meshcom: 'A MeshCom node that passes what it hears to this server over UDP. Receive only until you give your amateur call sign.',
@@ -36,6 +36,7 @@
   // how the radio is reached; the connection string is built from these choices
   let via = $state<'serial' | 'tcp' | 'ble'>('serial'), port = $state(''), host = $state(''), tcpPort = $state(''), bleAddr = $state(''), advanced = $state(false)
   const DEFAULT_PORT: Record<string, number> = { meshtastic: 4403, meshcore: 5000, reticulum: 4242 }
+  let rnsHow = $state<'here' | 'node' | 'loom'>('here'), loomToken = $state(''), loomTls = $state(false)
   $effect(() => { void protocol; advanced = false; via = ports.length ? 'serial' : 'tcp' })
   const BROKERS: Record<string, { name: string; host: string; tls: boolean; user: string; password: string }> = {
     public: { name: 'Meshtastic public server', host: 'mqtt.meshtastic.org', tls: true, user: 'meshdev', password: 'large4cats' },
@@ -81,7 +82,11 @@
     }
     if (protocol === 'demo') return 'demo'
     if (protocol === 'meshtastic-mqtt') return mq.host ? `${mq.tls ? 'mqtts' : 'mqtt'}:${mq.host}${mq.port ? ':' + mq.port : ''}` : ''
-    if (protocol === 'reticulum') return host ? `rns:${host}:${tcpPort || DEFAULT_PORT.reticulum}` : ''
+    if (protocol === 'reticulum') {
+      if (rnsHow === 'here') return 'loom:'
+      if (rnsHow === 'node') return host ? `rns:${host}:${tcpPort || DEFAULT_PORT.reticulum}` : ''
+      return host ? `loom:${loomTls ? 'https' : 'http'}://${host}:${tcpPort || 8740}` : ''
+    }
     if (via === 'serial') return port ? 'serial:' + port : ''
     if (via === 'ble') return bleAddr ? 'ble:' + bleAddr : ''
     return host ? `tcp:${host}${tcpPort ? ':' + tcpPort : protocol === 'meshcore' ? ':' + DEFAULT_PORT.meshcore : ''}` : ''
@@ -98,6 +103,7 @@
     }
     if (protocol === 'aprs') options = { call: gw.call.trim() || undefined, passcode: (gw.kind === 'is' && gw.passcode.trim()) || undefined, filter: gw.filter.trim() || undefined }
     if (protocol === 'meshcom') options = { call: gw.call.trim() || undefined, node: gw.node.trim() || undefined }
+    if (protocol === 'reticulum' && rnsHow === 'loom') options = { token: loomToken.trim() || undefined }
     if (protocol === 'sms') options = { allow: gw.allow.split(/[,\n]+/).map((n) => n.trim()).filter(Boolean), delete_read: gw.del, group: gw.group }
     if (protocol === 'iridium') options = { check_min: Number(gw.checkMin) || 0 }
     if (protocol === 'meshtastic-mqtt') {
@@ -278,9 +284,25 @@
         {:else if feed === 'udp'}<label for="ap">Port to listen on</label><input id="ap" bind:value={tcpPort} inputmode="numeric" placeholder="10110" style="max-width:10em" />{/if}
         <p class="small soft">MeshFu reads what the decoder already produces; the receiver (an RTL-SDR, for example) belongs to the decoder. {protocol === 'adsb' ? 'Aircraft' : 'Ships'} appear on the map as their own radio, which can be hidden like any other. Sightings older than a day are removed.</p>
       {:else if protocol === 'reticulum'}
-        <span class="lbl">2. Connection</span>
-        <div class="row"><div class="grow"><label for="ah">Address of the Reticulum node</label><input id="ah" bind:value={host} placeholder="127.0.0.1" /></div>
-          <div style="width:8em"><label for="ap">Port</label><input id="ap" bind:value={tcpPort} inputmode="numeric" placeholder="4242" /></div></div>
+        <span class="lbl">2. Where the Reticulum node runs</span>
+        <div class="choices">
+          <button type="button" class="choice" class:on={rnsHow === 'here'} onclick={() => (rnsHow = 'here')}>Here, on this server</button>
+          <button type="button" class="choice" class:on={rnsHow === 'node'} onclick={() => (rnsHow = 'node')}>Here, linked to one node</button>
+          <button type="button" class="choice" class:on={rnsHow === 'loom'} onclick={() => (rnsHow = 'loom')}>A MeshFu Loom elsewhere</button>
+        </div>
+        {#if rnsHow === 'here'}
+          <p class="small soft">MeshFu runs a Reticulum node (MeshFu Loom) for this radio. It finds other nodes on the local network and joins the public Reticulum network through community hubs; both can be changed on the radio's node page, where you can also add a RadioHead, a LoRa board (RNode) or a packet radio.</p>
+        {:else if rnsHow === 'node'}
+          <div class="row"><div class="grow"><label for="ah">Address of the Reticulum node</label><input id="ah" bind:value={host} placeholder="192.168.1.70" /></div>
+            <div style="width:8em"><label for="ap">Port</label><input id="ap" bind:value={tcpPort} inputmode="numeric" placeholder="4242" /></div></div>
+          <p class="small soft">A node of yours that has the radios, such as a RadioHead or rnsd. MeshFu runs its own node linked to that one only, and does not join the public network.</p>
+        {:else}
+          <div class="row"><div class="grow"><label for="ah">Address of the Loom</label><input id="ah" bind:value={host} placeholder="192.168.1.70" /></div>
+            <div style="width:8em"><label for="ap">Port</label><input id="ap" bind:value={tcpPort} inputmode="numeric" placeholder="8740" /></div></div>
+          <label class="row check"><input type="checkbox" bind:checked={loomTls} /> Encrypted (https)</label>
+          <label for="lt">Its token</label><input id="lt" type="password" bind:value={loomToken} autocomplete="off" />
+          <p class="small soft">A MeshFu Loom running on its own, on another computer or a RadioHead. The token is in its data folder (api.token), or run <code>meshfu-loom token</code> there.</p>
+        {/if}
       {:else if protocol === 'meshtastic-mqtt'}
         <span class="lbl">2. Broker</span>
         <div class="choices">{#each Object.entries(BROKERS) as [id, b]}<button type="button" class="choice" class:on={broker === id} onclick={() => pickBroker(id)}>{b.name}</button>{/each}</div>

@@ -2,7 +2,7 @@
   // The Network stress test plugin's pane: pick a radio and the nodes of a private channel, run the test, read the result.
   import NodeLink from './NodeLink.svelte'
   import { onMount, onDestroy } from 'svelte'
-  import { app, attempt, say, nodeName, clock, taps } from '../lib/state.svelte'
+  import { app, attempt, say, nodeName, clock, taps, listed } from '../lib/state.svelte'
   import { api } from '../lib/api'
 
   const can = $derived(app.me.role !== 'viewer')
@@ -16,7 +16,7 @@
     members = null
     if (rid && chan !== '') attempt(async () => { const m = await api(`/api/radios/${rid}/channels/${chan}/members`); if (key === rid + '|' + chan) { members = m; picked = Object.fromEntries(m.map((id: string) => [id, true])) } })
   })
-  const nodes = $derived((app.nodes[rid] || []).filter((n) => n.node_id !== app.my[rid]?.id && (chan === '' || !members || members.includes(n.node_id))).sort((a, b) => (b.last_heard || 0) - (a.last_heard || 0)).slice(0, 80))
+  const nodes = $derived((app.nodes[rid] || []).filter((n) => n.node_id !== app.my[rid]?.id && listed(n) && (chan === '' || !members || members.includes(n.node_id))).sort((a, b) => (b.last_heard || 0) - (a.last_heard || 0)).slice(0, 80))
   const chosen = $derived(nodes.filter((n) => picked[n.node_id]).map((n) => n.node_id))
   const probes = $derived(chosen.length * rounds), minutes = $derived(Math.ceil((probes * gap) / 60))
   const load = async () => { v = (await api('/api/stress').catch(() => null)) || v }

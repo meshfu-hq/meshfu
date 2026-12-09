@@ -6,15 +6,15 @@
 
   const admin = $derived(app.me.role === 'admin')
   const loc = $derived(app.location)
-  const PREC: [number, string][] = [[0, 'Not shared'], [10, 'Within about 23 km'], [11, 'Within about 12 km'], [12, 'Within about 6 km'], [13, 'Within about 3 km'], [14, 'Within about 1.5 km'], [15, 'Within about 730 m'], [16, 'Within about 360 m'], [17, 'Within about 180 m'], [18, 'Within about 90 m'], [19, 'Within about 45 m'], [32, 'Exact']]
+  const PREC: [number, string][] = [[0, 'Not shared'], [10, 'Within about 23 km'], [11, 'Within about 12 km'], [12, 'Within about 6 km'], [13, 'Within about 3 km'], [14, 'Within about 1.5 km'], [15, 'Within about 730 m'], [16, 'Within about 360 m'], [17, 'Within about 180 m'], [18, 'Within about 90 m'], [19, 'Within about 45 m'], [32, 'Exact'], [32, 'Exact']]
   const BLUR: [number, string][] = [[0, 'Exact'], [100, 'To about 100 m'], [1000, 'To about 1 km'], [5000, 'To about 5 km'], [10000, 'To about 10 km']]
   const NOTE: Record<string, string> = {
     meshtastic: 'The radio broadcasts the position it holds. Each channel has its own precision.',
     meshcore: 'The radio includes the position it holds in its adverts.',
     'meshtastic-mqtt': 'Nothing is published as a position on its own. Messages you send go to the broker unless the connection is receive-only.',
-    reticulum: 'No position is sent over Reticulum.', meshcom: 'No position is sent over MeshCom.', adsb: 'Receive only: nothing is sent.', ais: 'Receive only: nothing is sent.', demo: 'A simulated radio.',
+    reticulum: 'Sent only while location sharing is switched on on the node page (Reticulum, Open the node page, Settings). There each person has their own precision; each group has its own below.', meshcom: 'No position is sent over MeshCom.', adsb: 'Receive only: nothing is sent.', ais: 'Receive only: nothing is sent.', demo: 'A simulated radio.',
   }
-  const canHold = (r: any) => ['meshtastic', 'meshcore', 'demo'].includes(r.protocol)
+  const canHold = (r: any) => ['meshtastic', 'meshcore', 'reticulum', 'demo'].includes(r.protocol)
   let busy = $state('')
   async function give(r: any, mode: string, blur?: number) {
     busy = r.id

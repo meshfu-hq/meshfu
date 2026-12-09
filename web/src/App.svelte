@@ -2,6 +2,8 @@
   import { onMount } from 'svelte'
   import { app, start, signOut, attempt, setAlerts, setChip, chime, say } from './lib/state.svelte'
   import { api } from './lib/api'
+  import { ringing, acknowledge } from './lib/sounds.svelte'
+  import CallBar from './ui/CallBar.svelte'
   import Login from './ui/Login.svelte'
   import MapView from './ui/MapView.svelte'
   import Inbox from './ui/Inbox.svelte'
@@ -218,6 +220,13 @@
     {#if app.showBug}<BugReport />{/if}
     {#if app.showIdea}<FeatureIdea />{/if}
     {#if app.notice}<div class="toast" role="status">{app.notice}</div>{/if}
+    <CallBar />
+    {#if ringing.list.length}
+      <div class="ringing" role="alert">
+        {#each ringing.list as r (r.event)}<div class="row"><span class="grow">🔔 <b>{r.title}</b>{r.detail ? ': ' + r.detail : ''}</span><button class="primary" onclick={() => acknowledge(r.event)}>Acknowledge</button></div>{/each}
+        {#if ringing.list.length > 1}<button onclick={() => acknowledge()}>Acknowledge all</button>{/if}
+      </div>
+    {/if}
   </div>
 {/if}
 
@@ -274,5 +283,6 @@
     header .ico { display: inline; } .alerts { width: 2.8em; padding-left: 0.2em; padding-right: 0; } header { gap: 0.2em; } nav.top { margin-left: 0.2em; flex: 1; }
     nav.top button, .plain { padding: 0.4em 0.45em; }
   }
+  .ringing { position: fixed; top: 0.6em; left: 50%; transform: translateX(-50%); background: var(--card, #fff); color: var(--ink); border: 2px solid #b45309; padding: 0.6em 1em; border-radius: 8px; width: min(36em, 94vw); z-index: 60; box-shadow: 0 4px 18px rgba(0,0,0,.25); display: flex; flex-direction: column; gap: 0.4em; }
   .toast { position: fixed; bottom: 1em; left: 50%; transform: translateX(-50%); background: var(--head); color: var(--head-ink); padding: 0.6em 1em; border-radius: 8px; max-width: 90vw; z-index: 50; }
 </style>

@@ -1,6 +1,7 @@
 # A loopback Reticulum peer for the tests: a TCP server node with an LXMF address that answers every message with "echo: ...".
-import os, sys, time
+import os, struct, sys, time
 import RNS, LXMF
+from RNS.vendor import umsgpack
 
 d, port = sys.argv[1], int(sys.argv[2])
 os.makedirs(d, exist_ok=True)
@@ -30,6 +31,13 @@ def got(m):
             break
         time.sleep(0.5)
     src = RNS.Destination(ident, RNS.Destination.OUT, RNS.Destination.SINGLE, "lxmf", "delivery")
+    if any(isinstance(c, dict) and 0x01 in c for c in (m.fields or {}).get(LXMF.FIELD_COMMANDS) or []):
+        # a location request, answered the way Sideband does: telemetry with a location sensor, no text
+        loc = [struct.pack("!i", 44260000), struct.pack("!i", -72580000), struct.pack("!i", 25000), struct.pack("!I", 0),
+               struct.pack("!i", 0), struct.pack("!H", 500), int(time.time())]
+        tel = umsgpack.packb({0x01: int(time.time()), 0x02: loc})
+        router.handle_outbound(LXMF.LXMessage(src, dest, "", "", desired_method=LXMF.LXMessage.DIRECT, fields={LXMF.FIELD_TELEMETRY: tel}))
+        return
     files = (m.fields or {}).get(LXMF.FIELD_FILE_ATTACHMENTS)                 # a file sent to the peer comes back, name and all
     router.handle_outbound(LXMF.LXMessage(src, dest, "echo: " + m.content.decode(), "", desired_method=LXMF.LXMessage.DIRECT,
                                           fields={LXMF.FIELD_FILE_ATTACHMENTS: files} if files else None))

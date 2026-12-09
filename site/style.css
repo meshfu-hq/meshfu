@@ -113,3 +113,8 @@ td.no { color: var(--soft); }
 
 h1.pagetitle { font-size: clamp(1.5rem, 3.2vw, 2.1rem); line-height: 1.15; margin-bottom: 0.9rem; }
 .small { font-size: 0.9rem; color: var(--soft); }
+
+/* the FAQ: one question per <details>, the answer below it */
+.faq details { margin-top: 0.7rem; }
+.faq details p { padding: 0 0.9rem 0.85rem; color: var(--soft); }
+.faq summary { font-size: 0.95rem; }

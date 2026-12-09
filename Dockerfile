@@ -3,6 +3,10 @@
 #   docker build --build-arg EXTRAS="meshtastic,mqtt,meshcore,bluetooth,reticulum,ais,pictures,timezone,maps,games,notify,handhelds,translate" -t meshfu .
 # Every kind of radio is built in. Only Meshtastic is switched on to begin with; an administrator switches on the others.
 
+# ---- MeshFu Loom (Reticulum), which the reticulum extra installs from its release on GitHub. To build in a local copy instead, make its
+# wheel and name the folder it is in:   docker build --build-context loom=../meshfu-loom/dist ...
+FROM scratch AS loom
+
 # ---- the page
 FROM node:22-slim AS page
 WORKDIR /src/web
@@ -29,7 +33,9 @@ COPY LICENSE ./LICENSE
 COPY LICENSE ./meshfu/LICENSE
 COPY LICENSE-EXCEPTION ./LICENSE-EXCEPTION
 COPY LICENSE-EXCEPTION ./meshfu/LICENSE-EXCEPTION
-RUN pip install --no-cache-dir ".[${EXTRAS}]" && mkdir /data && chown meshfu:meshfu /data
+COPY --from=loom / /tmp/loom/
+RUN if ls /tmp/loom/*.whl >/dev/null 2>&1; then pip install --no-cache-dir /tmp/loom/*.whl; fi \
+    && pip install --no-cache-dir ".[${EXTRAS}]" && rm -rf /tmp/loom && mkdir /data && chown meshfu:meshfu /data
 USER meshfu
 ENV MESHFU_DATA=/data MESHFU_HOST=0.0.0.0 MESHFU_PORT=8200 PYTHONUNBUFFERED=1
 VOLUME /data

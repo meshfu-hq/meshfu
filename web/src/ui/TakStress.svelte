@@ -7,15 +7,16 @@
 
   const admin = $derived(app.me.role === 'admin')
   let v = $state<any>(null), host = $state(''), port = $state(8089), tls = $state(true), clients = $state(25), perMinute = $state(30), seconds = $state(30), servers = $state<any[]>([])
-  let timer: ReturnType<typeof setInterval>
+  let timer: ReturnType<typeof setInterval>, gone = false
   async function load() { v = (await api('/api/takstress').catch(() => null)) || v }
   onMount(async () => {
     await load()
     if (v?.account.host) { host = v.account.host; port = v.account.port || 8089 }
     for (const base of ['takadmin', 'otsadmin', 'ftsadmin']) { const got = await api('/api/' + base).catch(() => null); if (got) servers = [...servers, ...got.servers] }
+    if (gone) return                               // closed while the first answers were coming
     timer = setInterval(() => { if (v?.running?.state === 'running' || v?.running?.state === 'stopping') load() }, 1000)
   })
-  onDestroy(() => clearInterval(timer))
+  onDestroy(() => { gone = true; clearInterval(timer) })
   const pick = (s: any) => { host = s.host; port = s.stream_port; tls = !(s.kind === 'freetakserver' && s.stream_port % 10 === 7) }
   async function start() {
     if (!confirm(`Start ${clients} simulated devices on ${host}? People connected to that server will see them on their maps (LT-001 and so on) until about half a minute after the test.`)) return

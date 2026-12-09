@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { app, attempt, nodeName, radioLabel, radioColor, ago, clock, openConv, say, tagsOf, STANDARD_TAGS } from '../lib/state.svelte'
+  import { app, attempt, nodeName, findNode, radioLabel, radioColor, ago, clock, openConv, say, tagsOf, STANDARD_TAGS } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import IconPicker from './IconPicker.svelte'
   import RemoteAdmin from './RemoteAdmin.svelte'
 
   const box = $derived(app.nodeBox!)
-  const n = $derived((app.nodes[box.radio] || []).find((x) => x.node_id === box.node))
+  const n = $derived(findNode(box.radio, box.node))
   const radio = $derived(app.radios.find((r) => r.id === box.radio))
   const mine = $derived(app.my[box.radio]?.id === box.node)
   const can = $derived(app.me.role !== 'viewer')
@@ -50,6 +50,30 @@
   const extras = $derived(new Set<string>(radio?.about?.extras || []))
   const remote = $derived(extras.has('remote_status') && n && ['repeater', 'room server', 'sensor'].includes(n.role || ''))
   let password = $state(''), command = $state('')
+  // a Reticulum node: run a command there (rnx), for the role chosen on the Reticulum page (admins unless lowered)
+  const RANK: Record<string, number> = { viewer: 0, operator: 1, admin: 2 }
+  const rnx = $derived(extras.has('rnx_command') && RANK[app.me.role] >= RANK[app.prefs?.rnx_role || 'admin'])
+  // a Reticulum contact: how exactly this server's location is shared with them (like a MeshCore contact's permission)
+  let myLoc = $state<any>(null)
+  $effect(() => { const k = box.radio + box.node; myLoc = null; if (extras.has('contact_location') && !mine && app.me.role === 'admin') attempt(async () => { const r = (await api(`/api/radios/${box.radio}/call`, 'POST', { method: 'contact_location', args: { node_id: box.node } })).result; if (k === box.radio + box.node) myLoc = r }) })
+  async function setMyLoc(v: string) {
+    const r = await attempt(async () => (await api(`/api/radios/${box.radio}/call`, 'POST', { method: 'contact_location', args: { node_id: box.node, bits: v === '' ? null : Number(v) } })).result)
+    if (r) { myLoc = r; say('Saved.') }
+  }
+  const LOCS: [string, string][] = [['', 'as the node’s default'], ['0', 'never'], ['32', 'exact'], ['19', 'within 45 m'], ['18', 'within 90 m'], ['17', 'within 180 m'], ['16', 'within 360 m'], ['15', 'within 730 m'], ['14', 'within 1.5 km'], ['13', 'within 3 km'], ['12', 'within 6 km'], ['11', 'within 12 km'], ['10', 'within 23 km']]
+  async function placeCall() {
+    const { startCallAudio } = await import('../lib/voice.svelte')
+    await startCallAudio(box.radio)                       // ask for the microphone now, while the click counts
+    const r = await attempt(async () => (await api(`/api/radios/${box.radio}/call`, 'POST', { method: 'voice_call', args: { node_id: box.node } })).result)
+    if (r) { app.call = { ...r, radio: box.radio }; app.nodeBox = null }
+  }
+  let rnxCmd = $state(''), rnxOut = $state<any>(null), rnxBusy = $state(false)
+  async function runRnx(e: Event) {
+    e.preventDefault()
+    if (!rnxCmd.trim() || !confirm(`Run “${rnxCmd.trim()}” on ${nodeName(box.radio, box.node)}?`)) return
+    rnxBusy = true; rnxOut = null
+    try { rnxOut = (await attempt(() => api(`/api/radios/${box.radio}/call`, 'POST', { method: 'rnx_command', args: { node_id: box.node, command: rnxCmd.trim() } })))?.result || null } finally { rnxBusy = false }
+  }
   const call = (method: string, args: object = {}) => attempt(async () => say(String((await api(`/api/radios/${box.radio}/call`, 'POST', { method, args: { node_id: box.node, ...args } })).result)))
   const ask = (name: string) => attempt(async () => say((await api(path + '/tool', 'POST', { name })).text))
   async function forget(alsoRadio: boolean) {
@@ -83,6 +107,7 @@
         <div class="row tools">
           <button onclick={() => { app.tab = 'inbox'; openConv({ radio: box.radio, channel: null, peer: box.node }); app.nodeBox = null }}>Message</button>
           {#each radio?.about?.node_tools || [] as [name, label]}<button onclick={() => ask(name)} disabled={radio?.status?.state !== 'connected'}>{label}</button>{/each}
+          {#if extras.has('voice_call')}<button onclick={placeCall} disabled={radio?.status?.state !== 'connected' || (app.call && app.call.status !== 'idle')} title="A voice call (Loom's Voice plugin, LXST)">📞 Call</button>{/if}
         </div>
       {/if}
       {#if can && !mine && extras.has('store_forward_history') && radio?.status?.state === 'connected'}
@@ -103,6 +128,18 @@
           </form>
         {/if}
         {#if n.role === 'room server'}<p class="small soft">After you sign in, the room's posts appear in the chat with this node, and messages you send there are posted to the room.</p>{/if}
+      {/if}
+      {#if myLoc?.known}
+        <div class="row small"><label for="myloc">This server's location for them</label>
+          <select id="myloc" style="width:auto" value={myLoc.setting == null ? '' : String(myLoc.setting)} onchange={(e) => setMyLoc(e.currentTarget.value)}>{#each LOCS as [v, w]}<option value={v}>{w}</option>{/each}</select>
+          {#if !myLoc.share}<span class="soft">(location sharing is switched off on the node page: nothing is sent)</span>{/if}</div>
+      {/if}
+      {#if rnx && !mine && radio?.status?.state === 'connected'}
+        <details><summary>Run a command on this node (remote administration)</summary>
+          <p class="small soft">The node must accept commands from this server's Reticulum identity (shown in the Remote administration plugin on the Loom page).</p>
+          <form class="row small" onsubmit={runRnx}><input class="grow" bind:value={rnxCmd} placeholder="Command, for example: uptime" maxlength="1000" aria-label="Command" /><button class="primary" disabled={rnxBusy}>{rnxBusy ? 'Running…' : 'Run'}</button></form>
+          {#if rnxOut}<p class="small">{rnxOut.executed ? `Exit code ${rnxOut.exit}` : 'Not run'}</p>{#if rnxOut.stdout}<pre class="small">{rnxOut.stdout}</pre>{/if}{#if rnxOut.stderr}<pre class="small bad">{rnxOut.stderr}</pre>{/if}{/if}
+        </details>
       {/if}
       {#if app.me.role === 'admin' && !mine && extras.has('remote_settings') && radio?.status?.state === 'connected'}
         <details><summary>Manage this node remotely via {radio?.label}</summary><RemoteAdmin radio={box.radio} node={box.node} /></details>

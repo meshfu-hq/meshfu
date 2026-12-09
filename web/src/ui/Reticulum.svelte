@@ -2,45 +2,56 @@
   // The Reticulum plugin's pane: files, pages and the node that holds messages. All of it goes through the chosen
   // Reticulum radio; nothing here reaches the internet by itself.
   import { onDestroy } from 'svelte'
-  import { app, attempt, say, nodeName, ago, taps } from '../lib/state.svelte'
+  import { app, attempt, say, nodeName, ago, taps, listed } from '../lib/state.svelte'
   import { api } from '../lib/api'
-  import { micron, linkTarget, type Line } from '../lib/micron'
+  import { micron, linkTarget, linkFields, type Line } from '../lib/micron'
+  import { voiceAudio, startCallAudio, stopCallAudio } from '../lib/voice.svelte'
 
   const radios = $derived(app.radios.filter((r) => r.protocol === 'reticulum'))
   let rid = $state('')
   $effect(() => { if (!radios.some((r) => r.id === rid)) rid = radios[0]?.id || '' })
   const up = $derived(radios.find((r) => r.id === rid)?.status?.state === 'connected')
   const can = $derived(app.me.role !== 'viewer')
-  let view = $state<'pages' | 'files' | 'hold'>('pages')
+  let view = $state<'node' | 'pages' | 'files' | 'hold' | 'rooms'>('node')
+  async function setRnxRole(sel: HTMLSelectElement) {
+    const role = sel.value
+    if (role !== 'admin' && !confirm('Let operators, not only administrators, run commands on other Reticulum nodes? Any node that accepts this server\'s identity would run what they send, including commands that change or stop it.')) { sel.value = app.prefs?.rnx_role || 'admin'; return }
+    const p = await attempt(() => api('/api/prefs', 'PUT', { rnx_role: role }))
+    if (p) app.prefs = p
+  }
   const call = async (method: string, args: object = {}) => (await api(`/api/radios/${rid}/call`, 'POST', { method, args })).result
 
   // ---- pages
   let hosts = $state<any[]>([]), at = $state<{ node: string; path: string } | null>(null), lines = $state<Line[]>([]), waiting = $state(0), trouble = $state(''), back = $state<{ node: string; path: string }[]>([])
   async function loadHosts() { if (rid && up && can) hosts = (await attempt(() => call('page_nodes'))) || [] }
-  async function open(node: string, path = '/page/index.mu', keep = true) {
+  let inputs = $state<Record<string, string>>({})          // the page's input fields, sent by links that name them
+  async function open(node: string, path = '/page/index.mu', keep = true, fields: Record<string, string> = {}) {
     trouble = ''
-    const out = await attempt(() => call('page_ask', { node, path }))
+    const out = await attempt(() => call('page_ask', { node, path, ...(Object.keys(fields).length ? { fields } : {}) }))
     if (!out) return
     if (keep && at) back.push(at)
     waiting = out.ask; at = { node, path }
     if (path.startsWith('/page/')) lines = []
     if (early[out.ask]) { const d = early[out.ask]; delete early[out.ask]; got(d) }      // on a fast link the answer can be here already
   }
-  function follow(link: string) {
+  function follow(link: string, spec?: string) {
     const t = at && linkTarget(link, at.node)
-    if (t) open(t.node, t.path, t.path.startsWith('/page/')); else say('This link type is not supported.')
+    if (t) open(t.node, t.path, t.path.startsWith('/page/'), linkFields(spec, inputs)); else say('This link type is not supported.')
   }
   let early: Record<number, any> = {}
   function got(d: any) {
     waiting = 0
     if (!d.ok) trouble = d.error || 'No response.'
     else if (d.file) { say(`Downloaded "${d.file.name}". Find it under Files.`); loadFiles(); at = back.pop() || at }
-    else lines = micron(d.text)
+    else {
+      lines = micron(d.text)
+      inputs = Object.fromEntries(lines.flatMap((l) => l.parts.filter((p) => p.input).map((p) => [p.input!.name, p.input!.value])))
+    }
   }
   // ---- files
   let files = $state<any[]>([]), peer = $state(''), note = $state(''), picker = $state<HTMLInputElement>(), sending = $state(false)
   async function loadFiles() { if (rid && up) files = (await attempt(() => api(`/api/radios/${rid}/files`))) || [] }
-  const peers = $derived((app.nodes[rid] || []).filter((n) => n.node_id !== app.my[rid]?.id).sort((a, b) => (b.last_heard || 0) - (a.last_heard || 0)))
+  const peers = $derived((app.nodes[rid] || []).filter((n) => n.node_id !== app.my[rid]?.id && listed(n)).sort((a, b) => (b.last_heard || 0) - (a.last_heard || 0)))
   async function send() {
     const f = picker?.files?.[0]
     if (!f || !peer) return
@@ -58,12 +69,57 @@
   async function loadHold() { if (rid && up && can) hold = await attempt(() => call('propagation')) }
   const choose = async (node: string | null) => { hold = (await attempt(() => call('set_propagation', { node }))) || hold }
 
-  $effect(() => { void rid; void up; at = null; lines = []; back = []; loadHosts(); loadFiles(); loadHold() })
+  // ---- the node itself (MeshFu Loom)
+  let node = $state<any>(null)
+  async function loadNode() { if (rid && up) node = await attempt(() => call('loom_status')) }
+  const admin = $derived(app.me.role === 'admin')
+
+  $effect(() => { void rid; void up; at = null; lines = []; back = []; loadNode(); loadHosts(); loadFiles(); loadHold() })
+  // ---- voice rooms (Partyline servers, through Loom's Voice plugin)
+  let rooms = $state<any>(null), servers = $state<any[]>([]), srvPick = $state(''), srvAddr = $state(''), srvRoom = $state(''), roomText = $state(''), roomLog = $state<string[]>([])
+  let talking = $state(false)
+  let vm = $state<any>(null), vmPlaying: HTMLAudioElement | null = null
+  async function loadVm() { if (rid && up && can) vm = await attempt(() => call('voicemail_list')) }
+  async function playVm(id: string) {
+    const r = await fetch(`/api/radios/${rid}/voicemail/${id}`)
+    if (!r.ok) return say('That message could not be played.')
+    vmPlaying?.pause(); vmPlaying = new Audio(URL.createObjectURL(await r.blob())); vmPlaying.play(); setTimeout(loadVm, 800)
+  }
+  async function loadRooms() {
+    if (!rid || !up || !can) return
+    rooms = await attempt(() => call('rooms_status'))
+    voiceAudio.inRoom = !!rooms && rooms.state && rooms.state !== 'idle'
+    if (rooms?.available && !voiceAudio.inRoom) servers = (await attempt(() => call('rooms_servers'))) || []
+  }
+  async function joinRoom() {
+    const server = srvAddr.trim().toLowerCase() || srvPick
+    if (!server) return say('Choose a server, or enter its address.')
+    await startCallAudio(rid)                                  // the microphone, asked while the click counts
+    voiceAudio.inRoom = true
+    const r = await attempt(() => call('rooms_connect', { server, room: srvRoom.trim() || null }))
+    if (r) rooms = r; else voiceAudio.inRoom = false
+  }
+  async function leaveRoom() { await attempt(() => call('rooms_leave')); voiceAudio.inRoom = false; if (!app.call || app.call.status === 'idle') stopCallAudio(); loadRooms() }
+  function ptt(down: boolean) {
+    if (talking === down) return
+    talking = down
+    call('rooms_talk', { down }).catch(() => {})
+  }
+  function key(e: KeyboardEvent, down: boolean) {
+    if (view !== 'rooms' || e.code !== 'Space' || e.repeat || !voiceAudio.inRoom || rooms?.mode !== 'ptt') return
+    if (['INPUT', 'SELECT', 'TEXTAREA'].includes((document.activeElement as HTMLElement)?.tagName)) return
+    e.preventDefault(); ptt(down)
+  }
+  const here = $derived((rooms?.people || []).filter((p: any) => p.room === rooms?.room))
+  $effect(() => { if (view === 'rooms') { loadRooms(); loadVm(); const t = setInterval(loadRooms, 2000); return () => clearInterval(t) } })
+
   const tap = (e: { radio: string | null; kind: string; data: any }) => {
     if (e.radio !== rid) return
     if (e.kind === 'page_nodes') loadHosts()
     else if (e.kind === 'files') { loadFiles(); say('File received from ' + nodeName(rid, e.data.peer)) }
     else if (e.kind === 'page') { if (e.data.ask === waiting) got(e.data); else early[e.data.ask] = e.data }
+    else if (e.kind === 'voicemail') loadVm()
+    else if (e.kind === 'room') { rooms = e.data.status; if (e.data.text) roomLog = [`${e.data.text.from}: ${e.data.text.text}`, ...roomLog].slice(0, 30) }
   }
   taps.add(tap)
   onDestroy(() => taps.delete(tap))
@@ -74,10 +130,32 @@
     <h2 style="margin:0">Reticulum</h2>
     {#if radios.length > 1}<select bind:value={rid} style="width:auto" aria-label="Radio">{#each radios as r}<option value={r.id}>{r.label}</option>{/each}</select>{/if}
     <span class="grow"></span>
-    {#each [['pages', 'Pages'], ['files', 'Files'], ['hold', 'Propagation node']] as [id, title]}<button class:primary={view === id} onclick={() => (view = id as typeof view)}>{title}</button>{/each}
+    {#each [['node', 'Node'], ['pages', 'Pages'], ['files', 'Files'], ['hold', 'Propagation node'], ['rooms', 'Voice rooms']] as [id, title]}<button class:primary={view === id} onclick={() => (view = id as typeof view)}>{title}</button>{/each}
   </div>
-  {#if !radios.length}<p class="soft">No Reticulum radio added. Add one under Radios (format: rns:HOST:PORT).</p>
+  {#if !radios.length}<p class="soft">No Reticulum radio added. Add one under Radios.</p>
   {:else if !up}<p class="soft">The Reticulum radio is not connected.</p>
+  {:else if view === 'node'}
+    <div class="card">
+      {#if node}
+        <div class="row"><h3 class="grow" style="margin:0">{node.name || 'This node'}</h3>{#if node.pending_restart?.length}<span class="small" style="color:var(--warn, #a16207)">Changes wait for a restart on the node page.</span>{/if}</div>
+        <p class="small soft">Address <code>{node.address}</code> · MeshFu Loom {node.version}{node.managed ? ', run by this server' : ', running elsewhere'}{node.public ? ' · on the public network' : ''}{node.transport ? ' · routes for others' : ''}</p>
+        <table class="small"><tbody>
+          {#each node.interfaces as i}<tr><td>{i.name}</td><td class="soft">{i.kind}</td><td>{i.online ? 'up' : 'down'}</td></tr>
+          {:else}<tr><td class="soft">No interfaces: this node reaches nobody.</td></tr>{/each}
+        </tbody></table>
+        <div class="row" style="margin-top:.6em">
+          {#if admin}<a class="button primary" href={`/loom/${rid}/`} target="_blank" rel="noopener">Open the node page</a>{/if}
+          <button onclick={loadNode}>Refresh</button>
+        </div>
+        {#if admin}
+          <div class="row small" style="margin-top:.6em"><span>Run commands on other Reticulum nodes (remote administration):</span>
+            <select style="width:auto" value={app.prefs?.rnx_role || 'admin'} onchange={(e) => setRnxRole(e.currentTarget)} aria-label="Who may run commands on other nodes">
+              <option value="admin">administrators only</option><option value="operator">operators and administrators</option></select></div>
+          {#if app.prefs?.rnx_role === 'operator'}<p class="small" style="color:var(--warn, #a16207)">Warning: operators can now run commands on any node that accepts this server's identity, including commands that change or stop those nodes.</p>{/if}
+        {/if}
+        <p class="small soft">{admin ? 'The node page sets up interfaces (local network, public hubs, a RadioHead, LoRa boards), identities and plugins.' : 'An administrator sets up the node’s interfaces on its node page.'}</p>
+      {:else}<p class="soft">Reading the node…</p>{/if}
+    </div>
   {:else if view === 'pages'}
     {#if !can}<p class="soft">Reading pages requires the operator role, because each page is requested over the air.</p>{:else}
     <div class="cols">
@@ -99,7 +177,7 @@
                 {#if l.kind === 'rule'}<hr />
                 {:else}
                   <div class={l.kind === 'heading' ? 'h h' + Math.min(3, l.level || 1) : 'l'} style={l.align ? `text-align:${l.align}` : ''}>
-                    {#each l.parts as p}{#if p.link}<button class="lnk" onclick={() => follow(p.link!)}>{p.text}</button>{:else}<span style="{p.bold ? 'font-weight:700;' : ''}{p.italic ? 'font-style:italic;' : ''}{p.under ? 'text-decoration:underline;' : ''}{p.color ? `color:${p.color};` : ''}">{p.text}</span>{/if}{/each}{#if !l.parts.length}&nbsp;{/if}
+                    {#each l.parts as p}{#if p.input}<input class="fld" type={p.input.masked ? 'password' : 'text'} size={p.input.width} bind:value={inputs[p.input.name]} aria-label={p.input.name} />{:else if p.link}<button class="lnk" onclick={() => follow(p.link!, p.fields)}>{p.text}</button>{:else}<span style="{p.bold ? 'font-weight:700;' : ''}{p.italic ? 'font-style:italic;' : ''}{p.under ? 'text-decoration:underline;' : ''}{p.color ? `color:${p.color};` : ''}">{p.text}</span>{/if}{/each}{#if !l.parts.length}&nbsp;{/if}
                   </div>
                 {/if}
               {/each}
@@ -130,6 +208,48 @@
       {:else}<p class="soft">No files yet.</p>{/each}
       <p class="small soft">Files from other people are untrusted. They are saved exactly as received and never opened here. Treat them as you would an attachment from a stranger.</p>
     </div>
+  {:else if view === 'rooms'}
+    {#if !can}<p class="soft">Voice rooms require the operator role.</p>
+    {:else if rooms && !rooms.available}<p class="soft">{rooms.why}</p>
+    {:else}
+    {#if vm && (vm.settings?.on || vm.messages?.length)}
+      <div class="card">
+        <h3>Voicemail</h3>
+        {#each vm.messages || [] as m (m.id)}
+          <div class="row line"><span class="grow">{new Date(m.t * 1000).toLocaleString()}{m.heard ? '' : ' · new'} · {m.name || nodeName(rid, m.from)} · {m.seconds} s</span>
+            <button onclick={() => playVm(m.id)}>Play</button>
+            <button class="danger" onclick={async () => { if (confirm('Delete this message?')) { await attempt(() => call('voicemail_delete', { mid: m.id })); loadVm() } }}>Delete</button></div>
+        {:else}<p class="small soft">No messages. Voicemail answers calls nobody takes; it is set up on the node page (Voice).</p>{/each}
+      </div>
+    {/if}
+    <div class="card">
+      {#if !voiceAudio.inRoom}
+        <h3>Voice rooms</h3>
+        <p class="small soft">Partyline servers: group voice, like a radio net. They need a link of more than about 6 kbit/s, so not a slow LoRa setting.</p>
+        <div class="row wrap"><select bind:value={srvPick} class="grow" aria-label="Server"><option value="">Servers heard…</option>{#each servers as x (x.hash)}<option value={x.hash}>{x.name || x.hash.slice(0, 8)}{x.hops != null ? ` · ${x.hops} hops` : ''}{x.password ? ' 🔒' : ''}</option>{/each}</select>
+          <input bind:value={srvAddr} placeholder="or the server's address" maxlength="32" aria-label="Server address" />
+          <input bind:value={srvRoom} placeholder="room (optional)" aria-label="Room" style="width:9em" /><button class="primary" onclick={joinRoom}>Join</button></div>
+      {:else}
+        <div class="row wrap"><h3 class="grow" style="margin:0">{rooms?.server_name || rooms?.server}{rooms?.state !== 'connected' ? ` (${rooms?.state})` : ''}</h3>
+          <select value={rooms?.mode} onchange={async (e) => { rooms = await attempt(() => call('rooms_mode', { mode: e.currentTarget.value })) }} aria-label="How to talk" style="width:auto">
+            <option value="ptt">Push to talk</option><option value="vox">When I speak</option><option value="open">Open microphone</option></select>
+          <label class="row"><input type="checkbox" checked={rooms?.muted} onchange={(e) => attempt(() => call('rooms_mute', { muted: e.currentTarget.checked }))} style="width:auto" /> mute</label>
+          <button class="danger" onclick={leaveRoom}>Leave</button></div>
+        {#if rooms?.motd}<p class="small soft">{rooms.motd}</p>{/if}
+        {#if rooms?.mode === 'ptt'}<div class="row"><button class="ptt" class:on={talking} onpointerdown={(e) => { e.preventDefault(); ptt(true) }} onpointerup={() => ptt(false)} onpointerleave={() => ptt(false)}>Hold to talk</button>
+          <span class="small soft">or hold the space bar</span>{#if rooms?.transmitting}<span class="small on-air">● on the air</span>{/if}</div>{/if}
+        <table class="small"><thead><tr><th>Room</th><th>People</th><th></th></tr></thead><tbody>
+          {#each rooms?.rooms || [] as r (r.id)}<tr><td>{#if r.id === rooms.room}<b>{r.name}</b>{:else}{r.name}{/if}{r.locked ? ' 🔒' : ''} <span class="soft">{r.profile}</span></td><td>{r.people}</td>
+            <td>{#if r.id === rooms.room}you are here{:else}<button onclick={async () => { await attempt(() => call('rooms_move', { room: r.name })); loadRooms() }}>Go here</button>{/if}</td></tr>{/each}
+        </tbody></table>
+        <p class="small"><b>Here:</b> {#each here as p, i (p.id)}{i ? ', ' : ''}<span class:on-air={p.talking}>{p.talking ? '🔊 ' : ''}{p.name}{p.me ? ' (you)' : ''}{p.muted ? ' 🔇' : ''}</span>{:else}nobody{/each}</p>
+        <form class="row" onsubmit={async (e) => { e.preventDefault(); if (roomText.trim()) { await attempt(() => call('rooms_say', { text: roomText.trim() })); roomText = '' } }}>
+          <input bind:value={roomText} placeholder="A text message to the room" maxlength="500" class="grow" aria-label="Text to the room" /><button>Send</button></form>
+        {#each roomLog as l}<div class="small soft">{l}</div>{/each}
+        {#if rooms?.error}<p class="small" style="color:var(--bad, #c0392b)">{rooms.error}</p>{/if}
+        {#if voiceAudio.error}<p class="small" style="color:var(--bad, #c0392b)">{voiceAudio.error}</p>{/if}
+      {/if}
+    </div>{/if}
   {:else}
     {#if !can}<p class="soft">This requires the operator role.</p>{:else}
     <div class="card">
@@ -146,7 +266,11 @@
   {/if}
 </div>
 
+<svelte:window onkeydown={(e) => key(e, true)} onkeyup={(e) => key(e, false)} />
+
 <style>
+  .ptt { border-radius: 30px; padding: 0.7em 2em; font-size: 1.1em; user-select: none; touch-action: none; } .ptt.on { background: #c0392b; color: #fff; border-color: #c0392b; }
+  .on-air { color: #1e8449; font-weight: 600; }
   .page { flex: 1; overflow-y: auto; padding: 1em; display: flex; flex-direction: column; gap: 0.8em; min-width: 0; }
   .cols { display: flex; gap: 0.8em; align-items: flex-start; flex: 1; min-height: 0; } .hosts { width: 17em; flex: none; } .reader { flex: 1; min-width: 0; }
   .host { display: flex; flex-direction: column; width: 100%; text-align: left; margin-bottom: 0.3em; } .host.on { border-color: var(--accent); }
@@ -154,6 +278,7 @@
   .mu { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.92em; white-space: pre-wrap; overflow-wrap: anywhere; }
   .h { font-weight: 700; margin: 0.5em 0 0.2em; } .h1 { font-size: 1.25em; } .h2 { font-size: 1.1em; }
   .lnk { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; font: inherit; }
+  .fld { width: auto; display: inline-block; padding: 0.1em 0.3em; font: inherit; }
   .line { padding: 0.3em 0; border-bottom: 1px solid var(--line); } .wrap { flex-wrap: wrap; }
   .button { border: 1px solid var(--line); border-radius: 6px; padding: 0.3em 0.7em; text-decoration: none; color: var(--ink); }
   @media (max-width: 800px) { .cols { flex-direction: column; } .hosts { width: 100%; } }

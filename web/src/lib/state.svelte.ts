@@ -1,8 +1,9 @@
 // What the page knows, kept in one place. The server is the source of truth: after any gap everything is read again.
 import { api, live, type LiveEvent } from './api'
 import { loadLanguages, t as say_ } from './i18n.svelte'
-import { play } from './sounds'
+import { play } from './sounds.svelte'
 import { dateText, timeText, prefs } from './prefs.svelte'
+import { untrack } from 'svelte'
 
 export type Conv = { radio: string; channel: number | null; peer: string | null }
 export type Radio = { id: string; protocol: string; label: string; color: string | null; enabled: number; status: any; about: any; channels: any[]; restarts: number; link?: { how: string; note: string }; last_heard?: number | null }
@@ -31,6 +32,7 @@ export const app = $state({
   chips: JSON.parse(localStorage.getItem('meshfu-chips') || '{}') as Record<string, { plugin: string; label: string; since?: number; until?: number; text?: string; ring?: boolean }>,
   layers: [] as any[],                       // map layers on offer (base maps and overlays)
   mapView: null as null | { bounds: number[]; zoom: number },   // what the main map shows now
+  call: null as null | { radio: string; status: string; peer?: string | null; name?: string | null; profile?: string | null; muted?: boolean; text?: string },   // a Reticulum call (Voice plugin)
   prefs: null as any,                        // choices for the whole server (the color of our own nodes)
   location: null as any,
   showLocation: false,
@@ -83,10 +85,27 @@ export function radioLabel(id: string): string {
   return app.radios.find((r) => r.id === id)?.label || id
 }
 
+// Finding one node by id. Walking a radio's whole list would read (and so make the caller depend on) every node in it:
+// with thousands of Reticulum peers announcing, every name on screen was worked out again for each announce. The index
+// is plain (not watched); callers depend on one counter that goes up when the lists change.
+const nodesVer = $state({ n: 0 })
+let nodeIdx: Map<string, Map<string, any>> | null = null
+function nodesChanged() { nodeIdx = null; nodesVer.n++ }
+export function findNode(radio: string, id: string | null | undefined): any {
+  void nodesVer.n
+  if (!id) return undefined
+  if (!nodeIdx) nodeIdx = untrack(() => {
+    const idx = new Map<string, Map<string, any>>()
+    for (const [rid, list] of Object.entries(app.nodes)) { const m = new Map<string, any>(); for (const n of list) m.set(n.node_id, n); idx.set(rid, m) }
+    return idx
+  })
+  return nodeIdx.get(radio)?.get(id)
+}
+
 export function nodeName(radio: string, id: string | null | undefined, fallback = ''): string {
   if (!id) return fallback || 'someone'
   if (app.my[radio]?.id === id) return app.my[radio].name || 'this radio'
-  const n = (app.nodes[radio] || []).find((x) => x.node_id === id)
+  const n = findNode(radio, id)
   return n?.nickname || n?.long_name || n?.short_name || fallback || (id.length > 14 ? id.slice(0, 12) + '…' : id)
 }
 
@@ -116,22 +135,76 @@ let threadsTimer: ReturnType<typeof setTimeout> | null = null
 let takTimer: ReturnType<typeof setTimeout> | null = null
 function threadsSoon() {
   if (threadsTimer) return
-  threadsTimer = setTimeout(async () => { threadsTimer = null; app.threads = (await attempt(() => api('/api/threads'))) || app.threads }, 400)
+  threadsTimer = setTimeout(async () => { threadsTimer = null; setThreads((await attempt(() => api('/api/threads'))) || app.threads) }, 400)
 }
 
+// A Reticulum peer that announces no name (or the apps' "Anonymous Peer") is kept like any node but left out of the lists
+// people look through (the map, pickers), unless it was given a name here, is marked as ours or the team's, is tracked,
+// or has a conversation. Settings can list them all. Only the lists filter: lookups, totals and plugins see every node.
+const NO_NAME = new Set(['', 'anonymous peer'])
+let threadPeers = new Set<string>()
+function setThreads(list: any[]) { app.threads = list; threadPeers = new Set(list.filter((t) => t.peer).map((t) => t.radio_id + '|' + t.peer)) }
+export function listed(n: any): boolean {
+  if (prefs.anonPeers || app.radios.find((r) => r.id === n.radio_id)?.protocol !== 'reticulum') return true
+  if (!NO_NAME.has(String(n.long_name || n.short_name || '').trim().toLowerCase())) return true
+  if (n.nickname || n.owned || n.team || prefs.tracked.includes(n.radio_id + '|' + n.node_id)) return true
+  void app.threads                                   // a new conversation lists its peer
+  return threadPeers.has(n.radio_id + '|' + n.node_id)
+}
+/** How many nodes the lists leave out (unnamed Reticulum peers), for the line that says so. */
+export function unlistedCount(): number {
+  let k = 0
+  for (const list of Object.values(app.nodes)) for (const n of list) if (!listed(n)) k++
+  return k
+}
 function groupNodes(list: any[]): Record<string, any[]> {
   const by: Record<string, any[]> = {}
   for (const n of list) (by[n.radio_id] ||= []).push(n)
   return by
+}
+function setNodes(by: Record<string, any[]>) { app.nodes = by; nodesChanged() }
+
+// Node reports are put in the lists together, a few times a second at most, so a busy network is one update, not hundreds.
+const nodeQueue = new Map<string, { gone: boolean; rid: string; data: any }>()
+let nodeTimer: ReturnType<typeof setTimeout> | null = null
+function nodeSoon(rid: string, data: any, gone: boolean) {
+  nodeQueue.set(rid + '|' + data.node_id, { gone, rid, data })
+  if (!nodeTimer) nodeTimer = setTimeout(flushNodes, 500)
+}
+function flushNodes() {
+  nodeTimer = null
+  const batch = [...nodeQueue.values()]
+  nodeQueue.clear()
+  const alerts: (() => void)[] = []
+  try {
+    untrack(() => {
+      const pos = new Map<string, Map<string, number>>()           // where each node is in its radio's list
+      const where = (rid: string) => { let m = pos.get(rid); if (!m) { m = new Map(); (app.nodes[rid] || []).forEach((n, i) => m!.set(n.node_id, i)); pos.set(rid, m) } return m }
+      for (const { gone, rid, data } of batch) {
+        try {
+          const list = app.nodes[rid], i = list ? where(rid).get(data.node_id) : undefined
+          if (gone) { if (list && i !== undefined) { list.splice(i, 1); pos.delete(rid) } continue }
+          // one of ours, a team member or a tracked node whose battery has just fallen to the alert level
+          const was = list && i !== undefined ? list[i].battery : null, now = data.battery
+          if (prefs.batteryLow > 0 && now != null && now <= prefs.batteryLow && (was == null || was > prefs.batteryLow) && (data.owned || data.team || prefs.tracked.includes(rid + '|' + data.node_id)))
+            alerts.push(() => { play('battery_low'); say(`${nodeName(rid, data.node_id)}: battery at ${Math.round(now)}%.`) })
+          if (list && i !== undefined) list[i] = data
+          else if (list) { list.push(data); where(rid).set(data.node_id, list.length - 1) }
+          else { app.nodes[rid] = [data]; pos.delete(rid) }
+        } catch (err) { console.error('node report not applied', err) }
+      }
+    })
+  } finally { nodesChanged() }
+  for (const a of alerts) { try { a() } catch { /* a sound that cannot play */ } }
 }
 
 export async function loadAll() {
   api('/api/config').then((c) => { if (app.config?.build && c.build && c.build !== app.config.build) app.stale = true }).catch(() => {})
   const [radios, nodes, threads] = await Promise.all([api('/api/radios'), api('/api/nodes'), api('/api/threads')])
   app.radios = radios
-  app.nodes = groupNodes(nodes.nodes)
+  setThreads(threads)
+  setNodes(groupNodes(nodes.nodes))
   app.my = nodes.me
-  app.threads = threads
   ;[app.answers, app.bridges, app.people, app.location, app.tak] = await Promise.all([api('/api/answers'), api('/api/bridges'), api('/api/people'), api('/api/location'), api('/api/tak')])
   ;[app.scheduled, app.macros, app.waypoints] = await Promise.all([api('/api/scheduled'), api('/api/macros'), api('/api/waypoints')])
   app.incidents = await api('/api/incidents')
@@ -164,16 +237,15 @@ function onEvent(e: LiveEvent) {
     const r = app.radios.find((x) => x.id === rid)
     if (r) { r.status = e.data; app.my[rid] = e.data.me }
   } else if (e.kind === 'node' && rid) {
-    const list = (app.nodes[rid] ||= [])
-    const i = list.findIndex((n) => n.node_id === e.data.node_id)
-    // one of ours, a team member or a tracked node whose battery has just fallen to the alert level
-    const was = i >= 0 ? list[i].battery : null, now = e.data.battery
-    if (prefs.batteryLow > 0 && now != null && now <= prefs.batteryLow && (was == null || was > prefs.batteryLow) && (e.data.owned || e.data.team || prefs.tracked.includes(rid + '|' + e.data.node_id))) { play('battery_low'); say(`${nodeName(rid, e.data.node_id)}: battery at ${Math.round(now)}%.`) }
-    if (i >= 0) list[i] = e.data; else list.push(e.data)
+    nodeSoon(rid, e.data, false)
   } else if (e.kind === 'node_gone' && rid) {
-    app.nodes[rid] = (app.nodes[rid] || []).filter((n) => n.node_id !== e.data.node_id)
+    nodeSoon(rid, e.data, true)
   } else if (e.kind === 'layers') {
     attempt(async () => { app.layers = (await api('/api/layers')).layers })
+  } else if (e.kind === 'voicemail' && e.radio) {
+    say(`New voicemail from ${e.data.name || nodeName(e.radio, e.data.from)} (${e.data.seconds} s), under Reticulum, Voice rooms.`)
+  } else if (e.kind === 'voice' && e.radio) {          // a call on a Reticulum radio: ringing, calling, in call, ended
+    app.call = { ...e.data, radio: e.radio }
   } else if (e.kind === 'prefs') {
     app.prefs = e.data
   } else if (e.kind === 'dark') {
@@ -190,7 +262,7 @@ function onEvent(e: LiveEvent) {
   } else if (e.kind === 'incidents') {
     attempt(async () => { app.incidents = await api('/api/incidents') })
   } else if (e.kind === 'incident') {
-    if (!e.data.mine && !e.data.drill) { if (e.data.severity <= 1) siren(e.data.severity); play(['mecp_mayday', 'mecp_urgent', 'mecp_safety', 'mecp_routine'][e.data.severity] || 'mecp_routine') }       // an emergency ignores the alert setting
+    if (!e.data.mine && !e.data.drill) { if (e.data.severity <= 1) siren(e.data.severity); play(['mecp_mayday', 'mecp_urgent', 'mecp_safety', 'mecp_routine'][e.data.severity] || 'mecp_routine', false, String(e.data.title || e.data.text || '').slice(0, 80)) }       // an emergency ignores the alert setting
   } else if (e.kind === 'upkeep') {
     app.upkeep = { ...app.upkeep, ...e.data, mecp: { ...app.upkeep.mecp, ...e.data.mecp } }
     api('/api/config').then((c) => { if (app.config) app.config = { ...app.config, protocols: c.protocols } }).catch(() => {})
@@ -234,12 +306,12 @@ function onEvent(e: LiveEvent) {
   } else if (e.kind === 'bridges' || e.kind === 'bridge') {
     attempt(async () => { app.bridges = await api('/api/bridges') })
   } else if (e.kind === 'people') {
-    attempt(async () => { app.people = await api('/api/people'); app.nodes = groupNodes((await api('/api/nodes')).nodes) })
+    attempt(async () => { app.people = await api('/api/people'); setNodes(groupNodes((await api('/api/nodes')).nodes)) })
   } else if (e.kind === 'radios' || e.kind === 'channels') {
     attempt(async () => {
       const before = new Map(app.radios.map((r) => [r.id, r.status?.state]))
       app.radios = await api('/api/radios')
-      for (const r of app.radios) if (before.get(r.id) === 'connected' && r.status?.state === 'error') { play('link_lost'); say(`${r.label || r.id}: the radio link was lost.`) }
+      for (const r of app.radios) if (before.get(r.id) === 'connected' && r.status?.state === 'error') { play('link_lost', false, r.label || r.id); say(`${r.label || r.id}: the radio link was lost.`) }
     })
   }
 }
@@ -294,6 +366,7 @@ function beep() {
 const alerted = new Set<number>()
 function alertFor(m: any) {
   if (m.direction !== 'rx' || app.alerts === 'off' || alerted.has(m.id)) return
+  if (alerted.size > 5000) { let k = 0; for (const id of alerted) { alerted.delete(id); if (++k >= 1000) break } }    // the oldest go first
   alerted.add(m.id)
   const priv = m.peer != null || !!app.radios.find((r) => r.id === m.radio_id)?.channels.find((c) => c.index === m.channel)?.private
   if (app.alerts === 'private' && !priv) return
@@ -302,7 +375,7 @@ function alertFor(m: any) {
   const mine = app.my[m.radio_id]?.name || '', words = String(m.text || '').toLowerCase()
   const mention = (!!m.reply_to && app.messages.some((x) => x.packet_id === m.reply_to && x.direction === 'tx')) || (mine.length > 1 && words.includes('@' + mine.toLowerCase())) || (app.me.name.length > 1 && words.includes('@' + app.me.name.toLowerCase()))
   if (m.peer == null && !mention && prefs.chatNotify === 'mentions') return
-  play(m.peer != null ? 'direct' : mention ? 'mention' : 'channel')
+  play(m.peer != null ? 'direct' : mention ? 'mention' : 'channel', false, `${nodeName(m.radio_id, m.from_id)}: ${String(m.text || '').slice(0, 80)}`)
   if ('Notification' in window && Notification.permission === 'granted') {
     const title = nodeName(m.radio_id, m.from_id, m.from_name) + (m.peer ? '' : ' · ' + channelTitle(m.radio_id, m.channel))
     new Notification(title, { body: m.text, tag: 'meshfu-' + m.id })

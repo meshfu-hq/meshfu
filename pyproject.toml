@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "meshfu"
 description = "Web-native client for Meshtastic and MeshCore radios "
-version = "0.9.0"
+version = "0.98.0"
 requires-python = ">=3.11"
 license = "GPL-3.0-only"
 license-files = ["LICENSE", "LICENSE-EXCEPTION"]
@@ -17,7 +17,8 @@ meshtastic = ["meshtastic>=2.7"]
 mqtt = ["meshtastic>=2.7", "paho-mqtt>=1.6"]
 meshcore = ["meshcore>=2.3"]
 bluetooth = ["bleak>=0.22", "dbus-fast>=2"]
-reticulum = ["rns>=1.0", "lxmf>=0.9"]
+# MeshFu Loom, from its release on GitHub until it is on PyPI
+reticulum = ["meshfu-loom @ https://github.com/arugulax/meshfu-loom/releases/download/v0.98.0/meshfu_loom-0.98.0-py3-none-any.whl"]
 ais = ["pyais>=2.6"]
 pictures = ["pillow>=10"]
 timezone = ["timezonefinder>=6"]
@@ -35,7 +36,7 @@ meshfu = "meshfu.__main__:main"
 include = ["meshfu*"]
 
 [tool.setuptools.package-data]
-meshfu = ["static/*", "static/assets/*", "mecp_en.json", "plugins/*.html", "handhelds_samples/*", "handhelds_pin.json", "lang/*.json", "page_licenses.json", "LICENSE", "LICENSE-EXCEPTION"]
+meshfu = ["static/*", "static/assets/*", "static/sounds/*", "mecp_en.json", "plugins/*.html", "handhelds_samples/*", "handhelds_pin.json", "lang/*.json", "page_licenses.json", "LICENSE", "LICENSE-EXCEPTION"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

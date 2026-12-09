@@ -56,6 +56,8 @@ def main(out=sys.stdout):
             plugin = next((pid for prefix, pid in gates if r.path == prefix or r.path.startswith(prefix + "/") or r.path.startswith(prefix + "?")), "")
             for m in methods:
                 rows.append((r.path.split("/")[2], r.path, m, role_of(r.endpoint), plugin, describe(r.endpoint)))
+        elif isinstance(r, APIWebSocketRoute) and r.path.startswith("/loom/"):
+            rows.append(("ws", r.path, "WS", "admin", "", "Live events of a Reticulum radio's node (MeshFu Loom), for its node page at /loom/<radio id>/."))
         elif isinstance(r, APIWebSocketRoute):
             rows.append(("ws", r.path, "WS", "viewer", "", "Live events; the same sign-in as every route (see API.md)."))
     order = {"GET": 0, "POST": 1, "PUT": 2, "PATCH": 3, "DELETE": 4, "WS": 5}

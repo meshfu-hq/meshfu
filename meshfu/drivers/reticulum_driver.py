@@ -1,374 +1,583 @@
-"""Reticulum with LXMF messages: this server as one more peer on a Reticulum network, reached through a Reticulum
-node elsewhere (rnsd, a radio head, another program) over the network.
+"""Reticulum through MeshFu Loom: a complete Reticulum node with LXMF messaging, in a program of its own.
 
-Written rns:HOST:PORT (the TCP interface of that node). Options: {"name": the name shown to others, "dir": where
-this radio's own identity and Reticulum files are kept (set by the server, inside its data folder)}.
-What is heard: announces of LXMF peers (they become nodes, with the name they give) and messages sent to this
-identity. Reticulum has no channels and no positions of its own here: every conversation is a direct one.
-A first version: messages and announces only, tried against a loopback peer, not yet on a real network."""
-import base64, os, re, threading, time
+MeshFu does not load Reticulum itself. Each Reticulum radio is a Loom, which this driver either starts and looks after
+or reaches where it already runs, and speaks to over Loom's HTTP API and its live events.
 
-from .base import Driver, RadioError
+Written:
+  loom:                  MeshFu starts a Loom for this radio. It finds other nodes on the local network and, unless
+                         switched off in its settings, joins the public Reticulum network.
+  rns:HOST:PORT          MeshFu starts a Loom for this radio, linked to the Reticulum node at HOST:PORT (rnsd, a
+                         RadioHead) and nothing else. Radios added before Loom are written this way and keep working.
+  loom:http://HOST:PORT  A Loom running elsewhere (on its own, or on a RadioHead). Options: {"token": its API token}.
+Options: {"name": the name others see, "dir": the radio's own folder (set by the server)}.
 
-CONFIG = """[reticulum]
-  enable_transport = False
-  share_instance = No
-  panic_on_interface_error = No
+A Loom started here keeps its data in <dir>/loom. On first start it takes over what the earlier driver kept in <dir>:
+the identity (so the address stays the same), the chosen propagation node and the files received.
 
-[logging]
-  loglevel = 2
+Interfaces, RNode set-up, identities and plugins are managed on Loom's own page, which MeshFu shows to administrators
+at /loom/<radio id>/."""
+import base64, json, os, re, secrets, shutil, signal, socket, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
-[interfaces]
-  [[Server link]]
-    type = TCPClientInterface
-    enabled = yes
-    target_host = %s
-    target_port = %d
-"""
+from .base import Driver, RadioError, fingerprint
+
+HASH = re.compile(r"^[0-9a-f]{32}$")
+STATE_ACK = {"delivered": "delivered", "stored": "stored on the propagation node", "failed": "failed: not delivered",
+             "rejected": "failed: refused by the peer", "cancelled": "failed: cancelled"}
 
 
 def parse_conn(conn):
     conn = (conn or "").strip()
+    if conn in ("loom", "loom:", "loom:local"):
+        return "managed", None
+    if conn.startswith("loom:http://") or conn.startswith("loom:https://"):
+        u = urllib.parse.urlparse(conn[5:])
+        if u.hostname and u.port:
+            return "remote", conn[5:].rstrip("/")
     if conn.startswith("rns:"):
         host, _, port = conn[4:].rpartition(":")
         if host and port.isdigit():
-            return host, int(port)
-    raise RadioError("Enter a Reticulum node as rns:HOST:PORT.")
+            return "managed", (host, int(port))
+    raise RadioError("Write a Reticulum radio as loom: (a node run by MeshFu), rns:HOST:PORT (a node run by MeshFu, linked to "
+                     "the Reticulum node there) or loom:http://HOST:PORT (a MeshFu Loom running elsewhere).")
 
 
-def _safe(name):
-    """A file name that is only a name: no folders, nothing odd."""
-    name = re.sub(r"[^A-Za-z0-9._ -]", "_", os.path.basename(str(name or "").replace("\\", "/")))[:80].strip(" .")
-    return name or "file"
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
-def _size(n):
-    return "%d bytes" % n if n < 1024 else "%.0f KB" % (n / 1024) if n < 1024 * 1024 else "%.1f MB" % (n / 1024 / 1024)
-
-
-class _Heard:
-    """One more kind of announce to listen for."""
-    def __init__(self, aspect, fn):
-        self.aspect_filter, self.fn = aspect, fn
-
-    def received_announce(self, destination_hash, announced_identity, app_data):
-        try:
-            self.fn(destination_hash, app_data)
-        except Exception:
-            pass
+def _die_with_parent():
+    """In the Loom child: be stopped when this driver's process ends, however it ends (Linux)."""
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGTERM)       # PR_SET_PDEATHSIG
+    except Exception:
+        pass
 
 
 class ReticulumDriver(Driver):
-    protocol, title, mark = "reticulum", "Reticulum (LoRa only for now)", "RN"
-    capabilities = ("direct", "acks", "advert", "files", "pages", "propagation")
+    protocol, title, mark = "reticulum", "Reticulum (MeshFu Loom)", "RN"
+    capabilities = ("channels", "direct", "acks", "advert", "files", "pages", "propagation", "replies", "reactions", "position")
+    node_tools = (("position", "Request position"),)
     max_text = 2000
     actions = (("announce", "Announce this address"),)
-    extras = ("files", "file", "forget_file", "send_file", "page_nodes", "page_ask", "propagation", "set_propagation", "sync")
-    MAX_FILE = 512 * 1024                        # one file sent or kept, in bytes (it must fit one line of the pipe to the server)
+    extras = ("files", "file", "forget_file", "send_file", "page_nodes", "page_ask", "propagation", "set_propagation", "sync", "loom_status", "loom_endpoint", "rnx_command", "contact_location", "voice_status", "voice_call", "voice_answer", "voice_hangup", "voice_mute",
+              "voicemail_list", "voicemail_delete", "voicemail_audio", "rooms_status", "rooms_servers", "rooms_connect", "rooms_leave", "rooms_move", "rooms_talk", "rooms_mode", "rooms_mute", "rooms_say")
+    MAX_FILE = 512 * 1024                        # one file sent or kept through MeshFu (it crosses the pipe to the server in one line)
 
+    # ---- starting ------------------------------------------------------------------------------------------------
     def start(self):
-        self.host, self.port = parse_conn(self.conn)
-        self.dir = self.options.get("dir")
-        if not self.dir:
-            raise RadioError("No folder was specified for this Reticulum identity.")
+        self.kind, target = parse_conn(self.conn)
+        self.proc, self.alias, self.names, self.asked = None, {}, {}, set()
+        self.groups = []                    # Loom's groups, oldest first: MeshFu's channels for this radio
+        self.stopping = False
+        if self.kind == "remote":
+            self.url, self.token = target, str(self.options.get("token") or "")
+            if not self.token:
+                raise RadioError("Give the token of the Loom at %s (in its data folder, file api.token, or: meshfu-loom token)." % target)
+        else:
+            self.dir = self.options.get("dir")
+            if not self.dir:
+                raise RadioError("No folder was specified for this Reticulum radio.")
+            self.link = target
+            self._launch()
         self.set_state("connecting")
-        try:                                      # Reticulum must be set up on the process's main thread, which is this one
-            import LXMF, RNS
-            os.makedirs(self.dir, mode=0o700, exist_ok=True)
-            with open(os.path.join(self.dir, "config"), "w") as f:
-                f.write(CONFIG % (self.host, self.port))
-            self.RNS, self.LXMF = RNS, LXMF
-            self.rns = RNS.Reticulum(configdir=self.dir, loglevel=2)
-            idfile = os.path.join(self.dir, "identity")
-            if os.path.isfile(idfile):
-                self.identity = RNS.Identity.from_file(idfile)
-            else:
-                self.identity = RNS.Identity()
-                self.identity.to_file(idfile)
-                os.chmod(idfile, 0o600)
-            self.router = LXMF.LXMRouter(identity=self.identity, storagepath=os.path.join(self.dir, "lxmf"))
-            name = str(self.options.get("name") or "MeshFu")[:40]
-            self.dest = self.router.register_delivery_identity(self.identity, display_name=name)
-            self.router.register_delivery_callback(self._on_message)
-            RNS.Transport.register_announce_handler(self)
-            self.me = {"id": RNS.hexrep(self.dest.hash, delimit=False), "name": name}
-            self.names = {}
-            # two more kinds of announce are listened for: nodes that serve pages, and nodes that hold messages for later
-            self.page_hosts, self.stores, self.links, self.asked = {}, {}, {}, 0
-            RNS.Transport.register_announce_handler(_Heard("nomadnetwork.node", self._heard_pages))
-            RNS.Transport.register_announce_handler(_Heard("lxmf.propagation", self._heard_store))
-            self.files_dir = os.path.join(self.dir, "files")
-            os.makedirs(self.files_dir, mode=0o700, exist_ok=True)
-            self.pn_file = os.path.join(self.dir, "propagation")
-            if os.path.isfile(self.pn_file):
-                try:
-                    self.router.set_outbound_propagation_node(bytes.fromhex(open(self.pn_file).read().strip()))
-                except Exception:
-                    pass
-        except Exception as e:
-            raise RadioError(str(e)[:200] or e.__class__.__name__)
-        threading.Thread(target=self._open, daemon=True).start()
+        hello = self._wait_for_api(60)
+        if not hello:
+            raise RadioError("MeshFu Loom did not answer%s." % ("" if self.kind == "managed" else " at " + self.url))
+        self._learn_me()
+        threading.Thread(target=self._events, daemon=True, name="loom-events").start()
 
-    def _open(self):
+    def _launch(self):
         try:
-            RNS = self.RNS
-            for _ in range(40):                   # the link to the node comes up in the background
-                if any(getattr(i, "online", False) for i in RNS.Transport.interfaces if "Server link" in str(i)):
-                    break
-                time.sleep(0.25)
-            else:
-                raise RadioError("The Reticulum node at %s port %d did not respond." % (self.host, self.port))
-            self.set_state("connected")
-            self.router.announce(self.dest.hash)
-            time.sleep(8)                         # the first announce can go out before the far node is ready to pass it on;
-            self.router.announce(self.dest.hash)  # without it reaching them, peers cannot answer us
-        except Exception as e:
-            self.set_state("error", str(e)[:200] or e.__class__.__name__)
+            import meshfu_loom  # noqa: F401  (only to say plainly when it is missing)
+        except ImportError:
+            raise RadioError("MeshFu Loom is not installed beside MeshFu (pip install meshfu-loom, or the reticulum extra).")
+        data = os.path.join(self.dir, "loom")
+        first = not os.path.isfile(os.path.join(data, "settings.json"))
+        os.makedirs(data, mode=0o700, exist_ok=True)
+        init = None
+        if first:
+            init = self._first_settings(data)
+        self.token, port = secrets.token_urlsafe(24), _free_port()
+        self.url = "http://127.0.0.1:%d" % port
+        args = [sys.executable, "-m", "meshfu_loom", "serve", "--data", data, "--host", "127.0.0.1", "--port", str(port)]
+        if init is not None:                                     # a private file, not the command line: it may carry the identity key
+            path = os.path.join(data, "init.json")
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as fh:
+                json.dump(init, fh)
+            args += ["--init-file", path]
+        env = dict(os.environ, LOOM_TOKEN=self.token)              # not on the command line, where any user could read it
+        self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                     env=env, preexec_fn=_die_with_parent)
+        self.ready = threading.Event()
+        threading.Thread(target=self._read_child, daemon=True, name="loom-out").start()
+
+    def _first_settings(self, data):
+        """Starting settings for a new Loom, taking over what the driver before Loom kept for this radio."""
+        init = {"name": str(self.options.get("name") or "")[:40]}
+        if self.link:
+            host, port = self.link
+            init.update(public=False, interfaces=[{"name": "Reticulum node", "type": "TCPClientInterface", "target_host": host,
+                                                   "target_port": port, "origin": "managed"}])
+        else:
+            init.update(public=True, interfaces=[{"name": "Local network", "type": "AutoInterface", "origin": "managed"}])
+        old_id = os.path.join(self.dir, "identity")
+        if os.path.isfile(old_id):                          # Loom takes it over, so the address stays the same
+            with open(old_id, "rb") as fh:
+                init["identity_key"] = fh.read().hex()
+        pn = os.path.join(self.dir, "propagation")
+        if os.path.isfile(pn):
+            node = open(pn).read().strip()
+            if HASH.match(node):
+                init["propagation_node"] = node
+        old_files = os.path.join(self.dir, "files")
+        if os.path.isdir(old_files):
+            dest = os.path.join(data, "files")
+            os.makedirs(dest, mode=0o700, exist_ok=True)
+            for n in os.listdir(old_files):
+                if "__" in n:
+                    shutil.copy2(os.path.join(old_files, n), os.path.join(dest, n))
+        return init
+
+    def _read_child(self):
+        for line in self.proc.stdout:
+            line = line.rstrip()
+            if line.startswith("LOOM READY "):
+                try:
+                    info = json.loads(line[11:])
+                    for n in info.get("notes") or []:
+                        self.emit("log", {"level": "info", "text": "Reticulum: " + n})
+                except ValueError:
+                    pass
+                self.ready.set()
+            elif line:
+                print("loom: " + line[:300], file=sys.stderr)
+        if not self.stopping:                                      # Loom ended by itself: the radio is down
+            self.set_state("error", "MeshFu Loom stopped (exit code %s)." % self.proc.poll())
             time.sleep(0.2)
             os._exit(3)
 
+    def _wait_for_api(self, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            try:
+                return self._api("GET", "/api/hello", timeout=3)
+            except RadioError:
+                time.sleep(0.5)
+        return None
+
     def stop(self):
+        self.stopping = True
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
         self.set_state("disconnected")
 
-    # RNS calls this for every announce of an LXMF delivery address
-    aspect_filter = "lxmf.delivery"
-
-    def received_announce(self, destination_hash, announced_identity, app_data):
+    # ---- talking to Loom -----------------------------------------------------------------------------------------
+    def _api(self, method, path, body=None, timeout=30, raw=False):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(self.url + path, data=data, method=method,
+                                     headers={"Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
         try:
-            nid = self.RNS.hexrep(destination_hash, delimit=False)
-            if nid == self.me.get("id"):
-                return
-            name = self.LXMF.display_name_from_app_data(app_data) if app_data else None
-            self.names[nid] = name or self.names.get(nid)
-            hops = self.RNS.Transport.hops_to(destination_hash)
-            self.emit("packet", {"t": time.time(), "dir": "rx", "src": nid, "dst": "^all", "kind": "advert", "hops": hops if hops < 128 else None,
-                                 "facts": [{"fact": "node", "node_id": nid, "long_name": name, "role": "LXMF peer", "hops": hops if hops < 128 else None}]})
-        except Exception as e:
-            self.emit("log", {"level": "warning", "text": "announce not read: %s" % e})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                got = r.read()
+                return got if raw else json.loads(got or b"null")
+        except urllib.error.HTTPError as e:
+            try:
+                detail = json.loads(e.read()).get("detail")
+            except Exception:
+                detail = None
+            raise RadioError(str(detail or "MeshFu Loom answered %s." % e.code)[:300])
+        except (urllib.error.URLError, OSError) as e:
+            raise RadioError("MeshFu Loom does not answer: %s" % getattr(e, "reason", e))
 
-    def _on_message(self, msg):
-        try:
-            nid = self.RNS.hexrep(msg.source_hash, delimit=False)
-            text = msg.content.decode("utf-8", "replace") if isinstance(msg.content, bytes) else str(msg.content or "")
-            title = msg.title.decode("utf-8", "replace") if isinstance(msg.title, bytes) else str(msg.title or "")
-            got = self._keep_files(msg)
-            if got:
-                text = (text + "\n" if text else "") + "\n".join("\U0001f4ce %s (%s)" % (f["name"], _size(f["size"])) for f in got)
-                self.emit("files", {"peer": nid, "files": got})
-            self.emit("packet", {"t": time.time(), "dir": "rx", "src": nid, "dst": self.me["id"], "kind": "text", "packet_id": self.RNS.hexrep(msg.hash, delimit=False),
-                                 "facts": [{"fact": "node", "node_id": nid}, {"fact": "message", "direction": "rx", "peer": nid, "from_id": nid, "from_name": self.names.get(nid),
-                                                                              "text": (title + ": " if title else "") + text}]})
-        except Exception as e:
-            self.emit("log", {"level": "warning", "text": "message not read: %s" % e})
+    def loom_endpoint(self):
+        """For MeshFu's server only (not an extra the page can call): where this radio's Loom answers, and its token."""
+        return {"url": self.url, "token": self.token}
 
-    def _send(self, peer, text, fields=None):
-        if self.state != "connected":
-            raise RadioError("The Reticulum node is not connected.")
-        if not peer:
-            raise RadioError("Reticulum channels are not supported here. Send to a single peer.")
-        RNS, LXMF = self.RNS, self.LXMF
+    def _learn_me(self):
+        me = self._api("GET", "/api/identity")
+        self.me = {"id": me["address"], "name": me.get("name") or self.options.get("name") or ""}
+
+    def _events(self):
+        from websockets.sync.client import connect
+        ws_url = self.url.replace("http", "ws", 1) + "/api/events"
+        while not self.stopping:
+            try:
+                with connect(ws_url, open_timeout=10, close_timeout=2, max_size=4 * 1024 * 1024) as ws:
+                    ws.send(json.dumps({"token": self.token}))
+                    self._learn_me()
+                    self.set_state("connected")
+                    for raw in ws:
+                        try:
+                            m = json.loads(raw)
+                            self._event(m.get("ev"), m.get("data"))
+                        except Exception as e:
+                            self.emit("log", {"level": "warning", "text": "Loom event not read: %s" % e})
+            except Exception as e:
+                if self.stopping:
+                    return
+                self.set_state("connecting", "MeshFu Loom: %s" % (str(e)[:120] or "connection lost"))
+            time.sleep(2)                                         # Loom restarts in place (interfaces applied): come back
+
+    def _event(self, ev, d):
+        if ev == "peer" and d:
+            self.names[d["hash"]] = d.get("name") or self.names.get(d["hash"])
+            self.emit("packet", {"t": time.time(), "dir": "rx", "src": d["hash"], "dst": "^all", "kind": "advert", "hops": d.get("hops"),
+                                 "facts": [{"fact": "node", "node_id": d["hash"], "long_name": d.get("name"), "role": "LXMF peer", "hops": d.get("hops")}]})
+        elif ev == "message" and d:
+            if d.get("replaces"):
+                self.alias[d["hash"]] = self.alias.get(d["replaces"], d["replaces"])
+            if d.get("dir") == "in":
+                self._incoming(d)
+            else:
+                self._ack(d["hash"], d.get("state"))
+        elif ev == "state" and d:
+            self._ack(d["hash"], d.get("state"))
+        elif ev == "pages.answer" and d:
+            out = {"ask": d.get("ask"), "node": d.get("node"), "path": d.get("path"), "ok": d.get("ok")}
+            if d.get("text") is not None:
+                out["text"] = d["text"]
+            if d.get("file"):
+                out["file"] = d["file"]
+            if d.get("error"):
+                out["error"] = d["error"]
+            self.emit("page", out)
+        elif ev == "pages.node":
+            self.emit("page_nodes", None)
+        elif ev == "voice.voicemail" and d:
+            self.emit("voicemail", d)                       # a new message
+        elif ev == "voice.room" and d:
+            self.emit("room", d)                            # a voice room: who joined, who talks, text
+        elif ev == "voice.state" and d:
+            self.emit("voice", d)                           # ringing, calling, in call, idle: the page shows it
+        elif ev == "group":
+            self._load_groups()
+            self.emit("channels", None)
+        elif ev == "position" and d and d.get("lat") is not None:
+            # a Sideband-format location from a peer: on MeshFu's map like any node's position
+            fact = {"fact": "position", "node_id": d["address"], "lat": d["lat"], "lon": d["lon"], "alt": d.get("alt"),
+                    "precision": 32, "source": "telemetry"}
+            facts = [{"fact": "node", "node_id": d["address"], "long_name": d.get("name") or self.names.get(d["address"])}, fact]
+            if d.get("battery") is not None:
+                facts.append({"fact": "telemetry", "node_id": d["address"], "battery_level": d["battery"]})
+            self.emit("packet", {"t": time.time(), "dir": "rx", "src": d["address"], "dst": self.me.get("id"), "kind": "position", "facts": facts})
+            if d["address"] in self.asked:
+                self.asked.discard(d["address"])
+                self.emit("tool", {"tool": "position", "node_id": d["address"], "t": time.time(), "ok": True, "text": "position received"})
+
+    def _incoming(self, d):
+        peer = d["peer"]
+        channel = self._group_index(d.get("grp")) if d.get("grp") else None
+        files = [f for f in d.get("files") or []]
+        if d.get("reaction_to") and not d.get("content"):
+            text, reply_to, emoji = d.get("reaction") or "", d["reaction_to"], True
+        else:
+            text = ((d.get("title") + ": ") if d.get("title") else "") + (d.get("content") or "")
+            if files:
+                text = (text + "\n" if text else "") + "\n".join("\U0001f4ce %s (%s)" % (f["name"], _size(f["size"])) for f in files)
+                self.emit("files", {"peer": peer, "files": files})
+            reply_to, emoji = d.get("reply_to"), False
+        msg = {"fact": "message", "direction": "rx", "peer": peer, "from_id": peer, "from_name": self.names.get(peer), "text": text,
+               "reply_to": reply_to, "emoji": emoji}
+        if channel is not None:                                  # a group message: on the group's channel, not a direct one
+            msg.update(peer=None, channel=channel)
+        self.emit("packet", {"t": time.time(), "dir": "rx", "src": peer, "dst": self.me.get("id") if channel is None else "^all",
+                             "channel": channel, "kind": "text", "packet_id": d["hash"], "facts": [{"fact": "node", "node_id": peer}, msg]})
+
+    def _ack(self, h, state):
+        ack = STATE_ACK.get(state)
+        if ack:
+            self.emit("packet", {"t": time.time(), "dir": "rx", "kind": "ack", "facts": [{"fact": "ack", "packet_id": self.alias.get(h, h), "ack": ack}]})
+
+    # ---- sending -------------------------------------------------------------------------------------------------
+    # ---- groups, as MeshFu's channels: private (each copy is encrypted to one member), so they can be bridged
+    def _load_groups(self):
         try:
-            dest_hash = bytes.fromhex(peer)
-        except ValueError:
+            self.groups = sorted(self._api("GET", "/api/groups")["groups"], key=lambda g: g.get("created_t") or 0)
+        except RadioError:
+            pass
+        return self.groups
+
+    def _group_index(self, gid):
+        for i, g in enumerate(self.groups if any(g["id"] == gid for g in self.groups) else self._load_groups()):
+            if g["id"] == gid:
+                return i
+        return None
+
+    def channels(self):
+        return [{"index": i, "used": True, "name": g["name"][:31], "title": "Group of %d" % len(g["members"]), "primary": False,
+                 "private": True, "key_b64": "", "fp": fingerprint(bytes.fromhex(g["id"])), "precision": g.get("loc_share") or 0}
+                for i, g in enumerate(self._load_groups())]
+
+    def set_channel(self, index, name, key_b64, precision=None):
+        """Only a group's location setting can be changed here (as a Meshtastic channel's precision); groups
+        themselves are made on the node page, with their members."""
+        groups = self._load_groups()
+        if precision is None or not 0 <= int(index) < len(groups) or name != groups[int(index)]["name"][:31]:
+            raise RadioError("Reticulum groups are made on the node page (Messages, New group), with their members.")
+        self._api("PUT", "/api/groups/" + groups[int(index)]["id"], {"location": int(precision) if int(precision) in (10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 32) else 0})
+        return self.channels()
+
+    def clear_channel(self, index):
+        groups = self._load_groups()
+        if not 0 <= int(index) < len(groups):
+            raise RadioError("No group in that slot.")
+        self._api("DELETE", "/api/groups/" + groups[int(index)]["id"])
+        return self.channels()
+
+    def _send_group(self, index, text, reply_to=None):
+        groups = self._load_groups()
+        if index is None or not 0 <= int(index) < len(groups):
+            raise RadioError("No Reticulum group in that slot. Send to a single peer, or make a group on the node page.")
+        r = self._api("POST", "/api/groups/%s/messages" % groups[int(index)]["id"], {"text": text, "reply_to": reply_to or None})
+        hashes = [m["hash"] for m in r["messages"]]
+        if not hashes:
+            raise RadioError("Nobody in that group can be reached (all blocked).")
+        for h in hashes[1:]:
+            self.alias[h] = hashes[0]                # MeshFu follows the first copy's delivery
+        return {"packet_id": hashes[0], "from_id": self.me.get("id"), "from_name": self.me.get("name")}
+
+    def _send(self, body):
+        if not body.get("peer"):
+            raise RadioError("Choose a peer, or a group.")
+        if not HASH.match(str(body["peer"])):
             raise RadioError("Invalid Reticulum address.")
-        ident = RNS.Identity.recall(dest_hash)
-        if ident is None:
-            RNS.Transport.request_path(dest_hash)
-            raise RadioError("That peer's key is not known yet. It has been requested. Try again after the peer has announced itself.")
-        dest = RNS.Destination(ident, RNS.Destination.OUT, RNS.Destination.SINGLE, "lxmf", "delivery")
-        msg = LXMF.LXMessage(dest, self.dest, text, "", fields=fields, desired_method=LXMF.LXMessage.DIRECT)
-        # with a node chosen to hold messages, one that cannot be handed over directly is left there for the peer to collect
-        held = self.router.get_outbound_propagation_node() is not None
-        msg.try_propagation_on_fail = held
-        pid = [None]
-
-        def done(m, ack):
-            if ack == "delivered" and getattr(m, "method", None) == LXMF.LXMessage.PROPAGATED:
-                ack = "stored on the propagation node"
-            self.emit("packet", {"t": time.time(), "dir": "rx", "kind": "ack", "facts": [{"fact": "ack", "packet_id": pid[0], "ack": ack}]})
-
-        msg.register_delivery_callback(lambda m: done(m, "delivered"))
-        msg.register_failed_callback(lambda m: done(m, "failed: not delivered"))
-        self.router.handle_outbound(msg)
-        pid[0] = RNS.hexrep(msg.hash, delimit=False) if msg.hash else "rn%d" % int(time.time() * 1000)
-        return {"packet_id": pid[0], "from_id": self.me["id"], "from_name": self.me["name"]}
+        m = self._api("POST", "/api/messages", body)
+        out = {"packet_id": m["hash"], "from_id": self.me.get("id"), "from_name": self.me.get("name"), "_files": m.get("files") or []}
+        if m.get("state") == "waiting":
+            out["ack"] = "waiting: sent when the peer is heard"
+        return out
 
     def send_text(self, text, channel=0, peer=None, reply_to=None, emoji=False):
         if not text or len(text.encode()) > self.max_text:
             raise RadioError("A message must be 1 to %d bytes." % self.max_text)
-        return self._send(peer, text)
+        if not peer:
+            if emoji:
+                raise RadioError("Reactions go to a single peer.")
+            return self._send_group(channel, text, reply_to)
+        if emoji and reply_to:
+            sent = self._send({"peer": peer, "reaction": {"to": reply_to, "emoji": text[:16]}})
+        else:
+            sent = self._send({"peer": peer, "text": text, "reply_to": reply_to or None})
+        sent.pop("_files", None)
+        return sent
 
-    # ---- files: sent and received as attachments of a message
     def send_file(self, peer, name, data_b64, text=""):
         try:
             data = base64.b64decode(data_b64 or "", validate=True)
         except ValueError:
             raise RadioError("The file was not received completely.")
-        name = _safe(name)
         if not data:
             raise RadioError("The file is empty.")
         if len(data) > self.MAX_FILE:
             raise RadioError("A file can be up to %s." % _size(self.MAX_FILE))
-        sent = self._send(peer, str(text or "")[:self.max_text], {self.LXMF.FIELD_FILE_ATTACHMENTS: [[name, data]]})
-        return dict(sent, text=((text + "\n") if text else "") + "\U0001f4ce %s (%s)" % (name, _size(len(data))))
+        sent = self._send({"peer": peer, "text": str(text or "")[:self.max_text], "files": [{"name": name, "data_b64": data_b64}], "force": True})
+        kept = (sent.pop("_files") or [{"name": name}])[0]["name"]                # the name as Loom keeps and sends it
+        return dict(sent, text=((text + "\n") if text else "") + "\U0001f4ce %s (%s)" % (kept, _size(len(data))))
 
-    def _keep_files(self, msg):
-        fields = msg.fields if isinstance(getattr(msg, "fields", None), dict) else {}
-        found = [(n, d) for n, d in (fields.get(self.LXMF.FIELD_FILE_ATTACHMENTS) or []) if isinstance(d, (bytes, bytearray))]
-        image = fields.get(self.LXMF.FIELD_IMAGE)
-        if isinstance(image, (list, tuple)) and len(image) == 2 and isinstance(image[1], (bytes, bytearray)):
-            found.append(("picture." + _safe(str(image[0]))[:8], image[1]))
-        out, stem = [], self.RNS.hexrep(msg.hash, delimit=False)[:16]
-        for i, (name, data) in enumerate(found[:8]):
-            if len(data) > self.MAX_FILE:
-                continue
-            name = _safe(name.decode("utf-8", "replace") if isinstance(name, bytes) else str(name))
-            fid = "%s-%d" % (stem, i)
-            fd = os.open(os.path.join(self.files_dir, fid + "__" + name), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(data)
-            out.append({"id": fid, "name": name, "size": len(data)})
-        return out
-
-    def _file_path(self, fid):
-        if not re.fullmatch(r"[0-9a-f]{16}-\d", str(fid)):
-            raise RadioError("File not found.")
-        for n in os.listdir(self.files_dir):
-            if n.startswith(fid + "__"):
-                return os.path.join(self.files_dir, n), n.split("__", 1)[1]
-        raise RadioError("File not found.")
-
+    # ---- files -----------------------------------------------------------------------------------------------------
     def files(self):
-        out = []
-        for n in os.listdir(self.files_dir):
-            if "__" in n:
-                st = os.stat(os.path.join(self.files_dir, n))
-                out.append({"id": n.split("__", 1)[0], "name": n.split("__", 1)[1], "size": st.st_size, "t": st.st_mtime})
-        return sorted(out, key=lambda f: -f["t"])
+        return [f for f in self._api("GET", "/api/files")["files"] if not f["id"].startswith("o")]     # received, not copies of ones sent
 
     def file(self, file_id):
-        path, name = self._file_path(file_id)
-        with open(path, "rb") as fh:
-            return {"name": name, "data_b64": base64.b64encode(fh.read()).decode()}
+        raw = self._api("GET", "/api/files/" + urllib.parse.quote(str(file_id)), raw=True)
+        name = next((f["name"] for f in self._api("GET", "/api/files")["files"] if f["id"] == file_id), "file")
+        if len(raw) > self.MAX_FILE * 4:
+            raise RadioError("That file is too large to pass through MeshFu; open it on the node's own page.")
+        return {"name": name, "data_b64": base64.b64encode(raw).decode()}
 
     def forget_file(self, file_id):
-        os.remove(self._file_path(file_id)[0])
+        self._api("DELETE", "/api/files/" + urllib.parse.quote(str(file_id)))
         return True
 
-    # ---- pages: text pages that some nodes serve (Nomad Network). The answer comes later, as a "page" event.
-    def _heard_pages(self, dest_hash, app_data):
-        nid = self.RNS.hexrep(dest_hash, delimit=False)
-        try:
-            name = app_data.decode("utf-8", "replace")[:60] if app_data else ""
-        except Exception:
-            name = ""
-        hops = self.RNS.Transport.hops_to(dest_hash)
-        self.page_hosts[nid] = {"id": nid, "name": name or nid[:8], "t": time.time(), "hops": hops if hops < 128 else None}
-        self.emit("page_nodes", None)
-
+    # ---- pages (Loom's pages plugin) -------------------------------------------------------------------------------
     def page_nodes(self):
-        return sorted(self.page_hosts.values(), key=lambda n: -n["t"])
-
-    def page_ask(self, node, path="/page/index.mu"):
-        RNS = self.RNS
-        path = str(path or "/page/index.mu")
-        if not re.fullmatch(r"/(page|file)/[A-Za-z0-9_./ -]{1,200}", path) or ".." in path:
-            raise RadioError("Invalid page address.")
         try:
-            dest_hash = bytes.fromhex(node)
-        except ValueError:
-            raise RadioError("Invalid Reticulum address.")
-        ident = RNS.Identity.recall(dest_hash)
-        if ident is None:
-            RNS.Transport.request_path(dest_hash)
-            raise RadioError("That node's key is not known yet. It has been requested. Try again after the node has announced itself.")
-        self.asked += 1
-        ask = self.asked
+            return [{"id": n["hash"], "name": n["name"], "t": n["t"], "hops": n.get("hops")} for n in self._api("GET", "/api/plugins/pages/nodes")]
+        except RadioError:
+            return []
 
-        def fail(words):
-            self.emit("page", {"ask": ask, "node": node, "path": path, "ok": False, "error": words})
+    def page_ask(self, node, path="/page/index.mu", fields=None):
+        """Ask for a page; fields: what a link sends along (field_<name> and var_<name>), as Nomad Network does."""
+        f = {str(k)[:40]: str(v)[:500] for k, v in (fields or {}).items() if str(k).startswith(("field_", "var_"))} if isinstance(fields, dict) else {}
+        return self._api("POST", "/api/plugins/pages/ask", {"node": node, "path": path or "/page/index.mu", **({"fields": f} if f else {})})
 
-        def answer(receipt):
-            r = receipt.response
-            try:
-                if isinstance(r, (list, tuple)) and len(r) == 2 and isinstance(r[1], (bytes, bytearray)):      # a file: [name, bytes]
-                    if len(r[1]) > self.MAX_FILE:
-                        return fail("That file is larger than %s." % _size(self.MAX_FILE))
-                    name = _safe(r[0].decode("utf-8", "replace") if isinstance(r[0], bytes) else str(r[0]))
-                    fid = "%016x-0" % (int(time.time() * 1000) & 0xffffffffffffffff)
-                    fd = os.open(os.path.join(self.files_dir, fid + "__" + name), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                    with os.fdopen(fd, "wb") as fh:
-                        fh.write(r[1])
-                    self.emit("page", {"ask": ask, "node": node, "path": path, "ok": True, "file": {"id": fid, "name": name, "size": len(r[1])}})
-                elif isinstance(r, (bytes, bytearray)):
-                    self.emit("page", {"ask": ask, "node": node, "path": path, "ok": True, "text": bytes(r[:400000]).decode("utf-8", "replace")})
-                else:
-                    fail("Page not found on that node.")
-            except Exception as e:
-                fail(str(e)[:200])
-
-        def ask_it(link):
-            link.request(path, data=None, response_callback=answer, failed_callback=lambda r: fail("The node did not respond."), timeout=60)
-
-        link = self.links.get(node)
-        if link is not None and link.status == RNS.Link.ACTIVE:
-            ask_it(link)
-        else:
-            dest = RNS.Destination(ident, RNS.Destination.OUT, RNS.Destination.SINGLE, "nomadnetwork", "node")
-            link = self.links[node] = RNS.Link(dest, established_callback=ask_it, closed_callback=lambda l: self.links.pop(node, None))
-
-            def give_up():
-                if link.status != RNS.Link.ACTIVE and self.links.get(node) is link:
-                    self.links.pop(node, None)
-                    link.teardown()
-                    fail("Could not establish a link to that node.")
-            t = threading.Timer(45, give_up)
-            t.daemon = True
-            t.start()
-        return {"ask": ask}
-
-    # ---- a node that holds messages for peers that are away, and hands ours over when we ask
-    def _heard_store(self, dest_hash, app_data):
-        nid = self.RNS.hexrep(dest_hash, delimit=False)
-        try:
-            if app_data and not self.LXMF.pn_announce_data_is_valid(app_data):
-                return
-            name = self.LXMF.pn_name_from_app_data(app_data) if app_data else None
-        except Exception:
-            name = None
-        hops = self.RNS.Transport.hops_to(dest_hash)
-        self.stores[nid] = {"id": nid, "name": name or nid[:8], "t": time.time(), "hops": hops if hops < 128 else None}
-
+    # ---- propagation -------------------------------------------------------------------------------------------------
     def propagation(self):
-        now = self.router.get_outbound_propagation_node()
-        return {"node": self.RNS.hexrep(now, delimit=False) if now else None, "heard": sorted(self.stores.values(), key=lambda n: -n["t"]),
-                "progress": float(getattr(self.router, "propagation_transfer_progress", 0) or 0), "last": getattr(self.router, "propagation_transfer_last_result", None)}
+        p = self._api("GET", "/api/propagation")
+        return {"node": p.get("node"), "heard": [{"id": n["hash"], "name": n.get("name") or n["hash"][:8], "t": n["last_t"], "hops": n.get("hops")}
+                                                 for n in p.get("heard") or []],
+                "progress": p.get("progress") or 0, "last": p.get("last_result")}
 
     def set_propagation(self, node=None):
-        if node:
-            try:
-                h = bytes.fromhex(node)
-            except ValueError:
-                raise RadioError("Invalid Reticulum address.")
-            if len(h) != 16:
-                raise RadioError("Invalid Reticulum address.")
-            self.router.set_outbound_propagation_node(h)
-            with open(self.pn_file, "w") as fh:
-                fh.write(node)
-        else:
-            self.router.outbound_propagation_node = None
-            if os.path.isfile(self.pn_file):
-                os.remove(self.pn_file)
+        self._api("PUT", "/api/propagation", {"node": node or ""})
         return self.propagation()
 
     def sync(self):
-        if self.router.get_outbound_propagation_node() is None:
-            raise RadioError("Select a propagation node first.")
-        self.router.request_messages_from_propagation_node(self.identity)
+        self._api("POST", "/api/propagation/sync")
         return "Sync requested. Waiting messages will arrive from the propagation node."
 
     def action(self, name):
         if name != "announce":
             raise RadioError("Unknown action.")
-        self.router.announce(self.dest.hash)
+        self._api("POST", "/api/announce")
         return "announced"
+
+    # ---- position, people, contact cards (MeshFu's own buttons, done by Loom)
+    def set_position(self, lat, lon, alt=None):
+        """MeshFu's location service gives this server's position; Loom shares it in Sideband's format."""
+        loc = {"lat": float(lat), "lon": float(lon)}
+        if alt is not None:
+            loc["alt"] = float(alt)
+        self._api("PUT", "/api/location", {"location": loc})
+        self.emit("packet", {"nolog": True, "t": time.time(), "facts": [
+            {"fact": "position", "node_id": self.me.get("id"), "lat": loc["lat"], "lon": loc["lon"], "alt": alt, "precision": 32, "source": "station"}]})
+        return True
+
+    def node_tool(self, name, node_id):
+        if name != "position":
+            raise RadioError("Reticulum peers can be asked for their position only.")
+        if not HASH.match(str(node_id)):
+            raise RadioError("Invalid Reticulum address.")
+        self._api("POST", "/api/telemetry/request", {"peer": node_id})
+        self.asked.add(node_id)
+        return {"asked": True, "text": "Asked; Sideband answers people it allows to see its location."}
+
+    def import_contact(self, text):
+        row = self._api("POST", "/api/peers", {"uri": text})
+        return "contact added" + (" (%s)" % row["name"] if row.get("name") else "")
+
+    def export_card(self):
+        return self._api("GET", "/api/identity/card")["uri"]
+
+    def forget_node(self, node_id):
+        if not HASH.match(str(node_id)):
+            return False
+        self._api("DELETE", "/api/peers/" + node_id)
+        return True
+
+    # ---- voice (Loom's Voice plugin, LXST; the sound itself goes through MeshFu's /api/radios/<id>/voice/audio)
+    def _voice(self, method, path, body=None):
+        try:
+            return self._api(method, "/api/plugins/voice/" + path, body, timeout=30)
+        except RadioError as e:
+            if "Not Found" in str(e) or "404" in str(e):
+                raise RadioError("Calls need the Voice plugin: install it (with LXST) beside Loom and switch it on on the Loom page.")
+            raise
+
+    def voice_status(self):
+        try:
+            return self._voice("GET", "status")
+        except RadioError:
+            return None                                     # no Voice plugin: no calls on this radio
+
+    def voice_call(self, node_id):
+        if not HASH.match(str(node_id)):
+            raise RadioError("Invalid Reticulum address.")
+        return self._voice("POST", "call", {"peer": node_id})
+
+    def voice_answer(self):
+        return self._voice("POST", "answer")
+
+    def voice_hangup(self):
+        return self._voice("POST", "hangup")
+
+    def voice_mute(self, muted=True):
+        return self._voice("POST", "mute", {"muted": bool(muted)})
+
+    def voicemail_list(self):
+        try:
+            return self._voice("GET", "voicemail")
+        except RadioError as e:
+            return {"messages": [], "why": str(e)}
+
+    def voicemail_delete(self, mid):
+        if not re.match(r"^[0-9]{10,13}-[0-9a-f]{8}$", str(mid)):
+            raise RadioError("No such message.")
+        return self._voice("DELETE", "voicemail/" + mid)
+
+    def voicemail_audio(self, mid):
+        """For MeshFu's server only: the message's WAV, base64."""
+        if not re.match(r"^[0-9]{10,13}-[0-9a-f]{8}$", str(mid)):
+            raise RadioError("No such message.")
+        import base64
+        return base64.b64encode(self._api("GET", "/api/plugins/voice/voicemail/%s/audio" % mid, raw=True)).decode()
+
+    # voice rooms (Partyline servers, through the Voice plugin; the sound uses the same relay as calls)
+    def rooms_status(self):
+        try:
+            return self._voice("GET", "rooms/status")
+        except RadioError as e:
+            return {"available": False, "why": str(e)}
+
+    def rooms_servers(self):
+        return self._voice("GET", "rooms/servers")["servers"]
+
+    def rooms_connect(self, server, room=None, password=None, mode=None):
+        return self._voice("POST", "rooms/connect", {"server": server, "room": room, "password": password, "mode": mode})
+
+    def rooms_leave(self):
+        return self._voice("POST", "rooms/leave")
+
+    def rooms_move(self, room, password=None):
+        return self._voice("POST", "rooms/move", {"room": room, "password": password})
+
+    def rooms_talk(self, down):
+        return self._voice("POST", "rooms/talk", {"down": bool(down)})
+
+    def rooms_mode(self, mode):
+        return self._voice("PUT", "rooms/mode", {"mode": mode})
+
+    def rooms_mute(self, muted=True):
+        return self._voice("POST", "rooms/mute", {"muted": bool(muted)})
+
+    def rooms_say(self, text):
+        return self._voice("POST", "rooms/say", {"text": text})
+
+    def contact_location(self, node_id, bits="read"):
+        """What this node's location looks like to one person: None (the node's default), 0 (never) or Meshtastic's
+        precision bits. Without bits: the current setting, and whether sharing is switched on at all."""
+        if not HASH.match(str(node_id)):
+            raise RadioError("Invalid Reticulum address.")
+        if bits != "read":
+            self._api("PUT", "/api/peers/" + node_id, {"location": None if bits is None else int(bits)})
+        peers = self._api("GET", "/api/peers?q=" + node_id) or {}
+        rows = peers.get("peers", peers) if isinstance(peers, dict) else peers
+        row = next((p for p in rows if p.get("hash") == node_id), None)
+        loc = self._api("GET", "/api/location")
+        return {"setting": row.get("loc_share") if row else None, "known": bool(row), "share": loc.get("share"), "default": loc.get("precision")}
+
+    def rnx_command(self, node_id, command, timeout=30):
+        """Run a command on another Reticulum node (rnx), through Loom's Remote administration plugin."""
+        command = str(command or "").strip()
+        if not HASH.match(str(node_id)):
+            raise RadioError("Invalid Reticulum address.")
+        if not command or len(command) > 1000:
+            raise RadioError("A command must be 1 to 1000 characters.")
+        timeout = max(1, min(int(timeout or 30), 300))
+        try:
+            r = self._api("POST", "/api/plugins/remote_admin/run", {"dest": node_id, "command": command, "timeout": timeout}, timeout=timeout + 120)
+        except RadioError as e:
+            if "Not Found" in str(e) or "404" in str(e):
+                raise RadioError("Switch on the Remote administration plugin on this radio's Loom page first.")
+            raise
+        return r
+
+
+        """The node's state in short: address, interfaces up, propagation, changes waiting for a restart."""
+        s = self._api("GET", "/api/status")
+        return {"address": s["me"]["address"], "name": s["me"].get("name"), "version": s.get("version"), "public": s.get("public"),
+                "transport": s.get("transport"), "pending_restart": s.get("pending_restart"), "managed": self.kind == "managed",
+                "interfaces": [{"name": i["name"], "online": i["online"], "kind": i["kind"]} for i in s.get("interfaces") or [] if not i.get("child_of")],
+                "propagation_node": (s.get("propagation") or {}).get("node")}
+
+
+def _size(n):
+    return "%d bytes" % n if n < 1024 else "%.0f KB" % (n / 1024) if n < 1024 * 1024 else "%.1f MB" % (n / 1024 / 1024)

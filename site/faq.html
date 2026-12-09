@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MeshFu FAQ: questions and short answers</title>
+<meta name="description" content="Short answers about MeshFu: what it is, which radios it works with, installing it, Reticulum and MeshFu Loom, privacy, licenses and reporting bugs.">
+<link rel="canonical" href="https://meshfu.com/faq.html">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0f1820">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MeshFu">
+<meta property="og:title" content="MeshFu FAQ: questions and short answers">
+<meta property="og:description" content="Short answers about MeshFu: what it is, which radios it works with, installing it, Reticulum and MeshFu Loom, privacy, licenses and reporting bugs.">
+<meta property="og:url" content="https://meshfu.com/faq.html">
+<meta property="og:image" content="https://meshfu.com/img/og-meshfu.png">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="MeshFu FAQ: questions and short answers">
+<meta name="twitter:description" content="Short answers about MeshFu: what it is, which radios it works with, installing it, Reticulum and MeshFu Loom, privacy, licenses and reporting bugs.">
+<meta name="twitter:image" content="https://meshfu.com/img/og-meshfu.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<script src="theme.js"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="mast">
+  <div class="wrap">
+    <div class="bar">
+      <a class="brand" href="./"><img src="img/logo.svg" alt="">MeshFu</a>
+      <nav aria-label="Pages">
+        <a href="./">MeshFu</a>
+        <a href="loom.html">Loom</a>
+        <a href="pocket.html">Pocket</a>
+        <a href="radiohead.html">RadioHead</a>
+        <a href="roadmap.html">Roadmap</a>
+        <a href="faq.html">FAQ</a>
+        <a href="licenses.html">Licenses</a>
+      </nav>
+    </div>
+    <div class="hero single" id="top">
+      <div>
+        <span class="status">FAQ</span>
+        <h1>Questions, <em>short answers</em></h1>
+        <p>If yours is not here, ask it in an <a href="https://github.com/arugulax/meshfu/issues/new/choose" style="color:#6cb6ff">issue on GitHub</a>.</p>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<section id="basics" class="faq">
+  <div class="wrap">
+    <div class="kicker">The basics</div>
+    <h2>What it is</h2>
+    <details id="what"><summary>What is MeshFu?</summary><p>A web page for your mesh radios. You run it on a computer of your own, connect your radios to it, and then open it from any phone, tablet or computer. Messages, nodes and maps from every radio are on that one page, and the whole team can sign in.</p></details>
+    <details id="free"><summary>Is it free?</summary><p>Yes. It is free software under the GNU General Public License, version 3. There is nothing to buy and no account with us. If you want to help, there is a Ko-fi button at the bottom of every page.</p></details>
+    <details id="radios"><summary>Which radios does it work with?</summary><p>Meshtastic and MeshCore radios over USB, the network or Bluetooth, and Reticulum. It also handles Meshtastic over MQTT, APRS, SMS through a cellular modem, Iridium satellite modems, MeshCom, and receive-only feeds for aircraft and ships. The full list is in the <a href="./#radios">radio table</a>.</p></details>
+    <details id="internet"><summary>Do I need the internet?</summary><p>No. MeshFu is built to work with no internet at all. Maps come from map files you keep on your own machine, and translation runs on the server. A few things reach the internet only when you ask for them: the Weather plugin, downloads you start (such as a TAK server), and the public Reticulum network if you use it.</p></details>
+    <details id="who"><summary>Who can use my MeshFu?</summary><p>Only people you give an account. There are three roles: administrators, operators and viewers. An audit log records who changed what. If you want people without an account to see something, the Public page plugin shows only what you choose.</p></details>
+    <details id="privacy"><summary>Does MeshFu send my data anywhere?</summary><p>No. It runs on your machine and keeps everything there, in one folder. It does not phone home. Even a bug report stays on your server until you pass it on yourself.</p></details>
+  </div>
+</section>
+
+<section id="version" class="faq">
+  <div class="wrap">
+    <div class="kicker">This version</div>
+    <h2>0.98, a testing preview</h2>
+    <details id="stable"><summary>What does "testing preview" mean? Is it stable?</summary><p>Most features work; some bugs remain in less common setups. Use it, and tell us what breaks. Version 0.9 stays the main release on GitHub until 1.0. What 1.0 still needs is on the <a href="roadmap.html">roadmap</a>.</p></details>
+    <details id="new"><summary>What is new in 0.98?</summary><p>Full Reticulum: over the internet and the local network as well as LoRa, messages that wait for people who are offline, Nomad Network pages and files, and voice calls with an add-on. All of it comes through <a href="loom.html">MeshFu Loom</a>.</p></details>
+    <details id="bugs"><summary>How do I report a bug?</summary><p>Use Report a bug in MeshFu. It saves a report on your server with the server's log, after removing anything that looks like a key, password or position, ready to paste into a <a href="https://github.com/arugulax/meshfu/issues/new/choose">GitHub issue</a>.</p></details>
+    <details id="ideas"><summary>How do I suggest a feature?</summary><p>Use Suggest a feature in MeshFu, or open a <a href="https://github.com/arugulax/meshfu/issues/new?template=feature_request.yml">feature request</a> on GitHub.</p></details>
+  </div>
+</section>
+
+<section id="install" class="faq">
+  <div class="wrap">
+    <div class="kicker">Installing</div>
+    <h2>Getting it running</h2>
+    <details id="how"><summary>How do I install it?</summary><p>On Linux with Docker, it is one folder and one command. The steps are in <a href="./#install">Install</a>.</p></details>
+    <details id="hardware"><summary>What computer do I need?</summary><p>A Linux machine with Docker. A Raspberry Pi class computer is enough for MeshFu itself. A TAK server beside it needs more, and the installer says how much.</p></details>
+    <details id="windows"><summary>Does it run on Windows or a Mac?</summary><p>MeshFu runs as a Linux container. On Windows the installer works inside WSL 2, but that path has not yet been tried on a real Windows machine. The installer also has a setup for Docker Desktop. Radios plugged into USB are easiest to use from a Linux machine.</p></details>
+    <details id="move"><summary>Can I move it to another machine?</summary><p>Yes. Everything it keeps is in one folder: stop it, copy the folder, start it there. To carry only the settings, export them as one file under Settings, Data, and import that on the new server.</p></details>
+  </div>
+</section>
+
+<section id="reticulum" class="faq">
+  <div class="wrap">
+    <div class="kicker">Reticulum and Loom</div>
+    <h2>The part most people can skip</h2>
+    <details id="what-ret"><summary>What is Reticulum, and do I need it?</summary><p>Reticulum is another kind of mesh network. It works over almost anything: LoRa radios, the local network, the internet, packet radio. You do not need it to use Meshtastic or MeshCore. It is off in MeshFu until an administrator switches it on.</p></details>
+    <details id="what-loom"><summary>What is MeshFu Loom?</summary><p>The program that does Reticulum for MeshFu: a complete Reticulum node with its own web page. MeshFu starts one for each Reticulum radio. More on the <a href="loom.html">Loom page</a>.</p></details>
+    <details id="why-loom"><summary>Why is Loom separate from MeshFu?</summary><p>Reticulum can do a great deal that Meshtastic and MeshCore users never need: mailboxes, page hosting, chat rooms, network tools, voice, libraries. Keeping all of it in Loom keeps MeshFu small for everyone else, lets people run a Reticulum node without the rest of MeshFu, and keeps Reticulum's license terms apart from the rest. <a href="loom.html#why">More on why</a>.</p></details>
+    <details id="alone"><summary>Can I run Loom without MeshFu?</summary><p>Yes. It installs with one pip command and has its own page. See <a href="loom.html#run">Run it</a>.</p></details>
+    <details id="apps"><summary>Does it work with Sideband, MeshChat, Columba and Nomad Network?</summary><p>Loom speaks the same protocols, so they see it as one of their own. Messages, files and pictures have been exchanged with Sideband and Reticulum MeshChat, and voice calls with Sideband. Some checks are still open, such as voice calls with Columba; they are listed on the <a href="roadmap.html#one">roadmap</a>.</p></details>
+    <details id="public"><summary>Does Loom connect to the internet?</summary><p>A new Loom joins the public Reticulum network through two community hubs when it first starts, whether you run it on its own or MeshFu starts it for a Reticulum radio. The page says so, with one switch to stay off it. A Reticulum radio in MeshFu that is linked to a RadioHead or another node uses only that link. Your node's name stays empty until you set one.</p></details>
+    <details id="voice"><summary>Can I make voice calls over LoRa?</summary><p>Not over a typical LoRa setting. It is far too slow: a call rings but does not hold. Voice works over the internet, the local network and faster radios.</p></details>
+    <details id="addons"><summary>Why are Voice and Library separate add-ons?</summary><p>Because of the libraries they need. Voice needs LXST, whose license forbids commercial use and changed copies, so you install it yourself and it is never bundled. Library needs libzim, which is GPL. Loom itself stays under the MIT license. Both are on the <a href="loom.html#addons">Loom page</a>.</p></details>
+  </div>
+</section>
+
+<section id="more" class="faq">
+  <div class="wrap">
+    <div class="kicker">Everything else</div>
+    <h2>Licenses, projects, support</h2>
+    <details id="licenses"><summary>What are the licenses?</summary><p>MeshFu: GPL version 3, with an added permission for combining it with Reticulum. Loom and the Voice add-on: MIT. The Library add-on: GPL version 3 or later. Every part MeshFu is built from is listed on the <a href="licenses.html">licenses page</a>.</p></details>
+    <details id="pocket"><summary>What are Pocket and RadioHead?</summary><p><a href="pocket.html">MeshFu Pocket</a> is open firmware that turns a small e-ink reader into an e-book reader and a Meshtastic messenger. <a href="radiohead.html">MeshFu RadioHead</a> is a Raspberry Pi image that holds your radios where the antennas are, while MeshFu runs on a machine indoors.</p></details>
+    <details id="tak"><summary>Does it work with ATAK?</summary><p>MeshFu connects to a TAK server and shows mesh nodes to TAK users, and can install a TAK server for you. It has been tested against real TAK servers, not yet with real ATAK, iTAK or WinTAK devices. See <a href="./#tak">TAK</a>.</p></details>
+    <details id="affiliated"><summary>Is MeshFu part of Meshtastic, MeshCore or Reticulum?</summary><p>No. It is an independent project, not affiliated with or endorsed by any of them.</p></details>
+    <details id="support"><summary>How can I help?</summary><p>Try it and report what breaks. Suggest features. Or support the project on Ko-fi, with the button below.</p></details>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p><strong>MeshFu</strong> · <a href="./">Home</a> · <a href="roadmap.html">Roadmap</a> · <a href="licenses.html">Licenses and notices</a> · <a href="https://github.com/arugulax/meshfu/issues/new?template=feature_request.yml">Suggest a feature</a></p>
+    <p>MeshFu is an independent project. It is not affiliated with Meshtastic LLC, the MeshCore project, the Reticulum project, the TAK Product Center or any other organization named on this site.</p>
+    <p>This site sets no cookies of its own. The Ko-fi button is loaded from ko-fi.com.</p>
+  </div>
+</footer>
+
+<div class="kofi-foot" style="text-align:center;padding:0 0 40px">
+  <span id="kofi-image"><a href='https://ko-fi.com/X3U521F6CP' target='_blank' rel='noopener'><img height='36' style='border:0px;height:36px;' src='https://storage.ko-fi.com/cdn/kofi5.png?v=6' border='0' alt='Support this project at ko-fi.com' /></a></span>
+  <script type='text/javascript' src='https://storage.ko-fi.com/cdn/widget/Widget_2.js'></script>
+  <script type='text/javascript'>
+    if (window.kofiwidget2) {
+      kofiwidget2.init('Support this project on Ko-fi', '#72a4f2', 'X3U521F6CP');
+      kofiwidget2.draw();
+      document.getElementById('kofi-image').hidden = true; // the button stands in for the picture
+    }
+  </script>
+</div>
+</body>
+</html>
