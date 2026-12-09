@@ -45,6 +45,31 @@ Authorization: Bearer mfa_<app id>_<random>
 Routes for administrators: list app keys and what each has used (`GET /api/apps`), change grants
 (`PATCH /api/apps/{id}`), revoke (`DELETE /api/apps/{id}/key`). Changing grants takes effect at once.
 
+### When a newer version exists
+
+- **Superseded, then a countdown.** When MeshFu learns that a newer version of an app exists (from the signed
+  approvals list, or from a MeshFu update, which always ships with up-to-date official and approved plugins), the
+  installed copy is marked superseded. It keeps its key and its current permissions for **30 days**, counted from
+  the moment this server learned of the update, so a server that was offline is never cut off by an update it could
+  not have known about.
+- **Reminders.** Each time the app starts (for a page plugin, each time its pane opens), administrators see the
+  countdown with an Update button: "This version of Check-in board stops working in 12 days. Update it."
+  Operators see a quieter note: an update is waiting for an administrator, and how many days are left.
+- **Updating** gives the new copy its new key, and the old key ends at once. If the update asks for more
+  permissions, an administrator approves them first; until then the old version runs on its countdown.
+- **At the end** the old version is switched off, with the reason and an Update button.
+- **Withdrawn for safety:** a version the approvals list marks as withdrawn because it is unsafe stops at once, with
+  no grace period.
+- **Extending:** an administrator may extend an app's grace period, with a reason recorded in the audit log.
+- **Break glass:** for a widespread catastrophe, when updating is not possible, an administrator can extend the
+  grace period of every superseded app with no end date. It takes a typed confirmation, is recorded in the audit
+  log, and shows a banner to administrators for as long as it is on. Versions withdrawn for safety are not covered
+  unless an administrator names each one, with a stronger warning. Switching break glass off gives every superseded
+  app a fresh 30 days.
+- **Unchecked third-party apps** have no update signal: MeshFu cannot know a newer version exists. Every 6 months
+  administrators see a reminder for each one: it is a third-party app, MeshFu does not check it for updates, and
+  keeping it up to date is their responsibility. The reminder is recorded when dismissed.
+
 ## Scopes
 
 Each route names its role (as now) **and** a scope. A request with an app key needs the scope; the check happens in
