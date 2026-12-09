@@ -61,6 +61,14 @@ The most important work next, in this order.
    - **Export:** contacts as CSV (and vCard for phones); history as one CSV per conversation, channel or room in a
      single zip, with the packet travel details; the same as JSON for data logging. With encryption on, the export
      warns that CSV is plain text and offers a zip locked with a passphrase.
+   - **Sharing a contact** from MeshFu to a phone or another person by Bluetooth, SMS, email or over the mesh,
+     choosing exactly what goes with it (name only, or also identities on each network, phone, email, notes or
+     last position). Received cards are added after a look at what they contain.
+   - **Email and SMS gateways (plugins, off at first):** reach a contact who is not on a LoRa radio right now.
+     A message to them can go out as an SMS (through MeshFu's cellular modem, or an SMS service) or an email, and
+     their answer by SMS or email comes back into the same conversation and onto the mesh. Only contacts you allow
+     can send onto the mesh this way, each with a limit on how much, so the gateway cannot be used to flood the
+     radio channel. Email uses an ordinary mailbox (SMTP to send, IMAP to receive).
 2. **Safety.**
    - **Duress code:** a phrase or PIN that looks normal on screen but quietly alerts chosen people, with your position.
    - **Check-in timers:** "I will check in by 4 pm". If you have not, MeshFu alerts the people you chose, with your
