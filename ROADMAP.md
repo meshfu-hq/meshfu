@@ -214,6 +214,16 @@ in Loom, gets the same, made finer:
 
 - **Nothing by default.** An app gets only what it was granted, shown before it is switched on, as a phone shows an
   app's permissions. An update that asks for more waits until an administrator agrees.
+- **A clear screen before adding one.** When an administrator adds a plugin or app, MeshFu shows, in plain words:
+  - what it will have access to;
+  - what it **needs** to work at all, and what is **optional**: each optional permission can be declined, and the
+    plugin then works without the parts that use it;
+  - who wrote it, its license and version, and a link to the official page of the project it comes from.
+- **Approved plugins from other developers** show a notice before they are added: the MeshFu project has checked
+  this version, but it is written and maintained by a third party, not by MeshFu. With it, a standard warning about
+  plugin safety: a plugin runs code on this server, so grant only what it needs, keep it up to date, and switch it off
+  if it behaves unexpectedly. Plugins that have not been checked show a stronger warning, and only administrators
+  can add them.
 - **Fine-grained grants:** read or send, and for which radios, networks, channels, rooms and contacts; positions
   (this server's, or others', and how precise); contacts and history (dates only, or content); files and folders;
   the map; the internet (which addresses); radio settings; Loom's settings; accounts. Administrator rights are never
