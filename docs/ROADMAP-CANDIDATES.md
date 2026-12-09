@@ -251,6 +251,19 @@ Models and tools, to be checked again before choosing:
 - Checks of granted rights in one place in MeshFu's API (every route already names the role it needs), extended to
   app keys; [Open Policy Agent](https://github.com/open-policy-agent/opa) (Apache-2.0) only if rules grow complex.
 
+## Post-quantum cryptography
+
+To check again before building:
+
+- [OpenSSL](https://github.com/openssl/openssl) 3.5 and newer: ML-KEM, ML-DSA and SLH-DSA built in, and hybrid
+  X25519 + ML-KEM in TLS; Python's `ssl` uses it where the system's OpenSSL is new enough.
+- [liboqs](https://github.com/open-quantum-safe/liboqs) and [liboqs-python](https://github.com/open-quantum-safe/liboqs-python)
+  (MIT): ML-KEM, ML-DSA and SLH-DSA as a library, for sealing and signing outside TLS.
+- [pyca/cryptography](https://github.com/pyca/cryptography): whether its current release offers ML-KEM and ML-DSA is
+  unverified.
+- [age](https://github.com/FiloSottile/age): whether hybrid post-quantum recipients are in a released version is
+  unverified.
+
 ## Already on the external apps list
 
 Hamlib, Pat, JS8Call, WSJT-X, rtl_433, multimon-ng, SatDump, OpenWebRX+, satellite passes and Wavelog are

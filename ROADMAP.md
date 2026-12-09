@@ -136,6 +136,15 @@ contrast themes, accent colors, dark palettes and a text size. Next:
 - **The map along with it:** map styles and overlays that follow the theme, including a dark and a red night map.
 - **The Android app** follows the phone's theme, including Android's own colors taken from the wallpaper.
 
+## Post-quantum cryptography
+
+Every key, signature and encrypted file names its algorithm, so algorithms can change without breaking anything.
+Where MeshFu chooses, it moves to hybrid post-quantum schemes (a classical and a post-quantum algorithm together):
+first the links that cross the internet (HTTPS between browsers, servers and apps; an optional extra layer between
+Loom nodes over IP), then sealed messages, encrypted backups and plugin approvals. LoRa packets are too small for
+post-quantum public keys; there, channel keys handed over in person (join cards) are the protection, and MeshFu shows
+which conversations depend on what. Details: [docs/API-PLAN.md](docs/API-PLAN.md).
+
 ## Stats for geeks
 
 A page for people who want every number, built on the Monitor that already shows health, statistics, signal, a graph
@@ -229,7 +238,8 @@ in Loom, gets the same, made finer:
   release that brings version 2.
 - The API design for all of this: [docs/API-PLAN.md](docs/API-PLAN.md).
 - **Fine-grained grants:** read or send, and for which radios, networks, channels, rooms and contacts; positions
-  (this server's, or others', and how precise); contacts and history (dates only, or content); files and folders;
+  (this server's, or others', and how precise), and trails as a permission of their own, coloured on the map by age
+  (red newest, blue oldest); contacts and history (dates only, or content); files and folders;
   the map; the internet (which addresses); radio settings; Loom's settings; accounts. Administrator rights are never
   granted to an app.
 - **Its own key for each app,** limited to what it was granted and changeable or revocable at any time. Apps never

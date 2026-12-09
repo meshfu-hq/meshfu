@@ -57,8 +57,10 @@ A scope is `area:action`, optionally narrowed with `@` and a target:
 | `radios:read` | see the radios and their state | radio |
 | `radios:configure` | change a radio's settings | radio |
 | `nodes:read` | read the node list | radio, network |
-| `positions:read` | read nodes' positions and trails | radio; precision and delay (below) |
-| `location:read` | read this server's position | precision and delay (below) |
+| `positions:read` | read nodes' **current** positions only | radio; precision (below) |
+| `tracks:read` | read **trails**: where nodes have been over time (an optional permission of its own) | radio, node; precision; how far back (below) |
+| `positions:request` | ask a node over the mesh for its position (a Meshtastic position request, a Sideband telemetry request) | **one named node at a time**, never all; a rate |
+| `location:read` | read this server's position | precision (below) |
 | `messages:read` | read messages | radio, channel, room, contact, `direct` |
 | `messages:send` | send messages | radio, channel, room, contact; rate (below) |
 | `packets:read` | read the packet log | radio |
@@ -160,12 +162,19 @@ commas, and all apply: `rate=1/m,6/h,30/d`.
 - Counted with a token bucket for each app and scope: a burst up to the count, then refilled evenly over the period.
 - Counted per app for everyone together, and per account as well (`per=account` adds a separate allowance for each
   account using the app; without it the app shares one allowance).
+- **Rates by kind of link.** A slow radio link and an internet link are limited separately, because the same app
+  may reach one Reticulum contact over LoRa and another over the internet. A rate can name the kind of link:
+  `rate=lora:6/h,hf:3/h,ip:60/h`. The kinds are `lora` (and other LoRa-class radios), `hf` (HF and sound-card
+  modems, packet radio), `ip` (the local network, the internet, I2P) and `other` (SMS, email, satellite). A rate with
+  no kind applies to all. For a Reticulum radio, Loom decides the kind from the path the message will actually take:
+  the slowest link on it, which Loom already measures before a large message.
 - **Airtime on radios:** sending on a LoRa radio is also limited by airtime: `airtime=<percent>` of the radio's
   channel time over the last hour (for example `airtime=2%`). MeshFu works it out from the radio's preset and the
   message size before sending, and refuses what would go over. Networks without such a budget (Reticulum over the
   internet, email) ignore it.
-- **Defaults** when an app asks for sending without saying how much: 6 an hour and 2% airtime on LoRa radios, 60 an
-  hour elsewhere. An administrator can lower what an app asks for, or raise it.
+- **Defaults** when an app asks for sending without saying how much: `lora` 6 an hour and 2% airtime, `hf` 3 an hour,
+  `ip` 60 an hour, `other` 10 an hour (SMS and satellite messages can cost money). An administrator can lower what an
+  app asks for, or raise it.
 - **When a limit is reached:** HTTP 429 with `{"detail": ..., "code": "rate_limited"}`, `Retry-After`, and `RateLimit`
   headers saying what is left. Nothing is queued silently: the app decides whether to wait.
 - Every refusal is counted on the stats page, so an app that keeps hitting its limit is visible.
@@ -196,11 +205,40 @@ never be shown finer to an app than the network that carried it allowed.
 - Any size in metres or kilometres is accepted and rounded **up** to the next coarser step, never finer.
 - A blurred position is the **centre of its grid square**, the same every time. It is never a random shift, which can
   be averaged away by asking many times.
-- **Delay:** `delay=<minutes>m` gives positions only once they are that old (for example `delay=15m`), for apps that
-  need where people were, not where they are.
-- **How far back:** `since=<period>` limits trails and history (for example `since=24h`).
-- The same applies to this server's own position (`location:read`), to positions in messages and telemetry, and to
-  exports made by an app.
+- **Current position and trails are separate permissions.** `positions:read` gives where a node is now. Where it has
+  been is `tracks:read`, which an app has to ask for as its own (normally optional) permission, so an app can show
+  people on a map without being able to follow them.
+- **How far back:** a trail grant says how far back it reaches, `since=<period>` (for example `tracks:read@all?since=24h`).
+  On MeshFu's map, and in what apps are given to draw, a trail is coloured by age: the newest points red (hot),
+  fading through to blue (cold) for the oldest, with a small legend for the time span.
+- **Asking a node where it is** sends a request over the mesh to that person's radio. It is not polite to do that
+  unasked, so `positions:request` is granted only node by node, by name (no "all"), with a low rate, and only for
+  nodes whose contact allows it (a setting on the contact, off at first).
+- The same applies to this server's own position (`location:read`), to trails, to positions in messages and
+  telemetry, and to exports made by an app.
+
+## Cryptography that can change, and post-quantum
+
+Every key, signature and encrypted item in the API and in files carries the name of its algorithm (for example
+`"alg": "x25519"`, `"alg": "x25519+mlkem768"`), so algorithms can be added or replaced without a break. Where MeshFu
+can choose, it uses **hybrid** post-quantum schemes: a classical algorithm and a post-quantum one together, so it is
+never weaker than today if the newer algorithm turns out flawed. The standards are NIST's ML-KEM (FIPS 203) for key
+exchange and ML-DSA (FIPS 204) or SLH-DSA (FIPS 205) for signatures. Details by place:
+
+| Where | Today | Post-quantum step |
+|---|---|---|
+| Browser to MeshFu, server to server, apps' local socket (HTTPS) | TLS with X25519 | Hybrid X25519 + ML-KEM-768 key exchange, which current OpenSSL and browsers offer; switched on when the server's TLS library has it |
+| Contacts and history at rest | AES-256 under a passphrase | Already strong against quantum computers (symmetric, 256-bit); no change |
+| Messages kept while locked (sealed boxes) | X25519 | Hybrid X25519 + ML-KEM sealing; size does not matter on disk |
+| Encrypted exports and backups | age with a passphrase or X25519 | age's hybrid post-quantum recipients, where the age version in use has them (to check) |
+| Approved-plugin list, plugin approvals | Ed25519 | Ed25519 and ML-DSA together; both must check out |
+| App keys | random secrets | Not affected (no public-key cryptography) |
+| Reticulum over IP (Loom to Loom) | Reticulum's own X25519 and AES | An optional extra layer between Loom nodes only: a hybrid ML-KEM key, exchanged once over a fast link, wrapping message contents in LXMF's custom fields. Other Reticulum clients are unaffected. Not on LoRa: ML-KEM keys are over a kilobyte |
+| LoRa (Meshtastic, MeshCore) | X25519 for direct messages, AES with a shared key for channels | Post-quantum public keys do not fit in a LoRa packet. The protection available is a channel key (AES-256) handed over in person (join cards, QR codes), which involves no public-key exchange to record and break later. MeshFu can say which conversations depend on public keys and which on keys shared in person |
+| DMR | AES-256 keys loaded into radios | Already symmetric; no change |
+
+The main threat this answers is "record now, decrypt later": traffic carried over the internet today, stored and read
+once quantum computers can break X25519. So internet links come first, slow radio links where it fits.
 
 ## Never breaking the API
 
