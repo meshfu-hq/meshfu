@@ -174,6 +174,17 @@ Related dashboards, as references or links rather than code: [potato-mesh](https
   only, a `pypi` environment, attestations on by default, build in a separate job).
 - **LXST** (Sideband's voice library) is CC BY-NC-ND: never copied or bundled; installed by the user, as now.
 
+## Stats for geeks
+
+- Charts in the page: [uPlot](https://github.com/leeoniya/uPlot) (MIT, small and fast for long time series) or
+  [Apache ECharts](https://github.com/apache/echarts) (Apache-2.0, more chart kinds, larger). Licenses and activity
+  to be checked again before choosing.
+- Dashboards outside MeshFu: Grafana dashboard JSON as the export format; Prometheus and InfluxDB feeds as Loom's
+  Monitoring plugin already provides.
+- Process figures: [psutil](https://github.com/giampaolo/psutil) (BSD-3) for processor and memory per process.
+- Logs: Python's `logging` with a named logger per subsystem and per-logger levels; packet capture as pcap-style
+  files where a format exists (Meshtastic packets as their protobufs, Reticulum packets raw).
+
 ## After 1.0: more Reticulum
 
 | Feature | Pick | License | Notes |

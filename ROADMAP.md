@@ -132,6 +132,27 @@ contrast themes, accent colors, dark palettes and a text size. Next:
 - **The map along with it:** map styles and overlays that follow the theme, including a dark and a red night map.
 - **The Android app** follows the phone's theme, including Android's own colors taken from the wallpaper.
 
+## Stats for geeks
+
+A page for people who want every number, built on the Monitor that already shows health, statistics, signal, a graph
+and a packet sniffer for one radio at a time. A plugin, off at first.
+
+- **One dashboard for everything,** across all radios and networks at once, over any time range:
+  - radios: airtime and channel use, noise floor, packets sent, heard, relayed, duplicated, dropped and bad, signal
+    and noise spread, battery and temperature;
+  - the mesh: nodes heard over time, hops, routes, how many messages got through and how long they took, per node,
+    channel and network;
+  - Reticulum through Loom: each connection's traffic and speed, paths known, announces heard, links made and lost,
+    the mailbox (propagation node) and its peers, rooms, voice calls;
+  - MeshFu itself: processor and memory for MeshFu, each Loom, CHIRP and each plugin's own program, database size,
+    queues, open pages, bridges and gateways, API response times.
+- **Every panel exportable:** CSV or JSON for its time range, a picture of the chart, and the whole dashboard as a
+  Grafana dashboard. Live feeds to Prometheus and InfluxDB, as Loom already offers.
+- **Logging switched part by part:** each of MeshFu's and Loom's processes and subsystems (each radio's driver, the
+  bridges, TAK, MQTT, automation, each plugin, Loom's Reticulum, LXMF and each Loom plugin) can be off, errors only,
+  normal or detailed, separately. Raw packet capture for each radio, off at first. A size and age limit for each log,
+  logs downloadable from the page, and message text and keys left out of logs unless asked for.
+
 ## After 1.0: more Reticulum
 
 - File sync between nodes.
