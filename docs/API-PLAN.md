@@ -32,9 +32,11 @@ administrator granted it.
 | The server's own program token | `MESHFU_TOKEN` | administrator (as now); for the owner's scripts, never given to an app |
 | An app or plugin | **its own app key** (new) | only the scopes granted to that app, and never more than the role of the account using it |
 
-An app key is made by MeshFu when an administrator switches an app on, is shown to nothing but that app, and is
-revoked when the app is switched off or removed. A page plugin never holds a key at all: its frame asks the page,
-and the page checks the plugin's grants before calling the server.
+An app key is made by MeshFu when an administrator switches an app on, and is shown to nothing but that app. **A key
+belongs to one exact copy of the app:** it is bound to the SHA-256 of the app's file or package. An update is a new
+copy with a new hash, so it gets a new key, and the old key stops working at once. Otherwise a key lasts until the app
+is updated, switched off or removed; it has no clock of its own. A page plugin never holds a key at all: its frame
+asks the page, and the page checks the plugin's grants before calling the server.
 
 ```
 Authorization: Bearer mfa_<app id>_<random>
@@ -55,10 +57,10 @@ A scope is `area:action`, optionally narrowed with `@` and a target:
 | `radios:read` | see the radios and their state | radio |
 | `radios:configure` | change a radio's settings | radio |
 | `nodes:read` | read the node list | radio, network |
-| `positions:read` | read nodes' positions and trails | radio; precision `exact`, `1km`, `10km` |
-| `location:read` | read this server's position | precision |
+| `positions:read` | read nodes' positions and trails | radio; precision and delay (below) |
+| `location:read` | read this server's position | precision and delay (below) |
 | `messages:read` | read messages | radio, channel, room, contact, `direct` |
-| `messages:send` | send messages | radio, channel, room, contact; a rate (messages per hour) |
+| `messages:send` | send messages | radio, channel, room, contact; rate (below) |
 | `packets:read` | read the packet log | radio |
 | `contacts:read`, `contacts:write` | the contact manager | group |
 | `history:read` | kept history | `dates` or `content`; contact, channel |
@@ -71,7 +73,7 @@ A scope is `area:action`, optionally narrowed with `@` and a target:
 | `stats:read`, `logs:read` | the stats page and logs | subsystem |
 | `loom:<scope>` | the same scopes on a Reticulum radio's Loom, plus `loom:pages-host`, `loom:propagation`, `loom:settings` | radio |
 
-Examples: `messages:send@mt1/channel/3?rate=6`, `positions:read@all?precision=10km`, `internet:fetch@api.weather.gov`.
+Examples: `messages:send@mt1/channel/3?rate=6/h`, `positions:read@all?precision=3km`, `internet:fetch@api.weather.gov`.
 
 Never grantable to any app: accounts, the Plugin manager and app grants, server settings, backups and the instance
 export, the program token, other apps' keys, passwords and encryption keys.
@@ -88,8 +90,8 @@ A page plugin keeps its header lines, with new ones. Example:
 <!-- license: MIT -->
 <!-- project: https://example.org/checkin-board -->
 <!-- requires: nodes:read messages:read@direct -->
-<!-- optional: positions:read?precision=1km | show people on a small map -->
-<!-- optional: messages:send@direct?rate=12 | send reminders -->
+<!-- optional: positions:read?precision=1500m | show people on a small map -->
+<!-- optional: messages:send@direct?rate=12/h | send reminders -->
 ```
 
 `requires` lists what the plugin cannot work without; each `optional` line is one permission and what it is for, which
@@ -141,12 +143,64 @@ plugin whose file does not match its approved hash is treated as unchecked.
 `checkin.overdue`, `duress`, `sweep.reply`, `geofence.enter`, `geofence.leave`, `aid.posted`, `permission.denied`, and
 `app.changed`, each delivered only to callers with the matching scope.
 
-## Open questions
+## Who may switch optional permissions
 
-- How long app keys last before they are renewed (proposed: until revoked, renewed on each update of the app).
-- Whether operators may switch optional permissions of an already-added plugin, or only administrators (proposed:
-  administrators only).
-- The exact form of rates and precision in scopes (above is a proposal).
+- **Administrators** decide, for the whole server, which of an app's optional permissions are allowed at all. That is
+  the ceiling: nobody can switch on what an administrator has not allowed.
+- **Operators** may switch the allowed optional permissions on or off **for themselves only**: their own use of the app,
+  not anyone else's. Each starts with the administrator's setting.
+- What an app can do on a request is the smallest of three: the administrator's grants, the account's role, and that
+  account's own choices.
+
+## Rates
+
+Written `rate=<count>/<period>`, with the period `s`, `m`, `h` or `d`; several limits together are separated by
+commas, and all apply: `rate=1/m,6/h,30/d`.
+
+- Counted with a token bucket for each app and scope: a burst up to the count, then refilled evenly over the period.
+- Counted per app for everyone together, and per account as well (`per=account` adds a separate allowance for each
+  account using the app; without it the app shares one allowance).
+- **Airtime on radios:** sending on a LoRa radio is also limited by airtime: `airtime=<percent>` of the radio's
+  channel time over the last hour (for example `airtime=2%`). MeshFu works it out from the radio's preset and the
+  message size before sending, and refuses what would go over. Networks without such a budget (Reticulum over the
+  internet, email) ignore it.
+- **Defaults** when an app asks for sending without saying how much: 6 an hour and 2% airtime on LoRa radios, 60 an
+  hour elsewhere. An administrator can lower what an app asks for, or raise it.
+- **When a limit is reached:** HTTP 429 with `{"detail": ..., "code": "rate_limited"}`, `Retry-After`, and `RateLimit`
+  headers saying what is left. Nothing is queued silently: the app decides whether to wait.
+- Every refusal is counted on the stats page, so an app that keeps hitting its limit is visible.
+
+## Precision of positions
+
+Positions are made coarser on **one grid for every network:** Meshtastic's position precision, in which a position
+keeps a number of bits. So a place blurred for an app matches what Meshtastic users already know, and a position can
+never be shown finer to an app than the network that carried it allowed.
+
+| Written as | Meshtastic bits | About |
+|---|---|---|
+| `exact` | all | as received |
+| `50m` | 19 | 45 m |
+| `100m` | 18 | 91 m |
+| `200m` | 17 | 182 m |
+| `400m` | 16 | 364 m |
+| `750m` | 15 | 729 m |
+| `1500m` | 14 | 1.5 km |
+| `3km` | 13 | 2.9 km |
+| `6km` | 12 | 5.8 km |
+| `12km` | 11 | 11.7 km |
+| `25km` | 10 | 23 km |
+| `none` | no position | |
+
+(Sizes as Meshtastic documents them; to be checked against its current documentation when this is built.)
+
+- Any size in metres or kilometres is accepted and rounded **up** to the next coarser step, never finer.
+- A blurred position is the **centre of its grid square**, the same every time. It is never a random shift, which can
+  be averaged away by asking many times.
+- **Delay:** `delay=<minutes>m` gives positions only once they are that old (for example `delay=15m`), for apps that
+  need where people were, not where they are.
+- **How far back:** `since=<period>` limits trails and history (for example `since=24h`).
+- The same applies to this server's own position (`location:read`), to positions in messages and telemetry, and to
+  exports made by an app.
 
 ## Never breaking the API
 
