@@ -118,8 +118,13 @@ contrast themes, accent colors, dark palettes and a text size. Next:
   the theme it started from.
 - **Theme manager:** one place for every theme: the built-in ones, your own and those others made. Preview, duplicate,
   rename, edit, delete, and choose which one is in use. Import a theme from a file or a link, and export one to a file
-  to share or keep (a small JSON file, also part of the instance export). A library of community themes to browse. An
-  administrator can offer themes to everyone and set the one new accounts start with.
+  to share or keep (a small JSON file, also part of the instance export). An administrator can offer themes to
+  everyone and set the one new accounts start with.
+- **A theme repository:** a public repository of its own (`meshfu-themes`) where anyone can add a theme with a pull
+  request. Each theme is checked automatically before it is accepted: the file is valid, text is readable against
+  its background, and it works in the Night and high-contrast cases it claims to. The theme manager browses it,
+  shows previews, installs a theme with one press and offers updates; a copy of the list is kept, so themes already
+  fetched stay available with no internet.
 - **Following the system more closely:** besides light and dark, the system's accent color, its high-contrast and
   forced-colors modes (as on Windows), reduced motion, and its text size.
 - **Night by the clock:** switch to the Night theme at dusk and back at dawn, worked out from the server's position.
