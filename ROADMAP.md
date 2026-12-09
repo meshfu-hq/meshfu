@@ -116,8 +116,10 @@ contrast themes, accent colors, dark palettes and a text size. Next:
 - **Granular theming:** every color can be changed on its own (backgrounds, text, lines, buttons, alerts, the
   message bubbles of each network, channel colors, map markers and trails), with a live preview and a way back to
   the theme it started from.
-- **Themes as files:** save a theme, share it, and load other people's, also from a library of community themes.
-  An administrator can set the theme new accounts start with.
+- **Theme manager:** one place for every theme: the built-in ones, your own and those others made. Preview, duplicate,
+  rename, edit, delete, and choose which one is in use. Import a theme from a file or a link, and export one to a file
+  to share or keep (a small JSON file, also part of the instance export). A library of community themes to browse. An
+  administrator can offer themes to everyone and set the one new accounts start with.
 - **Following the system more closely:** besides light and dark, the system's accent color, its high-contrast and
   forced-colors modes (as on Windows), reduced motion, and its text size.
 - **Night by the clock:** switch to the Night theme at dusk and back at dawn, worked out from the server's position.
