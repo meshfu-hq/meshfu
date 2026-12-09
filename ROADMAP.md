@@ -88,6 +88,21 @@ The most important work next, in this order.
    MeshFu can send a node's owner a short, polite direct message saying what is wrong and how to fix it, at most once
    a day per node.
 
+## Phones and home
+
+- **MeshFu for Android.** An app that connects to your MeshFu server: notifications for messages and alerts (check-in
+  reminders, duress, "Are you OK?"), the inbox, map and contacts, and the phone's position shared with MeshFu if you
+  allow it. It is also the phone side of the contact manager: contacts shared by Bluetooth, and the phone's own SMS
+  usable as the SMS gateway when the server has no cellular modem. Every part is off until switched on. Published as
+  an APK on GitHub, and on F-Droid if it is accepted there.
+- **Home Assistant plugin.** Both ways, off at first:
+  - mesh to Home Assistant: nodes, their battery, telemetry and positions as Home Assistant entities, and messages,
+    alerts and check-ins as events that start automations;
+  - Home Assistant to the mesh: send a message to a contact or channel from an automation (a sensor alarm, a power
+    cut, a generator start), and let allowed contacts ask for a status or run a chosen action by message.
+  MeshFu's Data feed plugin already passes messages and readings to Home Assistant through MQTT; this plugin makes it
+  a proper integration, set up from both sides.
+
 ## After 1.0: more Reticulum
 
 - File sync between nodes.
