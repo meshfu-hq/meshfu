@@ -46,6 +46,21 @@ The most important work next, in this order.
 1. **Contact manager.** One address book for people, not radios: a person's Meshtastic, MeshCore and Reticulum
    identities linked into one contact, with notes, groups and the way each prefers to be reached. Messages, the map
    and "reach a person" all use it.
+   - **History, off at first.** Three levels, for each contact's conversations and for each channel or room: no
+     history at all; contact dates only (when you were in touch, and on which network, without what was said); or
+     the full conversation.
+   - **Search** through all kept history or one conversation, by person, channel, network, date or route.
+   - **Packet travel, when known:** the route each message took, hop by hop, with the locations of the sender and of
+     each hop; signal and noise at each hop; which of your radios or gateways heard it; the network, frequency and
+     preset; the time it took, retries and whether delivery was confirmed; how busy the channel was; and for
+     Reticulum, the path and the speed of each link. Totals for each person and channel (typical hops, delay and
+     delivery rate), for people who log data.
+   - **Encryption, optional:** contacts and history locked with one passphrase. Messages that arrive while it is
+     locked are still kept, sealed so they can be read only after it is unlocked. A lost passphrase means lost data,
+     and the setup says so.
+   - **Export:** contacts as CSV (and vCard for phones); history as one CSV per conversation, channel or room in a
+     single zip, with the packet travel details; the same as JSON for data logging. With encryption on, the export
+     warns that CSV is plain text and offers a zip locked with a passphrase.
 2. **Safety.**
    - **Duress code:** a phrase or PIN that looks normal on screen but quietly alerts chosen people, with your position.
    - **Check-in timers:** "I will check in by 4 pm". If you have not, MeshFu alerts the people you chose, with your

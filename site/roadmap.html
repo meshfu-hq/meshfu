@@ -99,6 +99,13 @@
     <p class="lede">The most important work next, in this order: contacts, then safety, then mutual aid, then the health of the network, where the coverage planner and the airtime advisor work together.</p>
     <h3 class="sub">1. Contact manager</h3>
     <div class="plain"><p>One address book for people, not radios. A person's Meshtastic, MeshCore and Reticulum identities are linked into one contact, with notes, groups and the way each prefers to be reached. Messages, the map and "reach a person" all use it.</p></div>
+    <div class="cols">
+      <div><h3>History, off at first</h3><p>Three levels, for each contact's conversations and for each channel or room: no history at all; contact dates only (when you were in touch, and on which network, without what was said); or the full conversation.</p></div>
+      <div><h3>Search</h3><p>Through all kept history or one conversation, by person, channel, network, date or route.</p></div>
+      <div><h3>Packet travel</h3><p>When known: the route each message took, hop by hop, with the locations of the sender and each hop; signal and noise at each hop; which of your radios or gateways heard it; network, frequency and preset; time taken, retries and delivery; how busy the channel was; for Reticulum, the path and each link's speed. Totals for each person and channel, for people who log data.</p></div>
+      <div><h3>Encryption, optional</h3><p>Contacts and history locked with one passphrase. Messages that arrive while it is locked are still kept, sealed until it is unlocked. A lost passphrase means lost data, and the setup says so.</p></div>
+      <div><h3>Export</h3><p>Contacts as CSV (and vCard for phones); history as one CSV per conversation, channel or room in a single zip, with the packet travel details, or as JSON. With encryption on, the export warns that CSV is plain text and offers a zip locked with a passphrase.</p></div>
+    </div>
     <h3 class="sub">2. Safety</h3>
     <div class="cols">
       <div><h3>Duress code</h3><p>A phrase or PIN that looks normal on screen but quietly alerts chosen people, with your position.</p></div>
