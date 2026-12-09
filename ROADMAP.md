@@ -25,7 +25,11 @@ Why Loom is a separate program, and how to run it on its own: [meshfu.com/loom.h
 
 - Finish the checks with other Reticulum apps: voice calls with Columba on a real phone, MeshChatX's side of a call,
   address cards and paper messages with Sideband, setting up an RNode on a real board.
-- Voice notes recorded in the browser that other apps can play (some browsers record a format they do not).
+- Voice notes recorded in the browser that other apps can play (some browsers record a format they do not), and
+  Codec2 voice notes played in the page (today they can only be downloaded).
+- Location and telemetry checked against Sideband itself.
+- Reticulum rooms shown as channels in MeshFu, beside Meshtastic and MeshCore channels.
+- The Voice and Library add-ons available inside MeshFu's container, not only beside a Loom run on its own.
 - Fix the bugs people report from 0.98.
 - Publish Loom and its add-ons on PyPI, so `pip install meshfu-loom` works.
 
@@ -48,16 +52,23 @@ The most important work next, in this order.
    - **Geofences:** an alert when someone enters or leaves an area you draw, such as camp or a danger zone.
 3. **Mutual aid board.** Needs and offers ("need generator fuel", "have water filters"), sorted by distance, sent in
    short form over the mesh and matched with the people nearby.
-4. **Coverage planner and network health.** Predicts from the terrain what a repeater would cover at a spot you pick,
-   and compares that with what nodes actually report. It also shows which nodes and settings use up the channel, and
-   flags a node that is hurting the network (sending too often, wrong region or preset, rebroadcasting too much). If
-   you switch it on, MeshFu can send that node's owner a short, polite direct message saying what is wrong and how to
-   fix it, at most once a day per node.
+4. **Coverage planner.** Predicts from the terrain what a repeater would cover at a spot you pick, and compares that
+   with what nodes actually report, so weak spots and good repeater sites show on the map.
+5. **Airtime advisor.** Shows which nodes, features and settings use up the channel, and flags a node that is hurting
+   the network: sending too often, on the wrong region or preset, or rebroadcasting too much. It works with the
+   coverage planner: the planner shows where coverage is missing, the advisor shows where airtime is wasted, and
+   together they suggest the fix (a better repeater site, a different preset, a quieter node). If you switch it on,
+   MeshFu can send a node's owner a short, polite direct message saying what is wrong and how to fix it, at most once
+   a day per node.
 
 ## After 1.0: more Reticulum
 
 - File sync between nodes.
-- Bulletin boards.
+- Bulletin boards, which RetiBBS-style clients can also read and write.
+- Bots built with LXMFy running beside MeshFu, including its Home Assistant bots.
+- Reticulum's traffic figures (each connection's speed and use) in MeshFu's telemetry charts and its Grafana feed.
+- Testing on simulated networks with Reticulated (the Reticulum simulator): large, lossy and many-hop networks
+  before they are tried on real radios.
 - HF radios and sound-card modems.
 - Bluetooth links to Columba phones.
 - Reticulum over HTTP.
