@@ -7,6 +7,11 @@ MeshFu, or open an [issue](https://github.com/arugulax/meshfu/issues/new?templat
 with one press, nothing new is on until someone switches it on, and a plugin that is off costs no memory, processor
 time or airtime. MeshFu stays as small as each group needs it to be.
 
+**Guiding principle: when another project already has a good tool, MeshFu brings it in rather than rebuilding it.**
+The tool stays itself, under its own license and with credit to its authors, and MeshFu gives it a page, accounts,
+the map and the rest of MeshFu, as the Handheld radios plugin does with CHIRP. MeshFu builds its own only where
+nothing suitable exists.
+
 ## Now: 0.98 (testing preview)
 
 Most features work; some bugs remain in less common setups. This preview is out so people can try it while those are
