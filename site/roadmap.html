@@ -81,6 +81,28 @@
   </div>
 </section>
 
+<section id="first">
+  <div class="wrap">
+    <div class="kicker">First, alongside 1.0</div>
+    <h2>People and safety</h2>
+    <p class="lede">The most important work next, in this order: contacts, then safety, then mutual aid, then the health of the network.</p>
+    <h3 class="sub">1. Contact manager</h3>
+    <div class="plain"><p>One address book for people, not radios. A person's Meshtastic, MeshCore and Reticulum identities are linked into one contact, with notes, groups and the way each prefers to be reached. Messages, the map and "reach a person" all use it.</p></div>
+    <h3 class="sub">2. Safety</h3>
+    <div class="cols">
+      <div><h3>Duress code</h3><p>A phrase or PIN that looks normal on screen but quietly alerts chosen people, with your position.</p></div>
+      <div><h3>Check-in timers</h3><p>&ldquo;I will check in by 4 pm.&rdquo; If you have not, MeshFu alerts the people you chose, with your last known position.</p></div>
+      <div><h3>&ldquo;Are you OK?&rdquo; sweep</h3><p>After an event, one message asks everyone, and the answers become a list: OK, need help, no answer yet.</p></div>
+      <div><h3>Net control</h3><p>A roll call run as on a voice net, with who answered and when, kept as a log.</p></div>
+      <div><h3>Geofences</h3><p>An alert when someone enters or leaves an area you draw, such as camp or a danger zone.</p></div>
+    </div>
+    <h3 class="sub">3. Mutual aid board</h3>
+    <div class="plain"><p>Needs and offers (&ldquo;need generator fuel&rdquo;, &ldquo;have water filters&rdquo;), sorted by distance, sent in short form over the mesh and matched with the people nearby.</p></div>
+    <h3 class="sub">4. Coverage planner and network health</h3>
+    <div class="plain"><p>Predicts from the terrain what a repeater would cover at a spot you pick, and compares that with what nodes actually report. It also shows which nodes and settings use up the channel, and flags a node that is hurting the network: sending too often, on the wrong region or preset, or rebroadcasting too much. If you switch it on, MeshFu can send that node's owner a short, polite direct message saying what is wrong and how to fix it, at most once a day per node.</p></div>
+  </div>
+</section>
+
 <section id="reticulum">
   <div class="wrap">
     <div class="kicker">After 1.0</div>
@@ -131,8 +153,35 @@
   <div class="wrap">
     <div class="kicker">Further out</div>
     <h2>Ideas for later</h2>
+    <h3 class="sub">Meshtastic and MeshCore</h3>
+    <div class="cols">
+      <div><h3>Repeater power planner</h3><p>Battery and solar panel sizes worked out from a repeater's own voltage and current.</p></div>
+      <div><h3>Interference watch</h3><p>Noise and signal trends at each node, with an alert when a site suddenly gets worse.</p></div>
+      <div><h3>Compression</h3><p>A shared dictionary between MeshFu, Pocket and RadioHead, fitting two to three times more text in a message.</p></div>
+      <div><h3>Short forms</h3><p>Standard reports (ICS-213, situation reports, resource requests) packed into a few bytes, shown in full at the other end and passed to TAK.</p></div>
+      <div><h3>Tiny pictures</h3><p>A small picture that sharpens as its pieces arrive. Off at first, because it costs airtime.</p></div>
+      <div><h3>Settings for many nodes</h3><p>The same channels and settings sent to a set of nodes, with a warning for any that has the wrong region, preset or key.</p></div>
+      <div><h3>Changing channel keys</h3><p>A private channel's key changed over the mesh, with a time for everyone to switch.</p></div>
+      <div><h3>Signed announcements</h3><p>Broadcasts that others can check really came from the person or group named. Today anyone can pretend to send one.</p></div>
+    </div>
+    <h3 class="sub">Reticulum</h3>
     <div class="cols">
       <div><h3>Steganography</h3><p>A message hidden inside an ordinary-looking picture or text, so that only people who know where to look can tell there is a message at all. Off until switched on, and never on amateur radio bands, whose rules forbid hiding what a message means.</p></div>
+      <div><h3>Disappearing messages</h3><p>Deleted on both ends after a time you set.</p></div>
+      <div><h3>Dead drops</h3><p>An encrypted message or file left on a mailbox node for someone to collect later, without contact between the two of you.</p></div>
+      <div><h3>Checking contacts in person</h3><p>Compare a short code or scan each other's QR code, and the contact is marked as checked.</p></div>
+      <div><h3>Cover traffic</h3><p>Optional filler messages and timing, so someone watching cannot tell when real messages go.</p></div>
+      <div><h3>Map tiles over Reticulum</h3><p>A node shares its offline maps, so another site has maps with no internet.</p></div>
+      <div><h3>A shared file library</h3><p>Files split into pieces that several nodes keep and pass on, with no central server.</p></div>
+      <div><h3>Shared notes and lists</h3><p>A plan, a task list or a roster several people edit, which catches up whenever their nodes reach each other.</p></div>
+      <div><h3>Group addresses</h3><p>One message to a group's own address, instead of a copy sent to every member.</p></div>
+      <div><h3>A directory of the network</h3><p>Which hubs and relay nodes are up, and how fast they are.</p></div>
+    </div>
+    <h3 class="sub">Both</h3>
+    <div class="cols">
+      <div><h3>Drill mode</h3><p>Practice traffic and events for exercises, marked so they cannot be taken for real ones.</p></div>
+      <div><h3>Two servers kept in step</h3><p>Waypoints, drawings and rosters shared between MeshFu servers, over the mesh or the internet.</p></div>
+      <div><h3>Join cards</h3><p>Wallet-size QR cards for a channel or a Reticulum contact, printed from MeshFu.</p></div>
     </div>
   </div>
 </section>

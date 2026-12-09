@@ -31,6 +31,29 @@ Why Loom is a separate program, and how to run it on its own: [meshfu.com/loom.h
 
 The full Reticulum plan: [docs/RETICULUM-PLAN.md](docs/RETICULUM-PLAN.md).
 
+## First, alongside 1.0: people and safety
+
+The most important work next, in this order.
+
+1. **Contact manager.** One address book for people, not radios: a person's Meshtastic, MeshCore and Reticulum
+   identities linked into one contact, with notes, groups and the way each prefers to be reached. Messages, the map
+   and "reach a person" all use it.
+2. **Safety.**
+   - **Duress code:** a phrase or PIN that looks normal on screen but quietly alerts chosen people, with your position.
+   - **Check-in timers:** "I will check in by 4 pm". If you have not, MeshFu alerts the people you chose, with your
+     last known position.
+   - **"Are you OK?" sweep:** after an event, one message asks everyone, and the answers become a list: OK, need help,
+     no answer yet.
+   - **Net control:** a roll call run as on a voice net, with who answered and when, kept as a log.
+   - **Geofences:** an alert when someone enters or leaves an area you draw, such as camp or a danger zone.
+3. **Mutual aid board.** Needs and offers ("need generator fuel", "have water filters"), sorted by distance, sent in
+   short form over the mesh and matched with the people nearby.
+4. **Coverage planner and network health.** Predicts from the terrain what a repeater would cover at a spot you pick,
+   and compares that with what nodes actually report. It also shows which nodes and settings use up the channel, and
+   flags a node that is hurting the network (sending too often, wrong region or preset, rebroadcasting too much). If
+   you switch it on, MeshFu can send that node's owner a short, polite direct message saying what is wrong and how to
+   fix it, at most once a day per node.
+
 ## After 1.0: more Reticulum
 
 - File sync between nodes.
@@ -72,9 +95,45 @@ Each keeps its own license and runs beside MeshFu, not inside it.
 
 ## Further out
 
+**Meshtastic and MeshCore**
+
+- **Repeater power planner:** battery and solar panel sizes worked out from a repeater's own voltage and current.
+- **Interference watch:** noise and signal trends at each node, with an alert when a site suddenly gets worse.
+- **Compression:** a shared dictionary between MeshFu, Pocket and RadioHead, fitting two to three times more text in
+  a message.
+- **Short forms:** standard reports (ICS-213, situation reports, resource requests) packed into a few bytes and shown
+  in full at the other end, and passed to TAK.
+- **Tiny pictures:** a small picture that sharpens as its pieces arrive. Off at first, because it costs airtime.
+- **Settings for many nodes:** the same channels and settings sent to a set of nodes, with a warning for any that
+  has the wrong region, preset or key.
+- **Changing a private channel's key** over the mesh, with a time for everyone to switch.
+- **Signed announcements:** broadcasts that others can check really came from the person or group named. Today
+  anyone can pretend to send one.
+
+**Reticulum**
+
 - **Steganography:** a message hidden inside an ordinary-looking picture or text, so that only people who know
   where to look can tell there is a message at all. Off until switched on, and never on amateur radio bands, whose
   rules forbid hiding what a message means.
+- **Disappearing messages:** deleted on both ends after a time you set.
+- **Dead drops:** an encrypted message or file left on a mailbox node for someone to collect later, without contact
+  between the two of you.
+- **Checking contacts in person:** compare a short code or scan each other's QR code, and the contact is marked as
+  checked.
+- **Cover traffic:** optional filler messages and timing, so someone watching cannot tell when real messages go.
+- **Map tiles over Reticulum:** a node shares its offline maps, so another site has maps with no internet.
+- **A shared file library:** files split into pieces that several nodes keep and pass on, with no central server.
+- **Shared notes and lists:** a plan, a task list or a roster several people edit, which catches up whenever their
+  nodes reach each other.
+- **Group addresses:** one message to a group's own address, instead of a copy sent to every member.
+- **A directory of the network:** which hubs and relay nodes are up, and how fast they are.
+
+**Both**
+
+- **Drill mode:** practice traffic and events for exercises, marked so they cannot be taken for real ones.
+- **Two MeshFu servers kept in step:** waypoints, drawings and rosters shared between servers, over the mesh or the
+  internet.
+- **Join cards:** wallet-size QR cards for a channel or a Reticulum contact, printed from MeshFu.
 
 ## MeshFu Pocket
 
