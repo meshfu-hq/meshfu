@@ -171,6 +171,12 @@ Planned, roughly in this order:
 9. **Satellite passes (predict or Gpredict):** when the ISS and the amateur satellites pass overhead. The ISS relays
    APRS, which MeshFu already speaks.
 10. **Wavelog:** a logbook on the web, so contacts made with any of the above are logged by themselves.
+11. **qdmr (DMR radios), with encryption:** DMR radios programmed from MeshFu (channels, talk groups, contacts), as the
+    Handheld radios plugin does for analog radios with CHIRP, including their encryption: Basic Privacy, Enhanced
+    Privacy (ARC4) and AES-256 where the radio supports it. Keys are kept encrypted in MeshFu, given to the radios of
+    a group together, and changed on a schedule, with a list of which radio holds which key. Encryption is only for
+    licences that allow it, such as business and public-safety licences; it is not allowed on amateur bands, and
+    GMRS does not allow DMR. Basic Privacy is weak and is shown as such.
 
 Each keeps its own license and runs beside MeshFu, not inside it.
 
