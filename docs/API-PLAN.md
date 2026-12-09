@@ -1,4 +1,7 @@
-# API plan: permissions for each app (interface version 2)
+# API plan: permissions for each app, and never breaking the API
+
+Two numbers, kept apart: the server's **API level** (`api` in `GET /api/config`, now 3), which only ever goes up as
+things are added; and the **plugin interface version** (`meshfu.api`, now 1), which is what this plan raises to 2.
 
 Status: plan, 2026-12-09. Nothing here is built yet. It turns the roadmap's "Permissions for each app" into the API
 that MeshFu, Loom and plugin authors will build against, so it is settled before the features that depend on it.
@@ -95,8 +98,8 @@ what it needs from the machine: the folders it may use, the network hosts it may
 memory.
 
 In the plugin, `meshfu.granted()` returns what was granted, so it can switch off the parts it may not use. A call
-outside the grants is refused with `permission_denied` (HTTP 403 with `{"error": "permission_denied", "scope": ...}`),
-logged, and counted on the stats page; repeated attempts are shown to administrators.
+outside the grants is refused with HTTP 403 and `{"detail": "...", "code": "permission_denied", "scope": ...}` (the
+usual error form, with two added fields), logged, and counted on the stats page; repeated attempts are shown to administrators.
 
 ## Adding a plugin: what the administrator sees
 
@@ -144,3 +147,66 @@ plugin whose file does not match its approved hash is treated as unchecked.
 - Whether operators may switch optional permissions of an already-added plugin, or only administrators (proposed:
   administrators only).
 - The exact form of rates and precision in scopes (above is a proposal).
+
+## Never breaking the API
+
+The promise already in API.md ("existing paths, fields and event names keep their meaning") becomes a set of rules
+that a test enforces, and it covers every contract, not only the HTTP routes.
+
+### The rules
+
+1. **Add, never change or remove.** A route, field, event, topic or column, once released, keeps its name, type
+   and meaning. A change in meaning is a new name. The API level goes up with every addition.
+2. **Deprecated, still working.** Something replaced is marked deprecated in the reference, answers with the
+   `Deprecation` and `Link` headers (RFC 9745) pointing to its replacement, and keeps working. The one exception is
+   a security hole, which may be closed at once and is announced in the release notes. Withdrawing third-party
+   plugin interface version 1 is a deliberate, announced exception of this kind.
+3. **Readers ignore what they do not know.** Clients must ignore unknown fields and unknown event types; MeshFu and
+   Loom ignore unknown fields in requests (and say so in a `warnings` list, so mistakes are not silent).
+4. **Lists of values are open.** Network kinds, roles, states, event names, alert kinds and scopes will grow;
+   clients must handle a value they have not seen (show it, skip it), never fail on it.
+5. **Identifiers are opaque strings,** never assumed to be numbers or a fixed length; identifiers that can collide
+   across networks or servers carry their network (and, once servers sync, their server).
+6. **Units are fixed and named.** Times stay seconds since 1970 (UTC), positions decimal degrees, distances metres,
+   as now. A different unit is a new field with the unit in its name (`..._ms`, `..._dbm`).
+7. **Asking, not assuming.** `GET /api/config` gains a `features` list (and, with version 2, the scopes a caller has),
+   so clients check for a feature rather than compare version numbers.
+8. **Errors keep their form.** `{"detail": "a sentence"}` stays; a stable machine-readable `code` is added, so
+   clients (and translations of the sentence) never depend on its wording.
+
+### What enforces them
+
+- **A snapshot of the API** (the OpenAPI schema FastAPI already builds, plus the event list) is kept in the
+  repository. A test compares the code with it on every change and fails on anything removed, renamed, retyped or
+  made required. Additions pass and update the snapshot; [oasdiff](https://github.com/oasdiff/oasdiff) (Apache-2.0)
+  can do the comparison.
+- **Old clients in the tests:** recorded requests from each released version are replayed against the new server,
+  and the official plugins written for version 1 are run against it.
+- The same for Loom, which keeps an API level of its own under the same rules.
+
+### Every contract, not only the routes
+
+The same rules apply to:
+
+- live events (`/ws`): the envelope stays, new types are added;
+- the plugin object `meshfu` in the page, for each interface version;
+- the Data feed's MQTT topics and payloads, web hooks (which gain a signature header for checking who sent them,
+  added alongside the current form), and the IRC gateway;
+- files: CSV exports only gain columns at the end; JSON exports, theme files, manifests and the instance export
+  carry a `schema` version, and importers read every older version;
+- Loom's API and its plugin interface; the RadioHead's and Pocket's interfaces to MeshFu.
+
+### Designed in now, so they never need a break later
+
+- **Paging:** new list routes take a cursor and a limit from the start; existing ones gain them as options.
+- **Catching up after being offline:** `since` on lists and events, so phones, the Android app and other servers
+  can sync only what changed; `ETag` on large reads.
+- **Sending once:** an optional `Idempotency-Key` on sends, so a retry over a poor link never sends a message twice.
+- **Long jobs** (exports, coverage runs, flashing, backups) as job objects with a status route, not long requests.
+- **Files and attachments** through their own upload and download routes, never inside JSON.
+- **Limits stated, not assumed:** each radio reports its own message size and rate limits, so new networks with
+  different limits need no change to clients.
+- **Rate limits told:** `RateLimit` headers (the IETF draft) on refused or slowed requests.
+- **More than one server:** identifiers that leave room for a server ID, for when two MeshFu servers are kept in
+  step.
+- **Language:** message text and names are plain UTF-8 with no length assumed by clients; translations rely on codes.
