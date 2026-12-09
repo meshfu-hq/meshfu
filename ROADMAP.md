@@ -70,6 +70,12 @@ Planned, roughly in this order:
 
 Each keeps its own license and runs beside MeshFu, not inside it.
 
+## Further out
+
+- **Steganography:** a message hidden inside an ordinary-looking picture or text, so that only people who know
+  where to look can tell there is a message at all. Off until switched on, and never on amateur radio bands, whose
+  rules forbid hiding what a message means.
+
 ## MeshFu Pocket
 
 - Maps and simple navigation.
