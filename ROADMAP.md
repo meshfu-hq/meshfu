@@ -3,6 +3,10 @@
 Where MeshFu is going. Plans change with what people need: suggest something with **💡 Suggest a feature** in
 MeshFu, or open an [issue](https://github.com/arugulax/meshfu/issues/new?template=feature_request.yml).
 
+**Guiding principle: most of what is planned here comes as plugins.** An administrator switches each one on or off
+with one press, nothing new is on until someone switches it on, and a plugin that is off costs no memory, processor
+time or airtime. MeshFu stays as small as each group needs it to be.
+
 ## Now: 0.98 (testing preview)
 
 Most features work; some bugs remain in less common setups. This preview is out so people can try it while those are
