@@ -238,6 +238,19 @@ Related dashboards, as references or links rather than code: [potato-mesh](https
 | Text to speech, also over radio | [Piper](https://github.com/OHF-Voice/piper1-gpl) (now GPL-3.0; separate process; each voice has its own license) or eSpeak NG (GPL-3.0); PTT through Hamlib or a CM108 cable such as [AIOC](https://github.com/skuep/AIOC) (MIT), or VOX | Prior art: [asl3-tts](https://github.com/AllStarLink/asl3-tts) (MIT, Piper), SkywarnPlus-NG (GPL-3.0). Amateur: call sign as 97.119 requires. GMRS: 95.1733(b) limits one-way transmissions. FRS: none |
 | DMR with encryption | [qdmr](https://github.com/hmatuschek/qdmr) (GPL-3.0) `dmrconf` as a separate process | Key types modelled in its code (not tested on hardware): Basic, ARC4 and AES on AnyTone AT-D878UV / D578UV, BTECH DMR-6X2UV, Baofeng DM-32UV; Basic and AES on TyT MD-390 / UV390 / MD-2017 and DM-1701; Basic only on GD-77, RD-5R, GD-73, DR-1801UV, AT-D868UV. dsd-fme (ISC-style) monitors with one's own keys. Keys only on non-amateur licence profiles |
 
+## Permissions for each app
+
+Models and tools, to be checked again before choosing:
+
+- Grants: OAuth 2.0 scopes as the model for limited keys (resource and action, such as `messages:read:channel/3`);
+  Android's runtime permissions as the model for asking and showing; MeshFu's own plugin `needs` as the start.
+- Keeping apps apart: each in its own container with no extra privileges, read-only files and only the granted
+  folders and network; on a plain host, [bubblewrap](https://github.com/containers/bubblewrap) (LGPL-2.0-or-later,
+  as a separate program) or systemd's sandboxing options; cgroup limits for processor and memory.
+- Network limits: a per-app outbound allow-list enforced by MeshFu's proxy rather than direct internet access.
+- Checks of granted rights in one place in MeshFu's API (every route already names the role it needs), extended to
+  app keys; [Open Policy Agent](https://github.com/open-policy-agent/opa) (Apache-2.0) only if rules grow complex.
+
 ## Already on the external apps list
 
 Hamlib, Pat, JS8Call, WSJT-X, rtl_433, multimon-ng, SatDump, OpenWebRX+, satellite passes and Wavelog are

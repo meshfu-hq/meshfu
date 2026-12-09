@@ -13,6 +13,10 @@ the map and the rest of MeshFu, as the Handheld radios plugin does with CHIRP. M
 nothing suitable exists.
 What already exists for each planned feature, with a pick for each: [docs/ROADMAP-CANDIDATES.md](docs/ROADMAP-CANDIDATES.md).
 
+**Guiding principle: nothing written by others gets the keys to the kingdom.** Every integrated app and plugin gets
+only the parts of MeshFu and Loom an administrator has granted it, nothing more (see "Permissions for each app"
+below).
+
 ## Now: 0.98 (testing preview)
 
 Most features work; some bugs remain in less common setups. This preview is out so people can try it while those are
@@ -201,6 +205,28 @@ Planned, roughly in this order:
     GMRS does not allow DMR. Basic Privacy is weak and is shown as such.
 
 Each keeps its own license and runs beside MeshFu, not inside it.
+
+### Permissions for each app
+
+Page plugins already ask for permissions (nodes, location, messages, packets, sending, places, the map, maps, the
+internet), which an administrator grants when switching one on. Every integrated app and every plugin, in MeshFu and
+in Loom, gets the same, made finer:
+
+- **Nothing by default.** An app gets only what it was granted, shown before it is switched on, as a phone shows an
+  app's permissions. An update that asks for more waits until an administrator agrees.
+- **Fine-grained grants:** read or send, and for which radios, networks, channels, rooms and contacts; positions
+  (this server's, or others', and how precise); contacts and history (dates only, or content); files and folders;
+  the map; the internet (which addresses); radio settings; Loom's settings; accounts. Administrator rights are never
+  granted to an app.
+- **Its own key for each app,** limited to what it was granted and changeable or revocable at any time. Apps never
+  see MeshFu's or Loom's own keys, the API tokens of other apps, passwords or encryption keys: MeshFu passes calls on
+  for them, as it already does for Loom's voice audio.
+- **Kept apart:** each app runs as its own program, with only the network access and folders it was granted, and a
+  limit on processor, memory and how often it may send, so one cannot crowd out the radio channel or the server.
+- **Seen and logged:** what each app did, in the audit log and the stats page; an app that tries something it was
+  not granted is refused, logged and shown to administrators.
+- **Loom too:** plugins from others run outside Loom's own process and reach it only through its API with their own
+  limited key. Today a Loom plugin runs inside Loom with full access, which is fine for Loom's own plugins only.
 
 ## Further out
 

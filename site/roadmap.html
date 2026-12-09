@@ -57,6 +57,7 @@
     <h2>Plugins, and other projects' tools</h2>
     <div class="cols">
       <div><h3>Most of it comes as plugins</h3><p>An administrator switches each one on or off with one press, nothing new is on until someone switches it on, and a plugin that is off costs no memory, processor time or airtime. MeshFu stays as small as each group needs it to be.</p></div>
+      <div><h3>No keys to the kingdom</h3><p>Every integrated app and plugin gets only the parts of MeshFu and Loom an administrator has granted it, nothing more. See <a href="#permissions">permissions for each app</a>.</p></div>
       <div><h3>Bring in, don't rebuild</h3><p>When another project already has a good tool, MeshFu brings it in rather than rebuilding it. The tool stays itself, under its own license and with credit to its authors, and MeshFu gives it a page, accounts, the map and the rest of MeshFu, as the Handheld radios plugin does with CHIRP. MeshFu builds its own only where nothing suitable exists.</p></div>
     </div>
   </div>
@@ -218,6 +219,22 @@
           <tr><td>11</td><td>qdmr (DMR radios), with encryption</td><td>DMR radios programmed from MeshFu (channels, talk groups, contacts) as CHIRP does for analog radios, including their encryption: Basic Privacy, Enhanced Privacy (ARC4) and AES-256 where the radio supports it. Keys kept encrypted in MeshFu, given to a group's radios together and changed on a schedule. Only for licences that allow encryption, such as business and public safety; not on amateur bands, and GMRS does not allow DMR. Basic Privacy is weak and is shown as such.</td></tr>
         </tbody>
       </table>
+    </div>
+  </div>
+</section>
+
+<section id="permissions">
+  <div class="wrap">
+    <div class="kicker">Integrated apps and plugins</div>
+    <h2>Permissions for each app</h2>
+    <p class="lede">Page plugins already ask for permissions (nodes, location, messages, packets, sending, places, the map, maps, the internet), which an administrator grants when switching one on. Every integrated app and every plugin, in MeshFu and in Loom, gets the same, made finer.</p>
+    <div class="cols">
+      <div><h3>Nothing by default</h3><p>An app gets only what it was granted, shown before it is switched on, as a phone shows an app's permissions. An update that asks for more waits until an administrator agrees.</p></div>
+      <div><h3>Fine-grained grants</h3><p>Read or send, and for which radios, networks, channels, rooms and contacts; positions and how precise; contacts and history; files and folders; the map; which internet addresses; radio settings; Loom's settings. Administrator rights are never granted to an app.</p></div>
+      <div><h3>Its own key</h3><p>Each app has its own key, limited to what it was granted and revocable at any time. Apps never see MeshFu's or Loom's own keys, other apps' keys, passwords or encryption keys: MeshFu passes calls on for them.</p></div>
+      <div><h3>Kept apart</h3><p>Each app runs as its own program, with only the network access and folders it was granted, and limits on processor, memory and sending, so one cannot crowd out the radio channel or the server.</p></div>
+      <div><h3>Seen and logged</h3><p>What each app did, in the audit log and the stats page. An app that tries something it was not granted is refused, logged and shown to administrators.</p></div>
+      <div><h3>Loom too</h3><p>Plugins from others run outside Loom's own process and reach it only through its API with their own limited key. Today a Loom plugin runs inside Loom with full access, which is fine for Loom's own plugins only.</p></div>
     </div>
   </div>
 </section>
