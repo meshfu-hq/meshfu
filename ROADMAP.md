@@ -108,6 +108,22 @@ The most important work next, in this order.
   MeshFu's Data feed plugin already passes messages and readings to Home Assistant through MQTT; this plugin makes it
   a proper integration, set up from both sides.
 
+## Look and feel
+
+MeshFu already follows the device's light or dark setting, and has Light, Dark, Night (red on black) and High
+contrast themes, accent colors, dark palettes and a text size. Next:
+
+- **Granular theming:** every color can be changed on its own (backgrounds, text, lines, buttons, alerts, the
+  message bubbles of each network, channel colors, map markers and trails), with a live preview and a way back to
+  the theme it started from.
+- **Themes as files:** save a theme, share it, and load other people's, also from a library of community themes.
+  An administrator can set the theme new accounts start with.
+- **Following the system more closely:** besides light and dark, the system's accent color, its high-contrast and
+  forced-colors modes (as on Windows), reduced motion, and its text size.
+- **Night by the clock:** switch to the Night theme at dusk and back at dawn, worked out from the server's position.
+- **The map along with it:** map styles and overlays that follow the theme, including a dark and a red night map.
+- **The Android app** follows the phone's theme, including Android's own colors taken from the wallpaper.
+
 ## After 1.0: more Reticulum
 
 - File sync between nodes.
