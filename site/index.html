@@ -143,7 +143,6 @@
       </table>
     </div>
     <p class="note"><strong>What is switched on.</strong> Every kind of radio in this table is in MeshFu, but only Meshtastic is switched on to begin with. An administrator switches on the others with one press each, so a radio type you do not use costs no memory or processor time. Reticulum's license adds conditions of use, shown before it is switched on and on the <a href="licenses.html#conditions">licenses page</a>.</p>
-    <p class="note"><strong>What has been proven so far.</strong> Meshtastic and MeshCore have been run against real radios. Reticulum has been run over LoRa, the local network and the internet, and against Sideband and MeshChat. The other rows have been tested only against simulated devices and feeds. This table will say so until that changes.</p>
     <div class="cols">
       <div><h3>Bridges</h3><p>A private channel on one mesh can be carried to a private channel on another, in one direction or both, with a rate limit. Open channels are never bridged.</p></div>
       <div><h3>Emergency reports</h3><p>MeshFu reads and writes MECP emergency reports. A MAYDAY or URGENT sounds on every open page, opens an incident, and is resent until someone acknowledges it.</p></div>
@@ -201,7 +200,6 @@
       <div><h3>Onboarding on paper</h3><p>The Provisioner creates a TAK account for each user and prints their enrollment code beside their mesh channels and team role.</p></div>
       <div><h3>Load testing</h3><p>The TAK stress test connects simulated devices that report positions and measures how quickly the server answers, before real users depend on it.</p></div>
     </div>
-    <p class="note"><strong>What has been proven so far.</strong> MeshFu's TAK connection, installer and management have been run against real installs of all three servers. They have not yet been tried with real ATAK, iTAK or WinTAK devices.</p>
   </div>
 </section>
 
@@ -223,7 +221,7 @@ docker compose up -d</pre>
       <div><h3>What the container is given</h3><p>The usual setup is a privileged container on the host's network with the Docker socket, so that USB radios, Bluetooth and the TAK installer work without per-machine settings. That is full control of the machine. A narrower setup is documented for when that is not wanted.</p></div>
       <div><h3>First visit</h3><p>The first user to open the page creates the administrator account. After that MeshFu offers, once, to set up a TAK server. Nothing else is asked.</p></div>
     </div>
-    <p class="note"><strong>Version 0.99 is a testing preview.</strong> Most features work; some bugs remain in less common setups. The source is at <a href="https://github.com/meshfu-hq/meshfu">github.com/meshfu-hq/meshfu</a>. It has been run on Linux as a container; the Windows path through WSL has been written but not yet run on a Windows machine. Tell us what breaks. What comes next is on the <a href="roadmap.html">roadmap</a>, and short answers to common questions are in the <a href="faq.html">FAQ</a>.</p>
+    <p class="note"><strong>Version 0.99 is a testing preview.</strong> Most features work; some bugs remain in less common setups. The source is at <a href="https://github.com/meshfu-hq/meshfu">github.com/meshfu-hq/meshfu</a>. Tell us what breaks. What comes next is on the <a href="roadmap.html">roadmap</a>, and short answers to common questions are in the <a href="faq.html">FAQ</a>.</p>
   </div>
 </section>
 
