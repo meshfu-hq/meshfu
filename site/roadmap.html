@@ -4,20 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MeshFu roadmap: what comes next</title>
-<meta name="description" content="Where MeshFu is going: the 0.98 testing preview, what 1.0 needs, more Reticulum, and radio programs MeshFu will bring in.">
+<meta name="description" content="Where MeshFu is going: the 0.99 testing preview, what 1.0 needs, more Reticulum, and radio programs MeshFu will bring in.">
 <link rel="canonical" href="https://meshfu.com/roadmap.html">
 <meta name="robots" content="index, follow">
 <meta name="theme-color" content="#0f1820">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="MeshFu">
 <meta property="og:title" content="MeshFu roadmap: what comes next">
-<meta property="og:description" content="Where MeshFu is going: the 0.98 testing preview, what 1.0 needs, more Reticulum, and radio programs MeshFu will bring in.">
+<meta property="og:description" content="Where MeshFu is going: the 0.99 testing preview, what 1.0 needs, more Reticulum, and radio programs MeshFu will bring in.">
 <meta property="og:url" content="https://meshfu.com/roadmap.html">
 <meta property="og:image" content="https://meshfu.com/img/og-meshfu.png">
 <meta property="og:locale" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="MeshFu roadmap: what comes next">
-<meta name="twitter:description" content="Where MeshFu is going: the 0.98 testing preview, what 1.0 needs, more Reticulum, and radio programs MeshFu will bring in.">
+<meta name="twitter:description" content="Where MeshFu is going: the 0.99 testing preview, what 1.0 needs, more Reticulum, and radio programs MeshFu will bring in.">
 <meta name="twitter:image" content="https://meshfu.com/img/og-meshfu.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
@@ -66,29 +66,15 @@
 <section id="now">
   <div class="wrap">
     <div class="kicker">Now</div>
-    <h2>0.98, a testing preview</h2>
-    <p class="lede">Most features work; some bugs remain in less common setups. This preview is out so people can try it while those are worked out. Version 0.9 stays the release GitHub points to until 1.0.</p>
+    <h2>0.99, a testing preview: the plugin system, restructured</h2>
+    <p class="lede">Most features work; some bugs remain in less common setups. MeshFu 0.99 makes every feature beyond the core, every kind of radio included, a plugin, so an install carries only what its people use. Version 0.9 stays the release GitHub points to until 1.0.</p>
     <div class="cols">
-      <div><h3>Full Reticulum</h3><p>Through <a href="loom.html">MeshFu Loom</a>, a separate program MeshFu starts for each Reticulum radio. Reticulum now works over the internet and the local network, not only through a LoRa radio.</p></div>
-      <div><h3>Messages that wait</h3><p>Messages for people who are offline are held by mailboxes on the network (Reticulum calls them propagation nodes) until they collect them.</p></div>
-      <div><h3>Pages and files</h3><p>Read Nomad Network pages, download their files, and serve your own.</p></div>
-      <div><h3>One inbox</h3><p>Reticulum shares the inbox, map, bridges and plugins with Meshtastic and MeshCore.</p></div>
-      <div><h3>Voice</h3><p>Calls and voice rooms over fast links, with the Loom Voice add-on.</p></div>
-      <div><h3>The rest</h3><p>Meshtastic and MeshCore radios, maps, routes, TAK, plugins and the Handheld radios plugin. MeshFu Pocket 0.9 and MeshFu RadioHead 0.5.</p></div>
-    </div>
-  </div>
-</section>
-
-<section id="next">
-  <div class="wrap">
-    <div class="kicker">Next</div>
-    <h2>0.99: the plugin system, restructured</h2>
-    <p class="lede">MeshFu 0.99 restructures the plugin system to slim down the release size. Every feature beyond the core, every kind of radio included, becomes a plugin, so an install carries only what its people use.</p>
-    <div class="cols">
-      <div><h3>Lite and Super</h3><p>MeshFu Lite ships with the core and the Meshtastic and MeshCore radio plugins; MeshFu Super is exactly the same program with every official plugin. Loom Lite and Loom Super the same way.</p></div>
-      <div><h3>Permissions you grant</h3><p>Plugins get only what an administrator grants, shown before each is added. Official plugins run inside MeshFu, others in their own locked-down process, or every one separately in high-security mode.</p></div>
-      <div><h3>Docker and offline</h3><p>Images on GitHub and Docker Hub for x86-64 and 64-bit ARM, and files for completely offline installs.</p></div>
+      <div><h3>Lite and Super</h3><p>MeshFu Lite ships with the core and the Meshtastic and MeshCore radio plugins; MeshFu Super is exactly the same program with every official plugin.</p></div>
+      <div><h3>Permissions you grant</h3><p>Plugins get only what an administrator grants, shown before each is added. Official plugins run inside MeshFu, others in their own locked-down process. Loom's plugins the same way, inside Loom.</p></div>
+      <div><h3>Container images</h3><p>Images on GitHub for x86-64 and 64-bit ARM. Docker Hub and files for completely offline installs come next.</p></div>
       <div><h3>Handheld radios, like CHIRP</h3><p>The Handheld radios plugin redone to look, feel and behave like the CHIRP program its users know.</p></div>
+      <div><h3>Maps</h3><p>Contour lines from <a href="https://contournado.com">Contournado</a>, USGS structures, node groups, and colors, line widths and opacity for every overlay.</p></div>
+      <div><h3>Since 0.98</h3><p>Full Reticulum through <a href="loom.html">MeshFu Loom</a>: the internet and the local network as well as LoRa, mailboxes for people who are offline, Nomad Network pages and files, and voice with the Loom Voice add-on.</p></div>
     </div>
   </div>
 </section>
@@ -103,7 +89,7 @@
       <p>Location and telemetry checked against Sideband itself.</p>
       <p>Reticulum rooms shown as channels in MeshFu, beside Meshtastic and MeshCore channels.</p>
       <p>The Voice and Library add-ons available inside MeshFu's container, not only beside a Loom run on its own.</p>
-      <p>Fix the bugs people report from 0.98.</p>
+      <p>Fix the bugs people report from 0.99.</p>
       <p>Publish Loom and its add-ons on PyPI, so <code>pip install meshfu-loom</code> works.</p>
       <p>The full Reticulum plan is in the repository: <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/RETICULUM-PLAN.md">docs/RETICULUM-PLAN.md</a>.</p>
     </div>

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MeshFu Loom: a Reticulum node you set up from a web page</title>
-<meta name="description" content="MeshFu Loom is a complete Reticulum node with messaging, mailboxes, pages and plugins, set up from a web page. It runs inside MeshFu or on its own. v0.98, testing preview.">
+<meta name="description" content="MeshFu Loom is a complete Reticulum node with messaging, mailboxes, pages and plugins, set up from a web page. It runs inside MeshFu or on its own. v0.99, testing preview.">
 <link rel="canonical" href="https://meshfu.com/loom.html">
 <meta name="robots" content="index, follow">
 <meta name="theme-color" content="#0f1820">
@@ -20,7 +20,7 @@
 <meta name="twitter:description" content="A complete Reticulum node with messaging, mailboxes, pages and plugins, set up from a web page. Inside MeshFu or on its own.">
 <meta name="twitter:image" content="https://meshfu.com/img/og-meshfu.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "MeshFu Loom", "softwareVersion": "0.98", "applicationCategory": "CommunicationApplication", "operatingSystem": "Linux, macOS, Windows (Python)", "description": "A complete Reticulum node with LXMF messaging, set up from a web page instead of a config file. Runs on its own or inside MeshFu.", "url": "https://meshfu.com/loom.html", "license": "https://opensource.org/license/mit", "isAccessibleForFree": true, "codeRepository": "https://github.com/meshfu-hq/meshfu-loom", "isPartOf": {"@type": "WebSite", "name": "MeshFu", "url": "https://meshfu.com/"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "MeshFu Loom", "softwareVersion": "0.99", "applicationCategory": "CommunicationApplication", "operatingSystem": "Linux, macOS, Windows (Python)", "description": "A complete Reticulum node with LXMF messaging, set up from a web page instead of a config file. Runs on its own or inside MeshFu.", "url": "https://meshfu.com/loom.html", "license": "https://opensource.org/license/mit", "isAccessibleForFree": true, "codeRepository": "https://github.com/meshfu-hq/meshfu-loom", "isPartOf": {"@type": "WebSite", "name": "MeshFu", "url": "https://meshfu.com/"}}</script>
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
 <script src="theme.js"></script>
 <link rel="stylesheet" href="style.css">
@@ -43,7 +43,7 @@
     </div>
     <div class="hero single" id="top">
       <div>
-        <span class="status">Version 0.98 · testing preview</span>
+        <span class="status">Version 0.99 · testing preview</span>
         <h1 class="named"><img src="img/loom-logo.svg" alt="" width="144" height="144"><span>MeshFu <em>Loom</em></span></h1>
         <p>A complete Reticulum node that you set up from a web page instead of a settings file. MeshFu uses it for every Reticulum radio, and you can also run it on its own.</p>
         <p>Reticulum is a mesh network that works over almost anything: LoRa radios, the local network, the internet, packet radio. Loom gives it messages, mailboxes, pages and plugins, and works with the apps people already use on it, such as Sideband, MeshChat, Columba and Nomad Network.</p>
@@ -125,13 +125,13 @@
     <h2>Inside MeshFu, or on its own</h2>
     <p class="lede">In MeshFu, nothing needs installing: switch Reticulum on, add a Reticulum radio, and MeshFu starts a Loom for it. Administrators reach that Loom's own page from the radio. To run Loom by itself, you need Python 3.10 or newer.</p>
 <pre><span class="c"># Loom on its own (not on PyPI yet; this installs the release from GitHub)</span>
-pip install https://github.com/meshfu-hq/meshfu-loom/releases/download/v0.98.0/meshfu_loom-0.98.0-py3-none-any.whl
+pip install https://github.com/meshfu-hq/meshfu-loom/releases/download/v0.99.0/meshfu_loom-0.99.0-py3-none-any.whl
 meshfu-loom serve      <span class="c"># the page is at http://127.0.0.1:8740/</span>
 meshfu-loom token      <span class="c"># the password the page asks for</span>
 
 <span class="c"># the add-ons, if you want them, then switch them on in Loom's settings</span>
-pip install lxst https://github.com/meshfu-hq/meshfu-loom-voice/releases/download/v0.98.0/meshfu_loom_voice-0.98.0-py3-none-any.whl
-pip install https://github.com/meshfu-hq/meshfu-loom-library/releases/download/v0.98.0/meshfu_loom_library-0.98.0-py3-none-any.whl</pre>
+pip install lxst https://github.com/meshfu-hq/meshfu-loom-voice/releases/download/v0.99.0/meshfu_loom_voice-0.99.0-py3-none-any.whl
+pip install https://github.com/meshfu-hq/meshfu-loom-library/releases/download/v0.99.0/meshfu_loom_library-0.99.0-py3-none-any.whl</pre>
     <div class="cols">
       <div><h3>The public network</h3><p>On first start, a new node joins the public Reticulum network through two community hubs, and finds nodes on your local network. The page says so, with one switch to stay off the public network. Your node's name stays empty until you set one.</p></div>
       <div><h3>From other computers</h3><p>The page answers only on the machine itself at first. To open it from elsewhere, run it with https (<code>--host 0.0.0.0 --cert ... --key ...</code>) or behind a web server that adds https.</p></div>
@@ -143,7 +143,7 @@ pip install https://github.com/meshfu-hq/meshfu-loom-library/releases/download/v
 <section id="state">
   <div class="wrap">
     <div class="kicker">Where it stands</div>
-    <h2>Version 0.98, a testing preview</h2>
+    <h2>Version 0.99, a testing preview</h2>
     <div class="plain">
       <p>Most features work; some bugs remain in less common setups. Loom has exchanged messages, files, pictures, replies and reactions with Sideband and Reticulum MeshChat, left messages in mailboxes for them, and held voice calls with Sideband in both directions.</p>
       <p>Not checked yet: voice calls with Columba (it needs a real phone), MeshChatX's side of a call, address cards and paper messages with Sideband, and setting up an RNode on a real board. Voice notes recorded in some browsers cannot yet be played by other apps. What comes next is on the <a href="roadmap.html">roadmap</a>.</p>

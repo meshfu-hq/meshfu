@@ -24,7 +24,7 @@
 <meta name="twitter:image" content="https://meshfu.com/img/og-meshfu.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebSite", "name": "MeshFu", "url": "https://meshfu.com/"}</script>
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "MeshFu", "softwareVersion": "0.98", "applicationCategory": "CommunicationApplication", "operatingSystem": "Linux (Docker); Windows through WSL 2", "description": "Self-hosted web client for mesh radios: Meshtastic, MeshCore, Reticulum, APRS, SMS and more, with offline maps, route planning, TAK server integration and emergency tools.", "url": "https://meshfu.com/", "image": "https://meshfu.com/img/og-meshfu.png", "screenshot": "https://meshfu.com/img/map.png", "license": "https://www.gnu.org/licenses/gpl-3.0.html", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "codeRepository": "https://github.com/meshfu-hq/meshfu"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "MeshFu", "softwareVersion": "0.99", "applicationCategory": "CommunicationApplication", "operatingSystem": "Linux (Docker); Windows through WSL 2", "description": "Self-hosted web client for mesh radios: Meshtastic, MeshCore, Reticulum, APRS, SMS and more, with offline maps, route planning, TAK server integration and emergency tools.", "url": "https://meshfu.com/", "image": "https://meshfu.com/img/og-meshfu.png", "screenshot": "https://meshfu.com/img/map.png", "license": "https://www.gnu.org/licenses/gpl-3.0.html", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "codeRepository": "https://github.com/meshfu-hq/meshfu"}</script>
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
 <script src="theme.js"></script>
 <link rel="stylesheet" href="style.css">
@@ -57,7 +57,7 @@
           <a class="btn go" href="#install">How it installs</a>
           <a class="btn" href="https://github.com/meshfu-hq/meshfu">Source on GitHub</a>
         </div>
-        <span class="status below">Version 0.98 · testing preview</span>
+        <span class="status below">Version 0.99 · testing preview</span>
       </div>
       <div class="log" role="img" aria-label="An example of MeshFu's packet log: messages and positions arriving from several radios">
         <div><span class="t">19:02:11</span> <span class="rx">rx</span> meshtastic <b>Hut crew</b> text  snr 6.5  1 hop</div>
@@ -223,7 +223,7 @@ docker compose up -d</pre>
       <div><h3>What the container is given</h3><p>The usual setup is a privileged container on the host's network with the Docker socket, so that USB radios, Bluetooth and the TAK installer work without per-machine settings. That is full control of the machine. A narrower setup is documented for when that is not wanted.</p></div>
       <div><h3>First visit</h3><p>The first user to open the page creates the administrator account. After that MeshFu offers, once, to set up a TAK server. Nothing else is asked.</p></div>
     </div>
-    <p class="note"><strong>Version 0.98 is a testing preview.</strong> Most features work; some bugs remain in less common setups. The source is at <a href="https://github.com/meshfu-hq/meshfu">github.com/meshfu-hq/meshfu</a>. It has been run on Linux as a container; the Windows path through WSL has been written but not yet run on a Windows machine. Tell us what breaks. What comes next is on the <a href="roadmap.html">roadmap</a>, and short answers to common questions are in the <a href="faq.html">FAQ</a>.</p>
+    <p class="note"><strong>Version 0.99 is a testing preview.</strong> Most features work; some bugs remain in less common setups. The source is at <a href="https://github.com/meshfu-hq/meshfu">github.com/meshfu-hq/meshfu</a>. It has been run on Linux as a container; the Windows path through WSL has been written but not yet run on a Windows machine. Tell us what breaks. What comes next is on the <a href="roadmap.html">roadmap</a>, and short answers to common questions are in the <a href="faq.html">FAQ</a>.</p>
   </div>
 </section>
 
@@ -250,7 +250,7 @@ docker compose up -d</pre>
     <h2>Beyond the browser tab</h2>
     <p class="lede">Loom does Reticulum for MeshFu and also runs on its own. Two smaller projects take MeshFu where a server and a browser cannot go.</p>
     <div class="cards">
-      <a class="cardlink" href="loom.html"><img src="img/loom-logo.svg" alt="" width="56" height="56"><span><strong>MeshFu Loom</strong> <span class="exp">v0.98 · preview</span><br>A complete Reticulum node set up from a web page. MeshFu uses it for every Reticulum radio, and it runs on its own too. Kept separate so MeshFu stays small for people who only use Meshtastic or MeshCore.</span></a>
+      <a class="cardlink" href="loom.html"><img src="img/loom-logo.svg" alt="" width="56" height="56"><span><strong>MeshFu Loom</strong> <span class="exp">v0.99 · preview</span><br>A complete Reticulum node set up from a web page. MeshFu uses it for every Reticulum radio, and it runs on its own too. Kept separate so MeshFu stays small for people who only use Meshtastic or MeshCore.</span></a>
       <a class="cardlink" href="pocket.html"><img src="img/pocket-logo.svg" alt="" width="56" height="56"><span><strong>MeshFu Pocket</strong> <span class="exp">v0.9</span><br>Open firmware that turns a small e-ink reader into an e-book reader and a Meshtastic messenger, paired with a radio by Bluetooth.</span></a>
       <a class="cardlink" href="radiohead.html"><img src="img/radiohead-logo.svg" alt="" width="56" height="56"><span><strong>MeshFu RadioHead</strong> <span class="exp">v0.5 · experimental</span><br>A Raspberry Pi image that holds the radios where the antennas are, while MeshFu runs on a machine indoors.</span></a>
     </div>
