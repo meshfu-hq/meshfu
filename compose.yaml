@@ -1,21 +1,29 @@
-# MeshFu with Docker Compose. Nothing in this file is particular to one machine:
+# MeshFu with Docker Compose: the Standard setup. Nothing in this file is particular to one machine:
 #     docker compose up -d
-# Everything MeshFu keeps, and the data of TAK servers it installs, is in ./data. To move to another machine, stop it,
-# copy this folder (this file and data/) there, and run the same command.
+# Everything MeshFu keeps is in ./data. To move to another machine, stop it, copy this folder (this file and data/)
+# there, and run the same command.
 #
-# The container is privileged: it can reach every device on the machine (USB radios, also ones plugged in later) and,
-# through the Docker socket, start the TAK, voice and video servers it installs. That is the same as full control of the
-# machine, so run it only where MeshFu's administrators are people you would give that to. docs/CONTAINER.md has a
-# narrower setup for a machine where that is not wanted.
+# Standard: not privileged, no Docker socket. MeshFu reaches USB serial radios (also ones plugged in later), Bluetooth
+# and SMS through the machine's BlueZ and ModemManager, and nothing else of the machine. MeshFu Lite is the Meshtastic
+# and MeshCore radios; for every official plugin use the -super image (below), or add plugins later under Plugins.
+#
+# Full (compose.full.yaml, on top of this one) adds what the TAK installer and the TAK, voice and video server
+# management need: the Docker socket and a privileged container, the same as full control of the machine:
+#     docker compose -f compose.yaml -f compose.full.yaml up -d
 services:
   meshfu:
-    build: .
-    image: meshfu
+    image: ghcr.io/meshfu-hq/meshfu:0.99          # MeshFu Lite; ghcr.io/meshfu-hq/meshfu:0.99-super for every official plugin
+                                                  # (the same images are on Docker Hub: arugulax/meshfu)
     restart: unless-stopped
     init: true                          # a small first process that passes on stop signals and clears away finished helpers
     stop_grace_period: 30s
-    privileged: true
-    user: "0:0"
+    user: "0:0"                         # root inside the container only, to open the serial devices whatever their group
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    device_cgroup_rules:                # USB serial radios, also plugged in after the start: ttyUSB (188) and ttyACM (166)
+      - "c 188:* rmw"
+      - "c 166:* rmw"
     network_mode: host                  # radios on the network, UDP feeds and Reticulum work as they do without a container
     environment:
       MESHFU_PORT: "8200"
@@ -26,9 +34,8 @@ services:
       # MESHFU_PRINTER: "http://127.0.0.1:8100"
     volumes:
       - ./data:/data
-      - /dev:/dev                                     # devices plugged in after the container started
+      - /dev:/dev                                     # serial radios plugged in after the container started (the rules above allow only those)
       - /run/dbus:/run/dbus:ro                        # Bluetooth radios and SMS, through the machine's BlueZ and ModemManager
-      - /var/run/docker.sock:/var/run/docker.sock     # the TAK installer and the TAK, voice and video management
       - /etc/localtime:/etc/localtime:ro              # the machine's own time zone, for times in logs and file names
     logging:
       options: {max-size: "10m", max-file: "3"}    # the container's own log is kept small; MeshFu has its own under Settings

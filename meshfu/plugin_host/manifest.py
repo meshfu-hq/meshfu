@@ -1,0 +1,153 @@
+"""The plugin manifest, meshfu-plugin.json (manifest 2; docs/PLUGIN-HOST.md)."""
+import json, platform, re
+
+from .scopes import Scope, ScopeError
+
+ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+VERSION = re.compile(r"^\d+(\.\d+){0,3}([-+][0-9A-Za-z.]+)?$")
+MACHINES = ("any", "x86_64", "arm64")
+KINDS = ("server", "page", "driver", "frame")
+RESERVED = ("api", "assets", "plugins", "ws", "p", "public-key", "sw.js", "index.html")    # top-level paths MeshFu itself uses
+SETTING_KINDS = ("text", "secret", "number", "bool", "list", "channels")
+OPTION_TYPES = ("text", "number", "bool", "select", "list")
+
+
+class ManifestError(ValueError):
+    pass
+
+
+def this_machine():
+    m = platform.machine().lower()
+    return {"amd64": "x86_64", "x86_64": "x86_64", "aarch64": "arm64", "arm64": "arm64"}.get(m, m)
+
+
+def vtuple(v):
+    """'0.99.1-rc1' -> (0, 99, 1); pre-release tags sort before the release."""
+    core, _, pre = str(v).partition("-")
+    nums = tuple(int(x) for x in re.findall(r"\d+", core.split("+")[0])[:4])
+    nums = nums + (0,) * (4 - len(nums))
+    return nums + ((0,) if pre else (1,))
+
+
+def in_range(version, spec):
+    """spec: comma-separated conditions such as '>=0.99,<2'."""
+    for cond in (spec or "").split(","):
+        cond = cond.strip()
+        if not cond:
+            continue
+        m = re.fullmatch(r"(>=|<=|==|>|<)\s*([\w.+-]+)", cond)
+        if not m:
+            raise ManifestError("Version range %r is not understood." % spec)
+        op, want = m.groups()
+        a, b = vtuple(version)[:4], vtuple(want)[:4]
+        if not {">=": a >= b, "<=": a <= b, "==": a == b, ">": a > b, "<": a < b}[op]:
+            return False
+    return True
+
+
+def load(text):
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        raise ManifestError("The manifest is not valid JSON: %s" % e)
+    return check(data)
+
+
+def check(m):
+    if not isinstance(m, dict):
+        raise ManifestError("The manifest must be an object.")
+    if m.get("manifest") != 2:
+        raise ManifestError("Only manifest 2 is read here.")
+    for k in ("id", "name", "version", "api", "author", "license"):
+        if not m.get(k):
+            raise ManifestError("The manifest has no %s." % k)
+    if not ID.match(m["id"]):
+        raise ManifestError("A plugin id is lowercase letters, digits, - or _, up to 32.")
+    if not VERSION.match(str(m["version"])):
+        raise ManifestError("Version %r is not a version." % m["version"])
+    if m["api"] not in (2,):
+        raise ManifestError("This MeshFu runs plugins written for interface version 2.")
+    machine = m.setdefault("machine", "any")
+    if machine not in MACHINES:
+        raise ManifestError("machine is one of %s." % ", ".join(MACHINES))
+    kind = m.setdefault("kind", [])
+    if not isinstance(kind, list) or any(k not in KINDS for k in kind):
+        raise ManifestError("kind lists some of %s." % ", ".join(KINDS))
+    routes = m.setdefault("routes", [])
+    top = [r for r in routes if isinstance(r, str) and not r.startswith("/api/")]
+    for r in routes:
+        if not isinstance(r, str) or r.rstrip("/") in ("/api", "/api/p") or (not r.startswith("/api/") and r != top[0]):
+            raise ManifestError("Route %r must be a path under /api/." % r)
+    try:
+        m["requires"] = [str(Scope(s)) for s in m.setdefault("requires", [])]
+        opt = []
+        for o in m.setdefault("optional", []):
+            o = {"scope": o} if isinstance(o, str) else dict(o)
+            o["scope"] = str(Scope(o.get("scope")))
+            o["why"] = str(o.get("why", ""))[:160]
+            opt.append(o)
+        m["optional"] = opt
+    except ScopeError as e:
+        raise ManifestError(str(e))
+    for o in m.setdefault("options", []):
+        if not isinstance(o, dict) or not re.fullmatch(r"[a-z][a-z0-9_]{0,23}", str(o.get("key", ""))) or o.get("type") not in OPTION_TYPES:
+            raise ManifestError("Option %r is not valid." % (o,))
+    protos = m.setdefault("protocols", {})
+    if not isinstance(protos, dict):
+        raise ManifestError("protocols maps a radio kind to its description.")
+    for kind, d in list(protos.items()):
+        if not re.fullmatch(r"[a-z][a-z0-9-]{1,23}", kind):
+            raise ManifestError("Radio kind %r is not a valid name." % kind)
+        d = {"name": d} if isinstance(d, str) else dict(d)
+        if not d.get("name") or not re.fullmatch(r"[a-z]{2}", str(d.get("prefix", ""))) or not re.fullmatch(r"[A-Za-z_][\w.]*", str(d.get("module", ""))) or not re.fullmatch(r"[A-Za-z_]\w*", str(d.get("class", ""))):
+            raise ManifestError("Radio kind %s needs a name, a two-letter prefix, a module and a class." % kind)
+        sets = d.setdefault("settings", [])            # its connection options, shown and changed in the radio's settings
+        if not isinstance(sets, list) or any(not isinstance(f, dict) or not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", str(f.get("key", "")))
+                                             or not f.get("label") or f.get("kind", "text") not in SETTING_KINDS for f in sets):
+            raise ManifestError("Radio kind %s: settings lists {key, label, kind} with kind one of %s." % (kind, ", ".join(SETTING_KINDS)))
+        protos[kind] = d
+    rep = m.setdefault("replaces", [])
+    if not isinstance(rep, list) or any(not isinstance(t, str) or not ID.match(t) for t in rep):
+        raise ManifestError("replaces lists the ids of built-in plugins this one takes over.")
+    inst = m.setdefault("instance", [])              # tables of its own database that are settings: carried by instance exports
+    if not isinstance(inst, list) or any(not isinstance(t, str) or not re.fullmatch(r"[a-z_][a-z0-9_]{0,31}", t) for t in inst):
+        raise ManifestError("instance lists table names of the plugin's own database.")
+    adopts = m.setdefault("adopts", [])
+    if not isinstance(adopts, list) or any(not isinstance(t, str) or not re.fullmatch(r"(dir:|pref:)?[a-z_]{1,32}", t) for t in adopts):
+        raise ManifestError("adopts lists table names, dir:<folder> or pref:<setting>.")
+    comps = m.setdefault("components", [])          # parts we may not ship: fetched from their own project with Get it
+    for c in comps:
+        if not isinstance(c, dict) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", str(c.get("id", ""))) or not c.get("name") or not c.get("site") \
+                or not c.get("version") or not c.get("license") or c.get("install") not in ("wheel", "file") \
+                or (c.get("sha256") and not re.fullmatch(r"[0-9a-f]{64}", str(c["sha256"]))) \
+                or not isinstance(c.get("needed_by", []), list):
+            raise ManifestError("Each component needs an id, a name, a site, a version, a license, install (wheel or file) and a valid sha256.")
+    uses = m.setdefault("uses", [])                  # plugins whose services it uses when they are there (not needed to run)
+    if not isinstance(uses, list) or any(not isinstance(t, str) or not ID.match(t) for t in uses):
+        raise ManifestError("uses lists plugin ids.")
+    deps = m.setdefault("depends", [])
+    if not isinstance(deps, list) or any(not isinstance(d, str) or not ID.match(d) for d in deps):
+        raise ManifestError("depends lists plugin ids.")
+    m.setdefault("meshfu", "")
+    m.setdefault("about", "")
+    m.setdefault("icon", "")
+    m.setdefault("project", "")
+    m.setdefault("on", False)
+    m.setdefault("lite", False)
+    m.setdefault("services", [])
+    # one top-level path is allowed besides /api/: /<the plugin's own id> (a page of its own, a public page); a route
+    # there that answers people who are not signed in still needs web:public (checked when the server part loads)
+    for r in [r for r in m["routes"] if not r.startswith("/api/")]:
+        if r.rstrip("/") != "/" + m["id"] or m["id"] in RESERVED:
+            raise ManifestError("Route %r must be a path under /api/ (only /%s is allowed besides)." % (r, m["id"]))
+    return m
+
+
+def runs_here(m, meshfu_version, machine=None):
+    """None if the plugin can run on this server, else the reason it cannot."""
+    machine = machine or this_machine()
+    if m["machine"] not in ("any", machine):
+        return "This plugin is built for %s; this server is %s." % (m["machine"], machine)
+    if m.get("meshfu") and not in_range(meshfu_version, m["meshfu"]):
+        return "This plugin needs MeshFu %s; this is %s." % (m["meshfu"], meshfu_version)
+    return None

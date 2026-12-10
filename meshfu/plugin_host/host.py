@@ -1,0 +1,1125 @@
+"""The plugin host for interface version 2 (docs/PLUGIN-HOST.md).
+
+Finds plugins on disk, checks them, keeps what each was granted, issues app keys bound to each plugin's digest,
+counts down superseded versions, and gives each plugin's server part its `ctx`: the only door into MeshFu.
+"""
+import hashlib, importlib.util, json, logging, os, secrets, sys, threading, time
+
+from fastapi import APIRouter
+
+from . import manifest as M, package as P, scopes as S
+
+DAY = 86400
+GRACE_DAYS = 30
+# tables that features kept in MeshFu's own database before they became plugins; an official plugin that "adopts" one
+# gets its schema and rows copied into its own database once (MeshFu's copy stays, untouched, until 1.0)
+LEGACY_TABLES = {"games", "bulletins", "wardrive", "routes"}
+# folders features kept in MeshFu's data folder before they became plugins ("dir:<name>" in adopts): moved once
+LEGACY_PREFS = {"feed", "board", "irc", "weather", "automation", "public"}   # built-ins whose settings are a core preference
+LEGACY_DIRS = {"translate", "elevation", "handhelds", "takserver", "planner", "tilecache"}
+REMIND_DAYS = 182
+log = logging.getLogger("meshfu.plugins")
+
+
+class Entry:
+    """One plugin found on disk (the version that will run)."""
+
+    def __init__(self, folder, info, reason=None, bundled=False):
+        self.folder = folder
+        self.manifest = info["manifest"]
+        self.digest = info["digest"]
+        self.trust = info["trust"]
+        self.reason = reason                 # why it cannot run here, or None
+        self.bundled = bundled
+        self.id = self.manifest["id"]
+        self.version = str(self.manifest["version"])
+
+    def view(self):
+        m = self.manifest
+        return {"id": self.id, "name": m["name"], "version": self.version, "about": m["about"], "icon": m["icon"],
+                "author": m["author"], "license": m["license"], "project": m["project"], "machine": m["machine"],
+                "kind": m["kind"], "trust": self.trust, "bundled": self.bundled, "reason": self.reason,
+                "requires": m["requires"], "optional": m["optional"], "lite": m["lite"], "protocols": m["protocols"]}
+
+
+class Host:
+    def __init__(self, store, meshfu_version, dirs, keys=None, approvals=None, clock=time.time, dev_trust=False):
+        self.store = store
+        self.version = meshfu_version
+        self.dirs = dirs                     # [(path, bundled)]: images' plugins first, then the data folder's
+        self.keys = keys
+        self.approvals = approvals or set()
+        self.clock = clock
+        self.entries = {}
+        self.problems = []                   # [(folder, reason)] for files that could not be read at all
+        self.loaded = {}                     # pid -> the object setup() returned
+        self.services = {}                   # (pid, name) -> fn: what a plugin offers others (ctx.offer)
+        self.overlays = {}                   # (pid, id) -> {"meta", "tile", "shapes"}: map layers plugins offer (ctx.overlay)
+        self.ctxs = {}                       # pid -> its Ctx (plugins inside MeshFu)
+        self.started = set()
+        self.routers = {}                    # pid -> APIRouter
+        self.buckets = S.Buckets()
+        self.providers = {}                  # what the app lends to ctx: store, hub, radios, location, ...
+        self.dev_trust = dev_trust           # development only: unsigned plugins in the bundled folders count as official
+
+    # ---- finding plugins
+    def scan(self):
+        found, self.problems = {}, []
+        for base, bundled in self.dirs:
+            if not os.path.isdir(base):
+                continue
+            for pid in sorted(os.listdir(base)):
+                pdir = os.path.join(base, pid)
+                if not os.path.isdir(pdir):
+                    continue
+                # installed: <base>/<id>/<version>/; a plugin repository's source: <base>/<id>/ itself
+                versions = [pdir] if os.path.isfile(os.path.join(pdir, P.MANIFEST)) else [os.path.join(pdir, v) for v in os.listdir(pdir)]
+                for folder in versions:
+                    if folder.endswith(".new") or not os.path.isfile(os.path.join(folder, P.MANIFEST)):
+                        continue
+                    try:
+                        info = P.verify_folder(folder, self.keys, self.approvals)
+                    except P.PackageError as e:
+                        self.problems.append((folder, str(e)))
+                        continue
+                    if self.dev_trust and bundled and info["trust"] == "unchecked":
+                        info["trust"] = "official"
+                    e = Entry(folder, info, M.runs_here(info["manifest"], self.version), bundled)
+                    old = found.get(e.id)
+                    # a version that can run beats one that cannot; then the higher version
+                    if old is None or (old.reason and not e.reason) or (bool(old.reason) == bool(e.reason) and M.vtuple(e.version) > M.vtuple(old.version)):
+                        found[e.id] = e
+        for e in found.values():           # a plugin that needs another one that is missing cannot run
+            missing = [d for d in e.manifest["depends"] if d not in found or found[d].reason]
+            if missing and not e.reason:
+                e.reason = "This plugin needs %s, which is not installed here." % ", ".join(missing)
+            # a radio driver runs in MeshFu's radio processes, with MeshFu's access: only plugins the project signed, or
+            # an administrator approved, may provide one
+            if "driver" in e.manifest["kind"] and e.trust not in ("official", "approved") and not e.reason:
+                e.reason = "Radio drivers run with MeshFu's own access, so only a plugin signed by the MeshFu project can provide one."
+        self.entries = found
+        rows = {r["id"] for r in self.store.plugin_rows()}
+        for e in found.values():
+            self._note_version(e)
+            # a plugin that was built in keeps the options set for it then
+            if self.store.pref("plugin_options:" + e.id) is None and self.store.pref("plugopt:" + e.id) is not None:
+                self.store.set_pref("plugin_options:" + e.id, self.store.pref("plugopt:" + e.id))
+            # an official plugin taking over the built-in plugin of the same name that was on keeps what that one had:
+            # built-in plugins were never asked for permissions, so its optional ones are allowed too
+            legacy = next((r for r in self.store.plugin_rows() if r["id"] == e.id), None)
+            if legacy and legacy["enabled"] and e.trust == "official" and not self.store.grants(e.id):
+                self.store.set_grants(e.id, [(s, True, True) for s in e.manifest["requires"]] + [(o["scope"], False, True) for o in e.manifest["optional"]])
+            # an official plugin that takes over built-in plugins starts on if any of them was on, told which ones
+            was_on = [r["id"] for r in self.store.plugin_rows() if r["id"] in e.manifest.get("replaces", []) and r["enabled"]]
+            if was_on and e.trust == "official" and e.id not in rows:
+                self.store.plugin_set(e.id, True, "[]")
+                self.store.set_grants(e.id, [(s, True, True) for s in e.manifest["requires"]] + [(o["scope"], False, False) for o in e.manifest["optional"]])
+                self.store.set_pref("plugin_options:" + e.id, dict(self.store.pref("plugin_options:" + e.id) or {}, replaced=was_on))
+                rows.add(e.id)
+            # an official plugin that starts switched on gets what it needs to work, as if an administrator had switched it on
+            if e.manifest.get("on") and e.trust == "official" and e.id not in rows and not self.store.grants(e.id):
+                self.store.set_grants(e.id, [(s, True, True) for s in e.manifest["requires"]] +
+                                      [(o["scope"], False, False) for o in e.manifest["optional"]])
+        return found
+
+    def options(self, pid):
+        """The plugin's option values: its manifest's defaults, with what an administrator set."""
+        e = self.entries.get(pid)
+        if not e:
+            return {}
+        out = {o["key"]: o.get("default") for o in e.manifest["options"]}
+        out.update(self.store.pref("plugin_options:" + pid) or {})
+        return out
+
+    def missing(self, pid):
+        """Required permissions this copy asks for that were never granted (an update that asks for more)."""
+        e = self.entries.get(pid)
+        if not e:
+            return []
+        allowed = {r["scope"] for r in self.store.grants(pid) if r["allowed"]}
+        return [s for s in e.manifest["requires"] if s not in allowed]
+
+    def _note_version(self, e):
+        row = self.store.plugin_version(e.id)
+        if row is None or row.get("digest") != e.digest:
+            newer = row.get("newer") if row else None
+            if newer and M.vtuple(e.version) >= M.vtuple(newer):
+                newer = None                 # the update arrived: no countdown any more
+            self.store.set_plugin_version(e.id, version=e.version, digest=e.digest, trust=e.trust, newer=newer,
+                                          learned=None if newer is None else (row or {}).get("learned"),
+                                          grace_until=None if newer is None else (row or {}).get("grace_until"))
+            if row and row.get("digest") != e.digest:
+                self.store.revoke_app_keys(e.id, self.clock(), except_digest=e.digest)   # a new copy: old keys end
+
+    # ---- switched on, and grants
+    def enabled(self, pid):
+        e = self.entries.get(pid)
+        if not e or e.reason or self.status(pid)["state"] in ("expired", "withdrawn"):
+            return False
+        if self.missing(pid):
+            return False                     # waits until an administrator agrees to what the new copy asks for
+        for r in self.store.plugin_rows():
+            if r["id"] == pid:
+                return bool(r["enabled"])
+        return bool(e.manifest.get("on"))
+
+    def enable(self, pid, optional_allowed=(), who="admin"):
+        """Switch a plugin on with its required scopes and the optional ones allowed. Returns the plugin's app key
+        (shown to nothing but the plugin's own process)."""
+        e = self.entries.get(pid)
+        if e is None:
+            raise KeyError(pid)
+        if e.reason:
+            raise ValueError(e.reason)
+        opt = {o["scope"] for o in e.manifest["optional"]}
+        allowed = set(optional_allowed) & opt
+        rows = [(s, True, True) for s in e.manifest["requires"]] + [(s, False, s in allowed) for s in sorted(opt)]
+        self.store.set_grants(pid, rows)
+        self.store.plugin_set(pid, True, "[]")
+        self.store.audit(who, "plugin enabled", "%s %s (%s; granted: %s)" % (pid, e.version, e.trust, ", ".join(e.manifest["requires"] + sorted(allowed)) or "nothing"))
+        return self.new_key(pid)
+
+    def disable(self, pid, who="admin"):
+        self.store.plugin_set(pid, False, "[]")
+        self.store.revoke_app_keys(pid, self.clock())
+        self.store.audit(who, "plugin disabled", pid)
+
+    def granted(self, pid, account=None):
+        """The scopes in force for this plugin, and for one account if given (its own choices narrow the optional
+        ones, never widen them)."""
+        if not self.enabled(pid):
+            return []
+        rows = self.store.grants(pid)
+        mine = self.store.choices(pid, account) if account else {}
+        out = []
+        for r in rows:
+            if not r["allowed"]:
+                continue
+            if not r["required"] and mine.get(r["scope"]) is False:
+                continue
+            out.append(S.Scope(r["scope"]))
+        return out
+
+    def choose(self, pid, account, scope, used):
+        """An operator switching an allowed optional permission for themselves."""
+        rows = {r["scope"]: r for r in self.store.grants(pid)}
+        r = rows.get(scope)
+        if not r or r["required"] or not r["allowed"]:
+            raise ValueError("Only optional permissions an administrator allowed can be switched.")
+        self.store.set_choice(pid, account, scope, used)
+
+    # ---- app keys: bound to the plugin's digest, so a new copy gets a new key
+    def new_key(self, pid):
+        e = self.entries[pid]
+        key = "mfa_%s_%s" % (pid, secrets.token_urlsafe(24))
+        self.store.revoke_app_keys(pid, self.clock())
+        self.store.add_app_key(hashlib.sha256(key.encode()).hexdigest(), pid, e.digest, self.clock())
+        return key
+
+    def key_plugin(self, key):
+        """The plugin an app key belongs to, or None if it is unknown, revoked or for an older copy."""
+        if not key or not key.startswith("mfa_"):
+            return None
+        row = self.store.app_key(hashlib.sha256(key.encode()).hexdigest())
+        if not row:
+            return None
+        e = self.entries.get(row["plugin"])
+        if not e or e.digest != row["digest"] or not self.enabled(e.id):
+            return None
+        return e.id
+
+    # ---- updates: superseded, countdown, withdrawn, break glass, reminders
+    def learn_newer(self, pid, version, withdrawn=False):
+        e = self.entries.get(pid)
+        if not e or M.vtuple(version) <= M.vtuple(e.version):
+            if withdrawn and e and version == e.version:
+                self.store.set_plugin_version(pid, withdrawn=1)
+            return
+        row = self.store.plugin_version(pid) or {}
+        now = self.clock()
+        cols = {"newer": version}
+        if not row.get("learned"):            # the countdown starts when this server first learns of an update
+            cols.update(learned=now, grace_until=now + GRACE_DAYS * DAY)
+        self.store.set_plugin_version(pid, **cols)
+
+    def withdraw(self, pid, version):
+        e = self.entries.get(pid)
+        if e and e.version == version:
+            self.store.set_plugin_version(pid, withdrawn=1)
+
+    def extend(self, pid, days, reason, who):
+        row = self.store.plugin_version(pid) or {}
+        if not row.get("grace_until"):
+            raise ValueError("This plugin has no countdown to extend.")
+        if not reason:
+            raise ValueError("Say why the grace period is extended.")
+        days = max(1, min(int(days), GRACE_DAYS))
+        self.store.set_plugin_version(pid, grace_until=max(row["grace_until"], self.clock()) + days * DAY, extended=reason[:300])
+        self.store.audit(who, "plugin grace extended", "%s by %d days: %s" % (pid, days, reason[:300]))
+
+    def break_glass(self):
+        return self.store.pref("break_glass") is not None
+
+    def set_break_glass(self, on, who, confirm="", reason="", include_withdrawn=()):
+        if on:
+            if confirm != "BREAK GLASS":
+                raise ValueError('Type BREAK GLASS to confirm.')
+            self.store.set_pref("break_glass", {"since": self.clock(), "who": who, "reason": reason[:300], "withdrawn": list(include_withdrawn)})
+            self.store.audit(who, "break glass on", "%s; withdrawn versions kept: %s" % (reason[:300], ", ".join(include_withdrawn) or "none"))
+        else:
+            self.store.set_pref("break_glass", None)
+            now = self.clock()
+            for row in self.store.plugin_versions():
+                if row.get("newer"):
+                    self.store.set_plugin_version(row["plugin"], grace_until=now + GRACE_DAYS * DAY)
+            self.store.audit(who, "break glass off", "superseded plugins get a fresh %d days" % GRACE_DAYS)
+
+    def status(self, pid):
+        """{"state": current|superseded|expired|withdrawn|unchecked-reminder, "days_left", "newer"}"""
+        row = self.store.plugin_version(pid) or {}
+        e = self.entries.get(pid)
+        glass = self.store.pref("break_glass") or None
+        if row.get("withdrawn"):
+            if glass and pid in (glass.get("withdrawn") or []):
+                return {"state": "withdrawn-kept", "newer": row.get("newer")}
+            return {"state": "withdrawn", "newer": row.get("newer")}
+        if row.get("newer"):
+            if glass:
+                return {"state": "superseded", "newer": row["newer"], "days_left": None, "break_glass": True}
+            left = (row.get("grace_until") or 0) - self.clock()
+            if left <= 0:
+                return {"state": "expired", "newer": row["newer"], "days_left": 0}
+            return {"state": "superseded", "newer": row["newer"], "days_left": int(left // DAY) + (1 if left % DAY else 0)}
+        if e and e.trust == "unchecked":
+            last = row.get("reminded")
+            if last is None or self.clock() - last > REMIND_DAYS * DAY:
+                return {"state": "remind-unchecked"}
+        return {"state": "current"}
+
+    def reminded(self, pid):
+        self.store.set_plugin_version(pid, reminded=self.clock())
+
+    # ---- the server parts
+    def load_server(self, pid):
+        """Import and set up a plugin's server part in this process (standard mode, official plugins)."""
+        e = self.entries[pid]
+        if "server" not in e.manifest["kind"]:
+            return None
+        site = os.path.join(e.folder, "site")
+        if os.path.isdir(site) and site not in sys.path:
+            sys.path.append(site)
+        init = os.path.join(e.folder, "server", "__init__.py")
+        name = "meshfu_plugin_%s" % pid.replace("-", "_")
+        spec = importlib.util.spec_from_file_location(name, init, submodule_search_locations=[os.path.dirname(init)])
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[name] = mod
+        spec.loader.exec_module(mod)
+        ctx = Ctx(self, pid)
+        self.adopt(pid, ctx)
+        self.ctxs[pid] = ctx
+        self.loaded[pid] = mod.setup(ctx)
+        pending = os.path.join(ctx.data_dir, "import.json")
+        if os.path.isfile(pending):                  # settings from an instance file, waiting for the plugin's tables
+            try:
+                from ..services.instance import write_rows
+                with open(pending, encoding="utf-8") as fh:
+                    waiting = json.load(fh)
+                db = ctx.db()
+                for t, rows in waiting.items():
+                    if t in e.manifest.get("instance", []) and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (t,)).fetchone():
+                        write_rows(db, t, rows)
+                os.remove(pending)
+            except Exception:
+                log.exception("plugin %s: settings from an instance file could not be applied", pid)
+        self.check_routes(pid, ctx.router)
+        self.routers[pid] = ctx.router
+        return ctx
+
+    def adopt(self, pid, ctx):
+        e = self.entries[pid]
+        if e.trust != "official":
+            return
+        db = None
+        for t in e.manifest.get("adopts", []):
+            if t.startswith("pref:") and t[5:] in LEGACY_PREFS:
+                # a built-in's settings kept as a core preference: copied once into the plugin's own database (table
+                # adopted, name -> JSON); values the core had sealed are sealed again for this plugin alone
+                db = db or ctx.db()
+                db.execute("CREATE TABLE IF NOT EXISTS adopted (name TEXT PRIMARY KEY, value TEXT)")
+                if db.execute("SELECT 1 FROM adopted WHERE name=?", (t[5:],)).fetchone():
+                    continue
+                val = self.store.pref(t[5:])
+                if val is None:
+                    continue
+                opener = self.providers.get("unseal")
+
+                def reseal(v):
+                    if isinstance(v, dict):
+                        return {k: reseal(x) for k, x in v.items()}
+                    if isinstance(v, list):
+                        return [reseal(x) for x in v]
+                    if isinstance(v, str) and v and opener:
+                        try:
+                            plain = opener(v)
+                        except Exception:
+                            return ""                          # a secret that no longer opens is dropped, never passed on sealed
+                        if plain != v:
+                            return ctx.seal(plain)
+                    return v
+                db.execute("INSERT INTO adopted (name, value) VALUES (?, ?)", (t[5:], json.dumps(reseal(val))))
+                log.info("plugin %s adopted the settings %s", pid, t[5:])
+                continue
+            if t.startswith("dir:") and t[4:] in LEGACY_DIRS:
+                src = os.path.join(self.providers.get("data_dir", "."), t[4:])
+                if os.path.isdir(src) and not os.listdir(ctx.data_dir):
+                    import shutil
+                    for name in os.listdir(src):
+                        shutil.move(os.path.join(src, name), os.path.join(ctx.data_dir, name))
+                    os.rmdir(src)
+                    log.info("plugin %s took over the folder %s", pid, t[4:])
+                continue
+            if t not in LEGACY_TABLES:
+                continue
+            db = db or ctx.db()
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (t,)).fetchone():
+                continue
+            ddl = self.store._all("SELECT sql FROM sqlite_master WHERE tbl_name=? AND sql IS NOT NULL ORDER BY type='index'", (t,))
+            if not ddl:
+                continue
+            for d in ddl:
+                db.execute(d["sql"])
+            rows = self.store._all("SELECT * FROM %s" % t)
+            if rows:
+                cols = list(rows[0].keys())
+                db.executemany("INSERT INTO %s (%s) VALUES (%s)" % (t, ",".join(cols), ",".join("?" * len(cols))), [tuple(r[c] for c in cols) for r in rows])
+            log.info("plugin %s adopted %d rows of %s", pid, len(rows), t)
+
+    async def run_starts(self):
+        """Start hooks of plugins inside MeshFu: at start (unless dark) and again when MeshFu goes light."""
+        dark = self.providers.get("dark", lambda: False)()
+        for pid, ctx in list(self.ctxs.items()):
+            if pid in self.started or dark or not self.enabled(pid):
+                continue
+            self.started.add(pid)
+            for fn in ctx._starts:
+                try:
+                    r = fn()
+                    if hasattr(r, "__await__"):
+                        await r
+                except Exception:
+                    log.exception("plugin %s: start failed", pid)
+
+    async def run_stops(self):
+        for pid in list(self.started):
+            for fn in self.ctxs[pid]._stops if pid in self.ctxs else []:
+                try:
+                    r = fn()
+                    if hasattr(r, "__await__"):
+                        await r
+                except Exception:
+                    log.exception("plugin %s: stop failed", pid)
+        self.started.clear()
+
+    def check_routes(self, pid, router):
+        e = self.entries[pid]
+        allowed = list(e.manifest["routes"]) + ["/api/p/%s" % pid]
+        for r in router.routes:
+            path = getattr(r, "path", "")
+            if not any(path == a or path.startswith(a.rstrip("/") + "/") or path.startswith(a + "?") for a in allowed):
+                raise ValueError("Plugin %s adds route %s outside its declared routes." % (pid, path))
+            if not _checks_who(getattr(r, "dependant", None)) and not S.find(self.granted(pid), "web:public"):
+                raise ValueError("Plugin %s: route %s answers people who are not signed in, which needs web:public." % (pid, path))
+
+    # ---- map layers plugins offer: listed with MeshFu's own layers, drawn through its layer routes
+    def overlay_rows(self):
+        out = []
+        for (pid, oid), o in sorted(self.overlays.items()):
+            if not self.enabled(pid) or pid not in self.entries:
+                continue
+            m = o["meta"]
+            out.append({"id": "%s.%s" % (pid, oid), "name": m["name"], "type": {"tiles": "xyz", "shapes": "geojson", "live": "live"}[m["kind"]], "role": "overlay",
+                        "attribution": m.get("attribution", ""), "minzoom": m.get("minzoom", 0), "maxzoom": m.get("maxzoom", 19), "opacity": m.get("opacity", 1),
+                        "refresh_s": m.get("refresh_s", 0), "color": m.get("color"), "enabled": True, "fixed": True, "online": True, "ahead": False,
+                        "group": self.entries[pid].manifest["name"], "plugin": pid,
+                        **({"vector_layers": m["vector_layers"], "format": "pbf"} if m.get("vector_layers") else {}),
+                        **({"contour_step": m["contour_step"]} if m.get("contour_step") else {})})
+        return out
+
+    def overlay(self, lid):
+        pid, _, oid = str(lid).partition(".")
+        o = self.overlays.get((pid, oid))
+        if not o or not self.enabled(pid):
+            raise KeyError(lid)
+        return o
+
+    core_paths = ()                                  # MeshFu's own routes, noted when plugins are first loaded (web.load_enabled)
+
+    @staticmethod
+    def _covers(prefix, path):
+        prefix = prefix.rstrip("/")
+        return path == prefix or path.startswith(prefix + "/")
+
+    def clashes(self, pid):
+        """The routes a plugin declares that would cover MeshFu's own (it is then held back, and never gated)."""
+        e = self.entries.get(pid)
+        if not e:
+            return []
+        return [r for r in e.manifest["routes"] if any(self._covers(r, c) for c in self.core_paths)]
+
+    def gates(self):
+        """(prefix, plugin) pairs: these routes answer 404 while their plugin is off. Never a route of MeshFu's own."""
+        out = []
+        for e in self.entries.values():
+            for r in e.manifest["routes"] + ["/api/p/%s" % e.id]:
+                if not any(self._covers(r, c) for c in self.core_paths):
+                    out.append((r.rstrip("/"), e.id))
+        return sorted(out, key=lambda x: -len(x[0]))
+
+    def paths(self, pid, seen=None):
+        """Where a plugin's Python code and dependencies are, its dependencies' first."""
+        seen = set() if seen is None else seen
+        if pid in seen or pid not in self.entries:
+            return []
+        seen.add(pid)
+        e = self.entries[pid]
+        out = []
+        for d in e.manifest["depends"]:
+            out += self.paths(d, seen)
+        for sub in ("site", "driver"):
+            p = os.path.join(e.folder, sub)
+            if os.path.isdir(p):
+                out.append(p)
+        comp = os.path.join(self.providers.get("data_dir", "."), "plugin-data", pid, "components")   # parts fetched with Get it
+        if os.path.isdir(comp):
+            out.append(comp)
+        return out
+
+    def driver_spec(self, protocol):
+        """{"module", "class", "paths"} for a radio kind an enabled plugin provides, or None."""
+        for e in self.entries.values():
+            d = e.manifest["protocols"].get(protocol)
+            if d and not e.reason and self.enabled(e.id):
+                return {"module": d["module"], "class": d["class"], "paths": self.paths(e.id), "plugin": e.id}
+        return None
+
+    def activate_paths(self):
+        """Put the code of enabled official plugins where MeshFu itself can import it (standard mode), so that core
+        parts using a radio library (the channel library's QR codes, for example) find it."""
+        for pid, e in self.entries.items():
+            if e.trust == "official" and not e.reason and self.enabled(pid):
+                for p in self.paths(pid):
+                    if p not in sys.path:
+                        sys.path.append(p)
+
+    def protocols(self):
+        """Radio kinds the installed radio plugins provide: {kind: (plugin id, name)}"""
+        out = {}
+        for e in self.entries.values():
+            if e.reason or "driver" not in e.manifest["kind"]:
+                continue
+            for kind, d in e.manifest["protocols"].items():
+                out[kind] = (e.id, d["name"], d["prefix"])
+        return out
+
+
+def _checks_who(dependant):
+    """Whether a route (or one of the dependencies it uses) checks who is asking with ctx.need()."""
+    if dependant is None:
+        return False
+    return any(getattr(d.call, "_meshfu_need", False) or _checks_who(d) for d in dependant.dependencies)
+
+
+# ---- routed connections: inside `with ctx.routed():` the TCP connections a thread's libraries open (HTTP clients,
+# smtplib, Apprise) are opened by MeshFu through ctx.connect, checked against network:connect. Only that thread, only
+# inside the block: MeshFu's own connections, and every other thread's, go their usual way.
+_ROUTE = threading.local()
+_ORIGINAL = {}
+
+
+def _route_create(original):
+    def create_connection(address, timeout=None, source_address=None, *args, **kw):
+        ctx = getattr(_ROUTE, "ctx", None)
+        if ctx is None:
+            return original(address, timeout, source_address, *args, **kw) if timeout is not None else original(address, source_address=source_address, *args, **kw)
+        t = timeout if isinstance(timeout, (int, float)) else 20
+        sock = ctx.connect(address[0], address[1], timeout=t)
+        if isinstance(timeout, (int, float)):
+            sock.settimeout(timeout)
+        return sock
+    return create_connection
+
+
+def install_routing():
+    """Patch the places libraries open TCP connections from (once per process)."""
+    import socket as _socket
+    if "socket" not in _ORIGINAL:
+        _ORIGINAL["socket"] = _socket.create_connection
+        _socket.create_connection = _route_create(_ORIGINAL["socket"])
+    try:
+        from urllib3.util import connection as _u3
+        if "urllib3" not in _ORIGINAL:
+            _ORIGINAL["urllib3"] = _u3.create_connection
+            _u3.create_connection = _route_create(_ORIGINAL["urllib3"])
+    except ImportError:
+        pass
+
+
+class _Routed:
+    def __init__(self, ctx):
+        self.ctx = ctx
+
+    def __enter__(self):
+        install_routing()
+        self.before = getattr(_ROUTE, "ctx", None)
+        _ROUTE.ctx = self.ctx
+        return self.ctx
+
+    def __exit__(self, *exc):
+        _ROUTE.ctx = self.before
+        return False
+
+
+class Ctx:
+    """What a plugin's server part may use: everything goes through here and is checked against its grants."""
+
+    def __init__(self, host, pid, account=None):
+        self._host, self.id, self._account = host, pid, account
+        self.router = APIRouter()
+        self.log = logging.getLogger("meshfu.plugin." + pid)
+        self._starts, self._stops, self._db = [], [], None
+        self.data_dir = os.path.join(host.providers.get("data_dir", "."), "plugin-data", pid)
+        os.makedirs(self.data_dir, exist_ok=True)
+
+    # ---- lifecycle and plumbing
+    def on_start(self, fn):
+        """Run fn when the plugin starts: at MeshFu's start unless dark, and when MeshFu goes light again."""
+        self._starts.append(fn)
+
+    def on_stop(self, fn):
+        self._stops.append(fn)
+
+    def dark(self):
+        """True while MeshFu is dark: nothing is sent and nothing is fetched."""
+        return bool(self._host.providers.get("dark", lambda: False)())
+
+    def emit(self, kind, data=None):
+        """An event of the plugin's own, to its page part (as "<plugin id>.<kind>")."""
+        pub = self._host.providers.get("publish")
+        if pub:
+            pub(None, "%s.%s" % (self.id, kind), data)
+
+    def seal(self, text):
+        """Encrypt a secret (a password, a key) with MeshFu's own key, to keep in the plugin's storage. Only this plugin
+        can open it again."""
+        seal = self._host.providers.get("seal")
+        if not seal:
+            raise RuntimeError("Secrets cannot be kept here.")
+        return seal(json.dumps({"p": self.id, "v": str(text)}))
+
+    def unseal(self, token):
+        opener = self._host.providers.get("unseal")
+        if not opener or not token:
+            return ""
+        try:
+            d = json.loads(opener(token) or "{}")
+        except Exception:
+            return ""
+        return d.get("v", "") if d.get("p") == self.id else ""
+
+    def db(self):
+        """The plugin's own SQLite database, in its own folder."""
+        if self._db is None:
+            import sqlite3
+            self._db = sqlite3.connect(os.path.join(self.data_dir, "plugin.db"), check_same_thread=False, isolation_level=None)
+            self._db.row_factory = sqlite3.Row
+            self._db.execute("PRAGMA journal_mode=WAL")
+        return self._db
+
+    def fetch(self, url, method="GET", data=None, headers=None, timeout=20, max_bytes=10 * 1024 * 1024):
+        """An HTTP request to a granted host (internet:fetch@host), refused while dark. Returns (status, headers, bytes).
+        Reads at most max_bytes (up to 64 MB); a longer answer is an error, never quietly cut short."""
+        import urllib.parse, urllib.request
+        if urllib.parse.urlsplit(str(url)).scheme.lower() not in ("http", "https"):    # never file:, ftp: or the like
+            raise S.PermissionDenied("internet:fetch", "Only http and https addresses are fetched.")
+        host = (urllib.parse.urlsplit(url).hostname or "").lower()
+        self._check("internet:fetch@" + host)
+        if self.dark():
+            raise RuntimeError("MeshFu is dark: nothing is fetched from the internet.")
+        req = urllib.request.Request(url, data=data, method=method, headers=dict(headers or {}, **{"User-Agent": "MeshFu plugin " + self.id}))
+        limit = max(1, min(int(max_bytes), 64 * 1024 * 1024))
+        ctx = self
+
+        class Checked(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+                # every hop of a redirect must be a granted host too (a release download hops to another host)
+                ctx._check("internet:fetch@" + (urllib.parse.urlsplit(newurl).hostname or "").lower())
+                if urllib.parse.urlsplit(newurl).scheme not in ("http", "https"):
+                    raise RuntimeError("A redirect to %s is not followed." % newurl)
+                return super().redirect_request(req, fp, code, msg, hdrs, newurl)
+        with urllib.request.build_opener(Checked).open(req, timeout=timeout) as r:
+            body = r.read(limit + 1)
+            if len(body) > limit:
+                raise RuntimeError("The answer from %s is larger than %d bytes." % (host, limit))
+            return r.status, dict(r.headers), body
+
+    def download(self, url, name, max_bytes=4 * 1024 ** 3, progress=None, timeout=60):
+        """A large file from a granted host (internet:fetch@host), streamed into this plugin's own folder as `name` (a
+        plain file name). Refused while dark; every redirect hop must be a granted host too. progress(done, total) is
+        called as it comes. Returns the number of bytes. A partial file is removed when anything goes wrong."""
+        import re as _re, urllib.parse, urllib.request
+        if not _re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,120}", str(name)):
+            raise ValueError("A download is saved under a plain file name.")
+        if urllib.parse.urlsplit(str(url)).scheme.lower() not in ("http", "https"):
+            raise S.PermissionDenied("internet:fetch", "Only http and https addresses are fetched.")
+        self._check("internet:fetch@" + (urllib.parse.urlsplit(url).hostname or "").lower())
+        if self.dark():
+            raise RuntimeError("MeshFu is dark: nothing is fetched from the internet.")
+        ctx = self
+
+        class Checked(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+                ctx._check("internet:fetch@" + (urllib.parse.urlsplit(newurl).hostname or "").lower())
+                if urllib.parse.urlsplit(newurl).scheme not in ("http", "https"):
+                    raise RuntimeError("A redirect to %s is not followed." % newurl)
+                return super().redirect_request(req, fp, code, msg, hdrs, newurl)
+        path = os.path.join(self.data_dir, name)
+        part = path + ".part"
+        done = 0
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "MeshFu plugin " + self.id})
+            with urllib.request.build_opener(Checked).open(req, timeout=timeout) as r, open(part, "wb") as fh:
+                total = int(r.headers.get("Content-Length") or 0)
+                if total > max_bytes:
+                    raise RuntimeError("The file is larger than %d bytes." % max_bytes)
+                while True:
+                    block = r.read(1 << 20)
+                    if not block:
+                        break
+                    done += len(block)
+                    if done > max_bytes:
+                        raise RuntimeError("The file is larger than %d bytes." % max_bytes)
+                    fh.write(block)
+                    if progress:
+                        progress(done, total)
+                if total and done != total:
+                    raise RuntimeError("The download stopped early (%d of %d bytes)." % (done, total))
+            os.replace(part, path)
+            return done
+        finally:
+            if os.path.exists(part):
+                os.remove(part)
+
+    def connect(self, host, port, timeout=10):
+        """A TCP connection opened by MeshFu for the plugin: network:connect@local covers this machine and private
+        networks (every address the name resolves to must be one), network:connect@any covers the rest. Refused while
+        dark. MeshFu connects to the address it checked (a name cannot resolve differently between check and connect).
+        Returns a connected socket; a plugin in its own process receives the same socket handed over."""
+        import ipaddress, socket
+        try:
+            port = int(port)
+        except (TypeError, ValueError):
+            raise RuntimeError("The port is a number.")
+        if not 0 < port < 65536 or not str(host or "").strip():
+            raise RuntimeError("Give a host and a port from 1 to 65535.")
+        try:
+            infos = socket.getaddrinfo(str(host).strip(), port, type=socket.SOCK_STREAM)
+        except OSError as e:
+            raise RuntimeError("%s could not be found: %s" % (host, e))
+        addrs = [i[4][0] for i in infos]
+        cgnat = ipaddress.ip_network("100.64.0.0/10")
+        def private(a):
+            ip = ipaddress.ip_address(a.split("%")[0])
+            return ip.is_private or ip.is_loopback or ip.is_link_local or (ip.version == 4 and ip in cgnat)
+        if addrs and all(private(a) for a in addrs):
+            try:
+                self._check("network:connect@local")
+            except S.PermissionDenied:
+                self._check("network:connect@any")
+        else:
+            self._check("network:connect@any")
+        if self.dark():
+            raise RuntimeError("MeshFu is dark: no connections are made.")
+        err = None
+        for fam, typ, proto, _, addr in infos:
+            sock = socket.socket(fam, typ, proto)
+            sock.settimeout(min(60, float(timeout or 10)))
+            try:
+                sock.connect(addr)
+                sock.settimeout(None)
+                return sock
+            except OSError as e:
+                err = e
+                sock.close()
+        raise RuntimeError("Could not connect to %s port %d: %s" % (host, port, err))
+
+    def overlay(self, id, name, kind, tile=None, shapes=None, **meta):
+        """A map layer listed with MeshFu's own, under this plugin's name (map:draw). kind "tiles": tile(z, x, y) gives
+        (bytes, media type); "shapes": shapes(None) gives GeoJSON; "live": shapes((west, south, east, north)) gives the
+        GeoJSON for the view shown, asked again as it moves. meta: attribution, minzoom, maxzoom, opacity, refresh_s,
+        color; for vector tiles (Mapbox Vector Tiles, unpacked), vector_layers: the names of the layers in them; for
+        contour lines (a layer "contours" with ele in feet, ele_m and idx), contour_step: {"ft", "m"}, the height
+        between two numbers written on them. Offering a layer again replaces it, and pages list it again at once.
+        The functions run on a worker thread; what they fetch goes through ctx.fetch."""
+        import re as _re
+        self._check("map:draw")
+        if not _re.fullmatch(r"[a-z][a-z0-9_]{0,23}", str(id)) or kind not in ("tiles", "shapes", "live"):
+            raise ValueError("An overlay has an id of lower-case letters, digits and underscores, and a kind: tiles, shapes or live.")
+        if (kind == "tiles") != (tile is not None) or (kind != "tiles" and shapes is None):
+            raise ValueError("A tiles overlay gives tile(); a shapes or live overlay gives shapes().")
+        keep = {k: meta[k] for k in ("attribution", "minzoom", "maxzoom", "opacity", "refresh_s", "color") if k in meta}
+        if kind == "tiles" and meta.get("vector_layers"):     # vector tiles (Mapbox Vector Tiles): the layers in them, by name
+            keep["vector_layers"] = [str(v)[:40] for v in list(meta["vector_layers"])[:20]]
+        step = meta.get("contour_step")                      # contour lines: the height between two numbers on them
+        if isinstance(step, dict):
+            keep["contour_step"] = {u: max(1, int(step[u])) for u in ("ft", "m") if isinstance(step.get(u), (int, float))}
+        self._host.overlays[(self.id, id)] = {"meta": dict(keep, name=str(name)[:80], kind=kind), "tile": tile, "shapes": shapes}
+        pub = self._host.providers.get("publish")            # pages list the layer (again) at once
+        if pub:
+            try:
+                pub(None, "layers", None)
+            except Exception:
+                pass
+
+    # ---- places, maps, printers
+    def places(self, q="", limit=8):
+        """Place names matching words (this server's own gazetteer): [{name, lat, lon, ...}] (places:read)."""
+        self._check("places:read")
+        return self._host.providers["places"](str(q or ""), max(1, min(int(limit), 50)))
+
+    def place_near(self, lat, lon):
+        """The nearest named place to a point, or None (places:read)."""
+        self._check("places:read")
+        return self._host.providers["place_near"](float(lat), float(lon))
+
+    def layers(self):
+        """The map layers this server has, as its own map lists them (maps:use). Tiles: /api/layers/<id>/{z}/{x}/{y}."""
+        self._check("maps:use")
+        return self._host.providers["layers"]()
+
+    def deployment(self):
+        """How this server was set up for maps (maps:use): {router, printer, tiles, tiles_attribution, planner_site,
+        planner_profiles}: a route engine (BRouter) and a map print worker on the network, if any."""
+        self._check("maps:use")
+        return self._host.providers["deployment"]()
+
+    def printers(self):
+        """The printers this machine can print to (devices:print): [name, ...]."""
+        self._check("devices:print")
+        return self._host.providers["printers"]()
+
+    def print_file(self, path, printer, copies=1):
+        """Print a PDF from the plugin's own folder on one of this machine's printers (devices:print)."""
+        self._check("devices:print")
+        real = os.path.realpath(path)
+        if not real.startswith(os.path.realpath(self.data_dir) + os.sep) or not os.path.isfile(real):
+            raise RuntimeError("Only a file in the plugin's own folder can be printed.")
+        out = self._host.providers["print_file"](real, str(printer), max(1, min(int(copies), 20)))
+        self.audit("printed %s on %s" % (os.path.basename(real), printer))
+        return out
+
+    def containers(self, args, tool="docker", timeout=60, feed=None, check=True):
+        """Run the container tool with these arguments (containers:manage; official plugins only, since the container
+        tool can do anything on this machine). tool: docker, sudo docker or podman. Returns (exit code, stdout bytes,
+        stderr bytes); with check, a failure raises with the tool's last line of complaint."""
+        e = self._host.entries.get(self.id)
+        if not e or e.trust != "official":
+            raise S.PermissionDenied("containers:manage", "Only official plugins may run the container tool.")
+        self._check("containers:manage")
+        return self._host.providers["containers"]([str(a) for a in args], tool, timeout, feed, check)
+
+    NEVER_FOLDERS = ("plugin-data", "plugins", "backups", "instance-backups", "web-tls", "reticulum", "run", "bugs", "lang")
+
+    def folder(self, name, write=False):
+        """One of MeshFu's own data folders, by name (files:read@<name>, or files:write@<name> to change it): the map
+        layers folder for the Map files plugin, for example. Folders with keys, backups or other plugins' data are never
+        handed out."""
+        import re as _re
+        if not _re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", str(name)) or name in self.NEVER_FOLDERS:
+            raise S.PermissionDenied("files@" + str(name), "That folder is not handed to plugins.")
+        try:
+            self._check("files:%s@%s" % ("write" if write else "read", name))
+        except S.PermissionDenied:
+            if write:
+                raise
+            self._check("files:write@" + name)
+        return os.path.join(self._host.providers.get("data_dir", "."), name)
+
+    def routed(self):
+        """`with ctx.routed():` the connections this thread's libraries open go through ctx.connect (and its grants)."""
+        return _Routed(self)
+
+    def listen(self, port):
+        """A listening TCP socket on the address MeshFu itself listens on, port 1024 or above (network:listen), opened
+        by MeshFu and handed over (a plugin in its own process has no network of its own)."""
+        import socket
+        try:
+            port = int(port)
+        except (TypeError, ValueError):
+            raise RuntimeError("The port is a number.")
+        if not 1024 <= port <= 65535:
+            raise RuntimeError("A port from 1024 to 65535.")
+        self._check("network:listen")
+        host = self._host.providers.get("listen_host", lambda: "127.0.0.1")()
+        fam = socket.AF_INET6 if ":" in host else socket.AF_INET
+        sock = socket.socket(fam, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind((host, port))
+            sock.listen(64)
+        except OSError as e:
+            sock.close()
+            raise RuntimeError("Could not listen on port %d: %s" % (port, e))
+        self.audit("listening on port %d" % port)
+        return sock
+
+    def sign_in(self, name, password, how="sign-in"):
+        """Check a MeshFu name and password (signin:check): {"name", "role"} or None. Wrong passwords count towards
+        the same limit as on the page; every try is in the audit log."""
+        self._check("signin:check")
+        check = self._host.providers.get("check_password")
+        if not check:
+            return None
+        try:
+            acc = check(str(name or ""), str(password or ""), "%s through %s" % (how, self.id))
+        except Exception:
+            return None
+        return {"name": acc["name"], "role": acc["role"]}
+
+    async def call(self, radio, method, **args):
+        """Call one of a radio driver's own methods (node tools, waypoints, settings): radios:control@<radio>."""
+        self._check("radios:control@" + radio)
+        return await self._host.providers["call"](radio, method, args)
+
+    # ---- grants
+    def granted(self, account=None):
+        return [str(s) for s in self._host.granted(self.id, account or self._account)]
+
+    def _check(self, want, account=None):
+        try:
+            return S.check(self._host.granted(self.id, account or self._account), want)
+        except S.PermissionDenied:
+            self._host.store.audit(self.id, "permission denied", want)
+            pub = self._host.providers.get("publish")
+            if pub:
+                pub(None, "permission.denied", {"plugin": self.id, "scope": want})
+            raise
+
+    # ---- services between plugins
+    def offer(self, name, fn):
+        """Offer a service to other plugins as "<this plugin>.<name>". A plugin may use it only if it lists this plugin
+        in its manifest's depends, and only while this plugin is on. fn takes and returns what JSON can carry."""
+        import re as _re
+        if not _re.fullmatch(r"[a-z][a-z0-9_]{0,31}", str(name)):
+            raise ValueError("A service name is lower-case letters, digits and underscores.")
+        self._host.services[(self.id, name)] = fn
+
+    def has(self, plugin):
+        """Whether a plugin this one depends on or uses is installed and switched on."""
+        e = self._host.entries.get(self.id)
+        return bool(e) and plugin in e.manifest["depends"] + e.manifest.get("uses", []) and plugin in self._host.entries and self._host.enabled(plugin)
+
+    def use(self, service, **args):
+        """Call another plugin's service, "<plugin>.<name>" (that plugin must be in this one's depends, and on)."""
+        pid, _, name = str(service).partition(".")
+        e = self._host.entries.get(self.id)
+        if not e or (pid not in e.manifest["depends"] and pid not in e.manifest.get("uses", [])):
+            raise S.PermissionDenied("service " + service, "%s does not list %s among the plugins it depends on or uses." % (self.id, pid))
+        if not self._host.enabled(pid):
+            raise RuntimeError("%s is switched off." % pid)
+        fn = self._host.services.get((pid, name))
+        if fn is None:
+            raise RuntimeError("%s offers no service %s." % (pid, name))
+        return fn(**args)
+
+    def need(self, role):
+        """A route dependency for the role the caller must have (as MeshFu's own routes)."""
+        from fastapi import Depends
+        fn = self._host.providers["need"](role)
+        try:
+            fn._meshfu_need = True               # how MeshFu tells routes that check who is asking from those that do not
+        except AttributeError:
+            pass
+        return Depends(fn)
+
+    async def tile(self, z, x, y):
+        """A map tile from the tile server MeshFu is set up with (maps:use): (bytes, media type)."""
+        self._check("maps:use")
+        return await self._host.providers["tile"](int(z), int(x), int(y))
+
+    # ---- reading
+    def radios(self):
+        self._check("radios:read")
+        live = self._host.providers.get("radio_state", lambda rid: {})
+        return [dict({k: r.get(k) for k in ("id", "protocol", "label", "color", "enabled")}, **live(r["id"])) for r in self._host.store.radios()]
+
+    def nodes(self, radio=None):
+        g = self._check("nodes:read" + ("@" + radio if radio else ""))
+        pg = S.find(self._host.granted(self.id, self._account), "positions:read" + ("@" + radio if radio else ""))
+        bits = S.precision_bits(pg.params.get("precision", "exact")) if pg else 0
+        out = []
+        for n in self._host.store.nodes(radio):
+            n = dict(n)
+            n["lat"], n["lon"] = S.blur(n.get("lat"), n.get("lon"), bits)
+            if bits == 0:
+                n.pop("alt", None)
+            for k in ("public_key", "pin_lat", "pin_lon", "notes"):
+                n.pop(k, None)
+            out.append(n)
+        return out
+
+    def channels(self, radio):
+        """A radio's channels as last read, without their keys: [{index, name, private, ...}]."""
+        self._check("radios:read@" + radio)
+        return self._host.providers.get("channels", lambda r: [])(radio)
+
+    def channel_members(self, radio, slot):
+        """The nodes heard on one of a radio's channels."""
+        self._check("nodes:read@" + radio)
+        return self._host.store.channel_members(radio, int(slot))
+
+    def serial_ports(self):
+        """Serial devices on the server (programming cables and the like): devices:serial."""
+        self._check("devices:serial")
+        return self._host.providers.get("ports", lambda: [])()
+
+    def tracks(self, radio, node_id=None, hours=24):
+        g = self._check("tracks:read@" + radio)
+        if "since" in g.params:
+            hours = min(hours, S.seconds(g.params["since"]) / 3600)
+        bits = S.precision_bits(g.params.get("precision", "exact"))
+        out = []
+        for p in self._host.store.tracks(radio, hours=hours, node_id=node_id):
+            p = dict(p)
+            p["lat"], p["lon"] = S.blur(p.get("lat"), p.get("lon"), bits)
+            out.append(p)
+        return out
+
+    def location(self):
+        g = self._check("location:read")
+        loc = self._host.providers.get("location")
+        fix = loc() if loc else None
+        if not fix:
+            return None
+        fix = dict(fix)
+        fix["lat"], fix["lon"] = S.blur(fix.get("lat"), fix.get("lon"), S.precision_bits(g.params.get("precision", "exact")))
+        return fix
+
+    def messages(self, radio, channel=None, peer=None, limit=100):
+        target = radio + ("/channel/%s" % channel if channel is not None else "/direct/%s" % peer if peer else "")
+        self._check("messages:read@" + target)
+        return self._host.store.messages(radio, channel=channel, peer=peer, limit=min(int(limit), 500))
+
+    def metrics_latest(self, radio=None, since=0.0):
+        """The newest reading of each kind from each node since a time: [{radio_id, node_id, key, value, t}]."""
+        self._check("metrics:read" + ("@" + radio if radio else ""))
+        sql, args = "SELECT radio_id, node_id, key, value, MAX(t) AS t FROM metrics WHERE t>=?", [float(since)]
+        if radio:
+            sql, args = sql + " AND radio_id=?", args + [radio]
+        return self._host.store._all(sql + " GROUP BY radio_id, node_id, key", tuple(args))
+
+    def stats(self):
+        """This machine and the processes MeshFu runs (the server, each radio's driver), as raw figures:
+        {"tick_hz", "machine": {cores, ticks, idle_ticks, load, memory_total_mb, memory_used_mb, disk_free_gb,
+        disk_total_gb}, "processes": [{id, name, kind, running, memory_mb, ticks, pid_key}]}."""
+        self._check("stats:read")
+        return self._host.providers["stats"]()
+
+    def server_stats(self):
+        """The servers MeshFu manages (TAK, voice, video) and their containers' processor and memory use:
+        {"servers": [...], "note": ""}. Takes a second or two: ask only while someone is looking."""
+        self._check("stats:read")
+        servers, note = self._host.providers["server_stats"]()
+        return {"servers": servers, "note": note}
+
+    def metrics_since(self, since, radio=None, limit=2000):
+        """Every reading after a time, oldest first, at most `limit`: [{radio_id, node_id, key, value, t}] (to pass on)."""
+        self._check("metrics:read" + ("@" + radio if radio else ""))
+        sql, args = "SELECT radio_id, node_id, key, value, t FROM metrics WHERE t>?", [float(since)]
+        if radio:
+            sql, args = sql + " AND radio_id=?", args + [radio]
+        return self._host.store._all(sql + " ORDER BY t LIMIT ?", tuple(args + [max(1, min(int(limit), 10000))]))
+
+    def metrics_series(self, key, since, step, radio=None, nodes=()):
+        """One kind of reading averaged into steps: [{radio_id, node_id, b, v}] (b = start of the step)."""
+        self._check("metrics:read" + ("@" + radio if radio else ""))
+        step = max(1, int(step))
+        sql, args = "SELECT radio_id, node_id, CAST(t / ? AS INTEGER) * ? AS b, AVG(value) AS v FROM metrics WHERE key=? AND t>=?", [step, step, str(key), float(since)]
+        if radio:
+            sql, args = sql + " AND radio_id=?", args + [radio]
+        nodes = [str(n) for n in (nodes or [])][:40]
+        if nodes:
+            sql, args = sql + " AND node_id IN (%s)" % ",".join("?" * len(nodes)), args + nodes
+        return self._host.store._all(sql + " GROUP BY radio_id, node_id, b ORDER BY b", tuple(args))
+
+    # ---- acting
+    async def send(self, radio, text, channel=0, peer=None, account=None):
+        target = radio + ("/direct/%s" % peer if peer else "/channel/%s" % channel)
+        g = self._check("messages:send@" + target, account)
+        kind = self._host.providers.get("link_kind", lambda r: "other")(radio)
+        per = (g.params.get("per") or "app")
+        key = (self.id, g.key, g.target, kind, account if per == "account" else None)
+        self._host.buckets.take(key, S.limits_for(g, kind))
+        return await self._host.providers["send"](radio, text, channel=channel, peer=peer, automatic=True)
+
+    def alert(self, kind, text, title=None, level="attention", radio=None, node=None, **data):
+        """An alert on the page, in MeshFu's list of alerts (alerts:raise@<kind>)."""
+        self._check("alerts:raise@" + kind)
+        raise_alert = self._host.providers.get("raise_alert")
+        if raise_alert:
+            e = self._host.entries.get(self.id)
+            raise_alert("plugin|%s|%s|%f" % (self.id, kind, time.time()), kind, level if level in ("info", "attention", "urgent") else "attention",
+                        str(title or (e.manifest["name"] if e else self.id))[:80], str(text)[:300], radio, node, False)
+            return
+        pub = self._host.providers.get("publish")
+        if pub:
+            pub(None, "alert", dict(data, kind=kind, text=text, plugin=self.id))
+
+    def on(self, event, fn):
+        """Live events, delivered only where the grants allow."""
+        scope = {"node": "nodes:read", "message": "messages:read", "packet": "packets:read", "position": "positions:read", "tool": "radios:control", "alert": "alerts:raise"}.get(event)
+
+        def listener(radio_id, kind, data):
+            if kind != event:
+                return
+            if scope and not S.find(self._host.granted(self.id), scope + ("@" + radio_id if radio_id else "")):
+                return
+            if event != "position":
+                data = self._blur_event(radio_id, data)            # positions inside node and packet events follow positions:read
+            loop = self._host.providers.get("loop")
+            if loop is not None and loop.is_running():
+                loop.call_soon_threadsafe(fn, radio_id, data)     # listeners run on MeshFu's own loop, never a driver's thread
+            else:
+                fn(radio_id, data)
+
+        self._host.providers["listen"](listener)
+
+    def _blur_event(self, radio_id, data):
+        """A copy of an event with every position in it blurred to the plugin's positions:read grant, or taken out."""
+        if not isinstance(data, dict):
+            return data
+        pg = S.find(self._host.granted(self.id), "positions:read" + ("@" + radio_id if radio_id else ""))
+        bits = S.precision_bits(pg.params.get("precision", "exact")) if pg else None
+
+        def fix(d):
+            d = dict(d)
+            if "lat" in d or "lon" in d:
+                if bits is None:
+                    for k in ("lat", "lon", "alt", "pin_lat", "pin_lon"):
+                        d.pop(k, None)
+                else:
+                    d["lat"], d["lon"] = S.blur(d.get("lat"), d.get("lon"), bits)
+                    if bits == 0:
+                        d.pop("alt", None)
+            return d
+        out = fix(data)
+        if isinstance(out.get("facts"), list):
+            out["facts"] = [fix(f) for f in out["facts"] if isinstance(f, dict) and not (f.get("fact") == "position" and bits is None)]
+        return out
+
+    def audit(self, text, who=None):
+        """A line in MeshFu's audit log: by the person acting (who), through this plugin."""
+        self._host.store.audit("%s (%s)" % (who, self.id) if who else self.id, "plugin", str(text)[:500])
+
+    def options(self):
+        get = self._host.providers.get("options")
+        return get(self.id) if get else {}

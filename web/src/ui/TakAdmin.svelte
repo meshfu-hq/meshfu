@@ -130,7 +130,7 @@
                 <div class="grow small">
                   <div>Address: <strong translate="no">{joining.host}</strong>, port <strong>{joining.port}</strong></div>
                   <div>Password: <code translate="no">{joining.password}</code> <button class="mini" onclick={() => navigator.clipboard?.writeText(joining.password).then(() => say('Copied.'))}>Copy</button></div>
-                  <p class="soft">Use any Mumble app (Mumble on a computer, Mumla on Android, Mumble on iPhone): add a server with this address, port and password, or scan the code. Each person picks their own name.</p>
+                  <p class="soft">Use any Mumble app (Mumble on a computer, Mumla on Android, Mumble on iPhone): add a server with this address, port and password, or scan the code. Each user picks their own name.</p>
                   <details><summary>For the administrator</summary><div>The "SuperUser" password, for making channels and rules from a Mumble app: <code translate="no">{joining.superuser}</code></div></details>
                   <button class="mini" onclick={() => (joining = null)}>Hide</button>
                 </div>
@@ -199,7 +199,7 @@
                     <button class="mini danger" onclick={() => certDo(c.name, 'revoke')}>Revoke</button>{/if}</td></tr>
               {:else}<tr><td colspan="4" class="soft">{people ? 'No certificates yet.' : 'Loading…'}</td></tr>{/each}</tbody></table>
             <div class="row wrap small" style="margin-top:0.6em">
-              <input bind:value={certName} placeholder="Device or person name" maxlength="40" style="width:14em" aria-label="Certificate name" />
+              <input bind:value={certName} placeholder="Device or user name" maxlength="40" style="width:14em" aria-label="Certificate name" />
               {#if simple}<select bind:value={team} style="width:auto" aria-label="Team color">{#each TEAMS as tm}<option value={tm}>{tm}</option>{/each}</select>
                 <select bind:value={device} style="width:auto" aria-label="Device"><option value="mobile">Phone or tablet (ATAK, iTAK)</option><option value="wintak">WinTAK</option></select>
               {:else}<label class="row" style="margin:0"><input type="checkbox" bind:checked={certAdmin} style="width:auto" /> Administrator</label>{/if}

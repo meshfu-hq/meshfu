@@ -89,11 +89,32 @@ class Auth:
                         (_h(token), account_id, role, kind, who, now, now + seconds))
         return token
 
-    def login(self, name, password):
-        acc = self.store._one("SELECT * FROM accounts WHERE name=? AND disabled=0", ((name or "").strip(),))
+    FAILS, FAIL_WINDOW_S = 5, 600         # this many wrong passwords for one name within the window: refused for the window
+
+    def check(self, name, password, how="sign-in", exact=True):
+        """The account for a name and password, or AuthError. After FAILS wrong passwords for a name within ten minutes
+        every try for that name is refused for ten minutes, right password or not (on the page, over IRC, anywhere)."""
+        key = (name or "").strip().lower()
+        now = time.time()
+        fails = self.__dict__.setdefault("_fails", {})
+        recent = [t for t in fails.get(key, []) if now - t < self.FAIL_WINDOW_S]
+        if len(recent) >= self.FAILS:
+            fails[key] = recent
+            self.store.audit(name or "?", how + " refused (too many tries)")
+            raise AuthError("Too many wrong passwords for this name. Try again in ten minutes.")
+        sql = "SELECT * FROM accounts WHERE name=? AND disabled=0" if exact else "SELECT * FROM accounts WHERE lower(name)=lower(?) AND disabled=0"
+        acc = self.store._one(sql, ((name or "").strip(),))
         if not acc or not _check_pw(password or "", acc["pw"]):
-            self.store.audit(name or "?", "sign-in refused")
+            fails[key] = recent + [now]
+            if len(fails) > 10000:
+                fails.clear()
+            self.store.audit(name or "?", how + " refused")
             raise AuthError("Incorrect name or password.")
+        fails.pop(key, None)
+        return acc
+
+    def login(self, name, password):
+        acc = self.check(name, password)
         return self._session(acc["id"], acc["role"], "password", acc["name"], SESSION_S)
 
     def logout(self, token):

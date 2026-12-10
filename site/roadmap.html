@@ -44,7 +44,7 @@
       <div>
         <span class="status">Roadmap</span>
         <h1>Where MeshFu <em>is going</em></h1>
-        <p>Plans change with what people need. Suggest something with Suggest a feature in MeshFu, or <a href="https://github.com/arugulax/meshfu/issues/new?template=feature_request.yml" style="color:#6cb6ff">open an issue</a>.</p>
+        <p>Plans change with what people need. Suggest something with Suggest a feature in MeshFu, or <a href="https://github.com/meshfu-hq/meshfu/issues/new?template=feature_request.yml" style="color:#6cb6ff">open an issue</a>.</p>
       </div>
     </div>
   </div>
@@ -79,9 +79,23 @@
   </div>
 </section>
 
-<section id="one">
+<section id="next">
   <div class="wrap">
     <div class="kicker">Next</div>
+    <h2>0.99: the plugin system, restructured</h2>
+    <p class="lede">MeshFu 0.99 restructures the plugin system to slim down the release size. Every feature beyond the core, every kind of radio included, becomes a plugin, so an install carries only what its people use.</p>
+    <div class="cols">
+      <div><h3>Lite and Super</h3><p>MeshFu Lite ships with the core and the Meshtastic and MeshCore radio plugins; MeshFu Super is exactly the same program with every official plugin. Loom Lite and Loom Super the same way.</p></div>
+      <div><h3>Permissions you grant</h3><p>Plugins get only what an administrator grants, shown before each is added. Official plugins run inside MeshFu, others in their own locked-down process, or every one separately in high-security mode.</p></div>
+      <div><h3>Docker and offline</h3><p>Images on GitHub and Docker Hub for x86-64 and 64-bit ARM, and files for completely offline installs.</p></div>
+      <div><h3>Handheld radios, like CHIRP</h3><p>The Handheld radios plugin redone to look, feel and behave like the CHIRP program its users know.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="one">
+  <div class="wrap">
+    <div class="kicker">Then</div>
     <h2>1.0</h2>
     <div class="plain">
       <p>Finish the checks with other Reticulum apps: voice calls with Columba on a real phone, MeshChatX's side of a call, address cards and paper messages with Sideband, and setting up an RNode on a real board.</p>
@@ -91,7 +105,7 @@
       <p>The Voice and Library add-ons available inside MeshFu's container, not only beside a Loom run on its own.</p>
       <p>Fix the bugs people report from 0.98.</p>
       <p>Publish Loom and its add-ons on PyPI, so <code>pip install meshfu-loom</code> works.</p>
-      <p>The full Reticulum plan is in the repository: <a href="https://github.com/arugulax/meshfu/blob/main/docs/RETICULUM-PLAN.md">docs/RETICULUM-PLAN.md</a>.</p>
+      <p>The full Reticulum plan is in the repository: <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/RETICULUM-PLAN.md">docs/RETICULUM-PLAN.md</a>.</p>
     </div>
   </div>
 </section>
@@ -240,7 +254,7 @@
       <div><h3>Nothing by default</h3><p>An app gets only what it was granted, shown before it is switched on, as a phone shows an app's permissions. An update that asks for more waits until an administrator agrees.</p></div>
       <div><h3>A clear screen before adding one</h3><p>What it will have access to; what it needs to work at all and what is optional (each optional permission can be declined, and the plugin then works without the parts that use it); who wrote it, its license and version, and a link to the official page of the project it comes from.</p></div>
       <div><h3>Approved, but from a third party</h3><p>Approved plugins from other developers show a notice before they are added: the MeshFu project has checked this version, but it is written and maintained by a third party. With it, a standard warning: a plugin runs code on this server, so grant only what it needs, keep it up to date, and switch it off if it behaves unexpectedly. Unchecked third-party plugins show a stronger warning.</p></div>
-      <div><h3>Administrators only, version 2 for others</h3><p>Only administrators add plugins and apps. The broad permissions of interface version 1 stay for official plugins only; third-party plugins must be written for version 2, and those written for version 1 stop running when version 2 arrives. The design: <a href="https://github.com/arugulax/meshfu/blob/main/docs/API-PLAN.md">docs/API-PLAN.md</a>.</p></div>
+      <div><h3>Administrators only, version 2 for others</h3><p>Only administrators add plugins and apps. The broad permissions of interface version 1 stay for official plugins only; third-party plugins must be written for version 2, and those written for version 1 stop running when version 2 arrives. The design: <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/API-PLAN.md">docs/API-PLAN.md</a>.</p></div>
       <div><h3>Fine-grained grants</h3><p>Read or send, and for which radios, networks, channels, rooms and contacts; positions and how precise; contacts and history; files and folders; the map; which internet addresses; radio settings; Loom's settings. Administrator rights are never granted to an app.</p></div>
       <div><h3>Its own key</h3><p>Each app has its own key, limited to what it was granted and revocable at any time. Apps never see MeshFu's or Loom's own keys, other apps' keys, passwords or encryption keys: MeshFu passes calls on for them.</p></div>
       <div><h3>Kept apart</h3><p>Each app runs as its own program, with only the network access and folders it was granted, and limits on processor, memory and sending, so one cannot crowd out the radio channel or the server.</p></div>
@@ -302,7 +316,7 @@
 
 <footer>
   <div class="wrap">
-    <p><strong>MeshFu</strong> · <a href="./">Home</a> · <a href="faq.html">FAQ</a> · <a href="licenses.html">Licenses and notices</a> · <a href="https://github.com/arugulax/meshfu/issues/new?template=feature_request.yml">Suggest a feature</a></p>
+    <p><strong>MeshFu</strong> · <a href="./">Home</a> · <a href="faq.html">FAQ</a> · <a href="licenses.html">Licenses and notices</a> · <a href="https://github.com/meshfu-hq/meshfu/issues/new?template=feature_request.yml">Suggest a feature</a></p>
     <p>MeshFu is an independent project. It is not affiliated with the makers of the programs named on this page.</p>
     <p>This site sets no cookies of its own. The Ko-fi button is loaded from ko-fi.com.</p>
   </div>

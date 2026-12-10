@@ -20,8 +20,9 @@ def client(tmp_path):
         lib = c.app.state.provision.library
         lib.add("Team", KEY)
         lib.add("Ops", base64.b64encode(bytes(16)).decode())
-        os.makedirs(c.app.state.maps.cfg.export_dir, exist_ok=True)
-        open(os.path.join(c.app.state.maps.cfg.export_dir, "valley.mbtiles"), "wb").write(b"map data")
+        exports = os.path.join(c.app.state.store_dir, "plugin-data", "plan", "exports")      # the Plan and print plugin's exports
+        os.makedirs(exports, exist_ok=True)
+        open(os.path.join(exports, "valley.mbtiles"), "wb").write(b"map data")
         yield c
 
 

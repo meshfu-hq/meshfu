@@ -20,7 +20,7 @@
 <meta name="twitter:description" content="A complete Reticulum node with messaging, mailboxes, pages and plugins, set up from a web page. Inside MeshFu or on its own.">
 <meta name="twitter:image" content="https://meshfu.com/img/og-meshfu.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "MeshFu Loom", "softwareVersion": "0.98", "applicationCategory": "CommunicationApplication", "operatingSystem": "Linux, macOS, Windows (Python)", "description": "A complete Reticulum node with LXMF messaging, set up from a web page instead of a config file. Runs on its own or inside MeshFu.", "url": "https://meshfu.com/loom.html", "license": "https://opensource.org/license/mit", "isAccessibleForFree": true, "codeRepository": "https://github.com/arugulax/meshfu-loom", "isPartOf": {"@type": "WebSite", "name": "MeshFu", "url": "https://meshfu.com/"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "MeshFu Loom", "softwareVersion": "0.98", "applicationCategory": "CommunicationApplication", "operatingSystem": "Linux, macOS, Windows (Python)", "description": "A complete Reticulum node with LXMF messaging, set up from a web page instead of a config file. Runs on its own or inside MeshFu.", "url": "https://meshfu.com/loom.html", "license": "https://opensource.org/license/mit", "isAccessibleForFree": true, "codeRepository": "https://github.com/meshfu-hq/meshfu-loom", "isPartOf": {"@type": "WebSite", "name": "MeshFu", "url": "https://meshfu.com/"}}</script>
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
 <script src="theme.js"></script>
 <link rel="stylesheet" href="style.css">
@@ -49,7 +49,7 @@
         <p>Reticulum is a mesh network that works over almost anything: LoRa radios, the local network, the internet, packet radio. Loom gives it messages, mailboxes, pages and plugins, and works with the apps people already use on it, such as Sideband, MeshChat, Columba and Nomad Network.</p>
         <div class="cta">
           <a class="btn go" href="#run">Run it</a>
-          <a class="btn" href="https://github.com/arugulax/meshfu-loom">Source on GitHub</a>
+          <a class="btn" href="https://github.com/meshfu-hq/meshfu-loom">Source on GitHub</a>
         </div>
       </div>
     </div>
@@ -112,8 +112,8 @@
     <h2>Voice and libraries, installed separately</h2>
     <p class="lede">Two add-ons live in their own repositories, because the libraries they need come with licenses that Loom itself does not have.</p>
     <div class="cols">
-      <div><h3>Voice</h3><p>Calls with Sideband and other Reticulum phones, push to talk, voice rooms (like a radio net), voicemail, and hosting your own voice room server. The browser is the microphone and speaker. It needs LXST, Reticulum's voice library, which you install yourself: its license forbids commercial use and changed copies, so it is never bundled. MIT license. <a href="https://github.com/arugulax/meshfu-loom-voice">meshfu-loom-voice</a></p></div>
-      <div><h3>Library</h3><p>Serves ZIM archives (Wikipedia, dictionaries, medical and how-to references from the Kiwix library) as pages anyone on the mesh can read and search, with no internet. It uses libzim, which is GPL, so this add-on is GPL too. <a href="https://github.com/arugulax/meshfu-loom-library">meshfu-loom-library</a></p></div>
+      <div><h3>Voice</h3><p>Calls with Sideband and other Reticulum phones, push to talk, voice rooms (like a radio net), voicemail, and hosting your own voice room server. The browser is the microphone and speaker. It needs LXST, Reticulum's voice library, which you install yourself: its license forbids commercial use and changed copies, so it is never bundled. MIT license. <a href="https://github.com/meshfu-hq/meshfu-loom-voice">meshfu-loom-voice</a></p></div>
+      <div><h3>Library</h3><p>Serves ZIM archives (Wikipedia, dictionaries, medical and how-to references from the Kiwix library) as pages anyone on the mesh can read and search, with no internet. It uses libzim, which is GPL, so this add-on is GPL too. <a href="https://github.com/meshfu-hq/meshfu-loom-library">meshfu-loom-library</a></p></div>
     </div>
     <p class="note"><strong>Voice needs a fast link.</strong> Calls work over the internet, the local network and fast radios. A typical LoRa setting is far too slow: a call rings but does not hold.</p>
   </div>
@@ -125,13 +125,13 @@
     <h2>Inside MeshFu, or on its own</h2>
     <p class="lede">In MeshFu, nothing needs installing: switch Reticulum on, add a Reticulum radio, and MeshFu starts a Loom for it. Administrators reach that Loom's own page from the radio. To run Loom by itself, you need Python 3.10 or newer.</p>
 <pre><span class="c"># Loom on its own (not on PyPI yet; this installs the release from GitHub)</span>
-pip install https://github.com/arugulax/meshfu-loom/releases/download/v0.98.0/meshfu_loom-0.98.0-py3-none-any.whl
+pip install https://github.com/meshfu-hq/meshfu-loom/releases/download/v0.98.0/meshfu_loom-0.98.0-py3-none-any.whl
 meshfu-loom serve      <span class="c"># the page is at http://127.0.0.1:8740/</span>
 meshfu-loom token      <span class="c"># the password the page asks for</span>
 
 <span class="c"># the add-ons, if you want them, then switch them on in Loom's settings</span>
-pip install lxst https://github.com/arugulax/meshfu-loom-voice/releases/download/v0.98.0/meshfu_loom_voice-0.98.0-py3-none-any.whl
-pip install https://github.com/arugulax/meshfu-loom-library/releases/download/v0.98.0/meshfu_loom_library-0.98.0-py3-none-any.whl</pre>
+pip install lxst https://github.com/meshfu-hq/meshfu-loom-voice/releases/download/v0.98.0/meshfu_loom_voice-0.98.0-py3-none-any.whl
+pip install https://github.com/meshfu-hq/meshfu-loom-library/releases/download/v0.98.0/meshfu_loom_library-0.98.0-py3-none-any.whl</pre>
     <div class="cols">
       <div><h3>The public network</h3><p>On first start, a new node joins the public Reticulum network through two community hubs, and finds nodes on your local network. The page says so, with one switch to stay off the public network. Your node's name stays empty until you set one.</p></div>
       <div><h3>From other computers</h3><p>The page answers only on the machine itself at first. To open it from elsewhere, run it with https (<code>--host 0.0.0.0 --cert ... --key ...</code>) or behind a web server that adds https.</p></div>
@@ -147,7 +147,7 @@ pip install https://github.com/arugulax/meshfu-loom-library/releases/download/v0
     <div class="plain">
       <p>Most features work; some bugs remain in less common setups. Loom has exchanged messages, files, pictures, replies and reactions with Sideband and Reticulum MeshChat, left messages in mailboxes for them, and held voice calls with Sideband in both directions.</p>
       <p>Not checked yet: voice calls with Columba (it needs a real phone), MeshChatX's side of a call, address cards and paper messages with Sideband, and setting up an RNode on a real board. Voice notes recorded in some browsers cannot yet be played by other apps. What comes next is on the <a href="roadmap.html">roadmap</a>.</p>
-      <p>The source is at <a href="https://github.com/arugulax/meshfu-loom">github.com/arugulax/meshfu-loom</a>. Loom started from the code of MeshChatX, and the repository credits it.</p>
+      <p>The source is at <a href="https://github.com/meshfu-hq/meshfu-loom">github.com/meshfu-hq/meshfu-loom</a>. Loom started from the code of MeshChatX, and the repository credits it.</p>
     </div>
   </div>
 </section>
@@ -155,7 +155,7 @@ pip install https://github.com/arugulax/meshfu-loom-library/releases/download/v0
 
 <footer>
   <div class="wrap">
-    <p><strong>MeshFu</strong> · <a href="./">Home</a> · <a href="faq.html">FAQ</a> · <a href="licenses.html">Licenses and notices</a> · <a href="https://github.com/arugulax/meshfu/issues/new?template=feature_request.yml">Suggest a feature</a></p>
+    <p><strong>MeshFu</strong> · <a href="./">Home</a> · <a href="faq.html">FAQ</a> · <a href="licenses.html">Licenses and notices</a> · <a href="https://github.com/meshfu-hq/meshfu/issues/new?template=feature_request.yml">Suggest a feature</a></p>
     <p>MeshFu Loom is an independent project. It is not affiliated with the Reticulum project or the makers of Sideband, MeshChat, MeshChatX, Columba, Nomad Network or Partyline.</p>
     <p>This site sets no cookies of its own. The Ko-fi button is loaded from ko-fi.com.</p>
   </div>

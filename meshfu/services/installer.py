@@ -213,8 +213,9 @@ def memory_gb():
 
 
 class Installer:
-    def __init__(self, store, takadmin, data_dir, is_dark=lambda: False, enable=lambda plugin: None, facts=None, data_host="", local_host="127.0.0.1"):
+    def __init__(self, store, takadmin, data_dir, is_dark=lambda: False, enable=lambda plugin: None, facts=None, data_host="", local_host="127.0.0.1", packs=None):
         self.store, self.takadmin, self.data_dir, self.is_dark, self.enable, self._facts = store, takadmin, data_dir, is_dark, enable, facts
+        self.packs = packs                          # data packs: images and the project archive, for an install without internet
         # where the data folder is as the container tool sees it: the same path outside a container, the named one inside
         self.local = local_host or "127.0.0.1"      # not 127.0.0.1 only in a container that does not share the machine's network
         self._data_host = data_host or ("" if os.path.exists("/.dockerenv") else os.path.abspath(data_dir))
@@ -471,10 +472,15 @@ class Installer:
         try:
             first = not os.path.isfile(os.path.join(mine, "docker-compose.yml"))
             if first:
-                self._step("Downloading the OpenTAKServer container project")
-                req = urllib.request.Request(OTS["repo"], headers={"User-Agent": "MeshFu"})
-                with urllib.request.urlopen(req, timeout=120) as r:
-                    blob = r.read(50 * 1024 ** 2)
+                kept = self.packs.kept("opentakserver-project.tar.gz") if self.packs else None
+                if kept:                            # from an images data pack: no internet needed
+                    self._step("Unpacking the OpenTAKServer container project (from a data pack)")
+                    blob = open(kept, "rb").read()
+                else:
+                    self._step("Downloading the OpenTAKServer container project")
+                    req = urllib.request.Request(OTS["repo"], headers={"User-Agent": "MeshFu"})
+                    with urllib.request.urlopen(req, timeout=120) as r:
+                        blob = r.read(50 * 1024 ** 2)
                 os.makedirs(mine, exist_ok=True)
                 with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tar:
                     for m in tar.getmembers():
@@ -492,12 +498,15 @@ class Installer:
                 write("ots_config.env", "# written by MeshFu's TAK installer (meshfu)\nSQLALCHEMY_DATABASE_URI=postgresql+psycopg://ots:%s@ots-db/ots\nOTS_FQDN=_\nOTS_RABBITMQ_SERVER_ADDRESS=rabbitmq\n"
                       "OTS_LISTENER_ADDRESS=0.0.0.0\nOTS_MEDIAMTX_API_ADDRESS=http://mediamtx:9997\nPOSTGRES_PASSWORD=%s\nPOSTGRES_USER=ots\nPOSTGRES_DB=ots\nPGUSER=ots\n" % (pw, pw), 0o600)
             self._step("Fetching the tools and preparing the folders")
-            d("pull", OTS["compose_image"], timeout=600)
+            have = lambda image: bool(d("image", "inspect", "--format", "{{.Id}}", image, timeout=60, check=False).strip())
+            if not have(OTS["compose_image"]):          # an images data pack may already have it
+                d("pull", OTS["compose_image"], timeout=600)
             if first:                               # the server's programs run as their own user and write here; the database folder is left to the database
                 d("run", "--rm", "-v", "%s:/w" % theirs, "--entrypoint", "sh", OTS["compose_image"], "-c",
                   "mkdir -p /w/ots/logs /w/ots/ca /w/ots/uploads && for f in /w/ots/*; do [ \"$f\" = /w/ots/pgdata ] || chown -R 1000:%d \"$f\"; done; chown 1000:%d /w/ots" % (OTS["uid"], OTS["uid"]), timeout=300)
             self._step("Building and starting OpenTAKServer %s (this is the long step: ten minutes or more the first time)" % OTS["version"])
-            self._compose(theirs, "up", "-d", "--build", timeout=3000)
+            built = have("meshfu/opentakserver:%s" % OTS["version"])          # from an images data pack: not built again
+            self._compose(theirs, "up", "-d", *([] if built else ["--build"]), timeout=3000)
             self._step("Waiting for it to answer")
             deadline, up = time.time() + 420, False
             while time.time() < deadline and not up:

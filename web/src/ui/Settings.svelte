@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { slots } from '../lib/pluginsdk.svelte'
   import { EVENTS, TONES, LIBRARY, soundOf, play, importSound, resetSound } from '../lib/sounds.svelte'
   // Settings: everything personal in one place. Most of it is stored in this browser; quick responses are stored
   // with the account so they follow the person to any device.
@@ -13,7 +14,10 @@
 
   let { items }: { items: [string, string, string][] } = $props()
   const BASE: [string, string][] = [['general', 'Appearance and units'], ['location', 'Location'], ['sharing', 'Position sharing'], ['quick', 'Quick responses'], ['radios', 'Radios'], ['alerts', 'Notifications']]
-  const TABS = $derived<[string, string][]>(app.me.role === 'admin' ? [...BASE, ['server', 'Server'], ['upkeep', 'Upkeep and alerts'], ['data', 'Data'], ['about', 'About']] : [...BASE, ['about', 'About']])
+  const PLUG: [string, string][] = $derived(Object.keys(slots.sections).length ? [['plugins', 'Plugins']] : [])
+  const TABS = $derived<[string, string][]>(app.me.role === 'admin' ? [...BASE, ...PLUG, ['server', 'Server'], ['upkeep', 'Upkeep and alerts'], ['data', 'Data'], ['about', 'About']] : [...BASE, ...PLUG, ['about', 'About']])
+  // a plugin's settings section mounts into its own element (lib/pluginsdk.svelte.ts)
+  function section(el: HTMLElement, sec: any) { let done: any; try { done = sec.mount?.(el) } catch (e) { el.textContent = 'This section could not be shown.' } return { destroy() { try { done?.() } catch {} } } }
   let draft = $state(''), editing = $state(-1), editText = $state('')
   const can = $derived(app.me.role !== 'viewer')
   const saveMine = async (list: string[]) => { const out = await attempt(() => api('/api/macros/mine', 'PUT', { macros: list })); if (out) app.myMacros = out }
@@ -54,7 +58,7 @@
   {#if app.settingsTab === 'quick'}
     <div class="page">
       <h2>Quick responses</h2>
-      <p class="small soft">Ready-made messages shown above the message box in every chat. Yours are stored with your account and follow you to any device. Shared ones are shown to everyone.</p>
+      <p class="small soft">Ready-made messages shown above the message box in every chat. Yours are saved to your account and follow you to any device. Shared ones are shown to every user.</p>
       <div class="card">
         <h3>My quick responses ({app.myMacros.length} of 30)</h3>
         {#each app.myMacros as m, i (i + m)}
@@ -77,7 +81,7 @@
         <p class="small soft"><strong>Fields:</strong> text in braces is filled in when you insert the response. From the message you are replying to (or the last one received): <code>{'{node}'}</code>, <code>{'{hops}'}</code>, <code>{'{snr}'}</code>, <code>{'{rssi}'}</code>. From this server: <code>{'{town}'}</code> (nearest place), <code>{'{coords}'}</code>, <code>{'{time}'}</code>, <code>{'{date}'}</code>, <code>{'{me}'}</code>. Example: <code>{'{node} received, {hops}, in {town}'}</code>. Angle brackets work too.</p>
       </div>
       <div class="card">
-        <h3>Shared with everyone ({app.macros.length} of 12)</h3>
+        <h3>Shared with every user ({app.macros.length} of 12)</h3>
         {#each app.macros as m, i (i + m)}
           <div class="row line"><span class="grow">{m}</span>
             {#if can}<button onclick={() => saveShared(move(app.macros, i, -1))} disabled={i === 0} aria-label="Move up">↑</button><button onclick={() => saveShared(move(app.macros, i, 1))} disabled={i === app.macros.length - 1} aria-label="Move down">↓</button>
@@ -89,7 +93,7 @@
   {:else if app.settingsTab === 'location'}
     <div class="page">
       <h2>Location</h2>
-      <p class="small soft">Where this server (the home base) is. Distances, the default map view, wardriving and guidance all use it.</p>
+      <p class="small soft">Where this server (the home base) is. Used for distances, the default map view, wardriving and directions.</p>
       <div class="card">
         <h3>Current position</h3>
         {#if fix}<p><strong>{fix.lat.toFixed(5)}, {fix.lon.toFixed(5)}</strong> <span class="small soft">· source: {SRC[fix.source] || fix.source}</span></p>
@@ -102,7 +106,7 @@
           {#if admin}<button class="primary" onclick={() => fromDevice(false)} disabled={locating}>{locating ? 'Locating…' : 'Set the home base here, once'}</button>{/if}
           {#if can}{#if keep}<button onclick={stopSharing}>Stop sharing</button>{:else}<button onclick={() => fromDevice(true)}>Keep sharing while this page is open</button>{/if}{/if}
         </div>
-        <p class="small soft">"Once" stores the position as the home base. "Keep sharing" follows this device as it moves, for a server that travels with you; it is used while it is fresh and has priority over the stored position.</p>
+        <p class="small soft">"Once" saves this position as the home base. "Keep sharing" follows this device as it moves, for a server that travels with you; while recent, it takes priority over the saved position.</p>
       </div>
       {#if admin}
         <form class="card" onsubmit={setManual}>
@@ -112,7 +116,7 @@
         </form>
         <div class="card">
           <h3>On the map</h3>
-          <p class="small soft">Opens the map; click (or tap) the spot to plant the home base flag there.</p>
+          <p class="small soft">Opens the map: click or tap a spot to place the home base there.</p>
           <button class="primary" onclick={() => { app.placing = true; app.tab = 'map' }}>🚩 Set on the map</button>
         </div>
       {:else}<p class="small soft">An administrator can set the home base manually or on the map.</p>{/if}
@@ -126,12 +130,16 @@
       </div>
       <div class="card">
         <h3>Receivers and other sources</h3>
-        <p class="small soft">GPS receivers, NMEA devices, a cellular modem and a radio's own GPS are configured in the server location panel.</p>
+        <p class="small soft">GPS receivers, NMEA devices, cellular modems and a radio's own GPS are set up in the server location panel.</p>
         <button onclick={() => (app.showLocation = true)}>Open position sources…</button>
       </div>
     </div>
   {:else if app.settingsTab === 'sharing'}
     <Sharing />
+  {:else if app.settingsTab === 'plugins'}
+    {#each Object.values(slots.sections) as sec (sec.plugin + sec.id)}
+      <div class="card"><h3>{sec.title}</h3><p class="small soft">From the {sec.plugin} plugin.</p><div use:section={sec}></div></div>
+    {/each}
   {:else if app.settingsTab === 'about'}
     <About />
   {:else if app.me.role === 'admin' && (app.settingsTab === 'server' || app.settingsTab === 'upkeep' || app.settingsTab === 'data')}
@@ -139,7 +147,7 @@
   {:else if app.settingsTab === 'radios'}
     <div class="page">
       <h2>Radios on this device</h2>
-      <p class="small soft">Hide a radio to remove its nodes, chats and packets from view on this device. It stays connected and keeps receiving; other people still see it.</p>
+      <p class="small soft">Hide a radio to remove its nodes, chats and packets from this device's view. It stays connected and keeps receiving, and other users still see it.</p>
       <div class="card">
         {#each app.radios as r (r.id)}
           <label class="row line pick"><input type="checkbox" checked={!prefs.hiddenRadios.includes(r.id)} onchange={(e) => showRadio(r.id, e.currentTarget.checked)} />
@@ -180,7 +188,7 @@
                 <button class="mini" onclick={() => resetSound(id)}>Reset</button></td></tr>
           {/each}
         </tbody></table>
-        <label for="sb">Battery-low alert for our own, team and tracked nodes, at or below</label>
+        <label for="sb">Battery-low alert for personal, team and tracked nodes, at or below</label>
         <select id="sb" bind:value={prefs.batteryLow} style="width:auto"><option value={0}>Never</option>{#each [10, 15, 20, 25, 30, 40] as n}<option value={n}>{n}%</option>{/each}</select>
       </div>
     </div>

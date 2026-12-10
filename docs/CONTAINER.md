@@ -19,9 +19,22 @@ of its own, so there the script writes a compose file without the host's network
 MQTT and the TAK installer work; USB radios need `usbipd` to be attached to WSL first; Bluetooth radios do not work.
 **The Windows path is written from Docker's documented behavior and has not been run on a Windows machine.**
 
+## Images: Lite and Super
+
+MeshFu Lite is MeshFu with the Meshtastic and MeshCore radio plugins; MeshFu Super adds every official plugin (the
+Super pack). They are the same MeshFu, with a different number of plugins:
+
+    ghcr.io/meshfu-hq/meshfu:0.99          Lite          (also on Docker Hub as arugulax/meshfu)
+    ghcr.io/meshfu-hq/meshfu:0.99-super    Super
+
+for x86-64 and arm64. A Lite install takes more plugins later, one at a time or as the Super pack, under Plugins.
+
 ## By hand
 
-    docker build -t meshfu .
+The image is built with the plugin files made by the meshfu-plugins repository's release tool (tools/release.py):
+
+    docker build --build-context plugins=../meshfu-plugins/dist -t meshfu .                          # Lite
+    docker build --build-context plugins=../meshfu-plugins/dist --build-arg VARIANT=super -t meshfu .  # Super
     docker compose up -d            # with compose.yaml from this repository, edited for the machine
 
 or without Compose:
@@ -32,18 +45,24 @@ Open `https://<this machine>:8200/` and make the first administrator. A command 
 
     docker exec -it meshfu meshfu break-glass
     docker exec -it meshfu meshfu places fetch us
+    docker exec -it meshfu meshfu plugins install /data/meshfu-super-pack-<date>-x86_64.tar
 
-## The usual way: privileged, and portable
+## Standard and Full
 
-`compose.yaml` (and the one `install.sh` writes on Linux) runs MeshFu as a privileged container on the host's network, with the machine's devices, its message
-bus and the Docker socket handed in. Nothing in the file is particular to one machine. Everything MeshFu keeps is in
-`data/`, and so is the data of a TAK server installed with the TAK installer (`data/tak/`). **To move to another
-machine: stop it, copy the folder holding `compose.yaml` and `data/`, and run `docker compose up -d` there.** Images are
-fetched or built again on the new machine; the data comes with the folder.
+`compose.yaml` (and the one `install.sh` writes on Linux) is the **Standard** setup: on the host's network, not
+privileged, with no Docker socket. MeshFu gets USB serial radios (also ones plugged in later: the device rules allow
+serial adapters and nothing else), Bluetooth and SMS through the machine's message bus, and nothing more of the machine.
 
-A privileged container with the Docker socket has full control of the machine. Use it where MeshFu's administrators
-are people you would give that to. The table below is for a machine where that is not wanted: give the container only
-what the features you use need, and run it as the unprivileged user the image defaults to.
+The **Full** setup adds what the TAK installer and the TAK, voice and video server management need: a privileged
+container with the Docker socket, which is the same as full control of the machine. Use it where MeshFu's
+administrators are people you would give that to:
+
+    docker compose -f compose.yaml -f compose.full.yaml up -d        # or: ./install.sh --full
+
+Nothing in either file is particular to one machine. Everything MeshFu keeps is in `data/`, and so is the data of a
+TAK server installed with the TAK installer (`data/tak/`). **To move to another machine: stop it, copy the folder
+holding the compose files and `data/`, and start it there the same way.** Images are fetched or built again on the
+new machine; the data comes with the folder.
 
 What does not move with the folder: a TAK server that was installed by hand outside MeshFu, the map tile server, the
 route engine and the print worker (each is another service with its own data), and a radio's own settings.
@@ -62,10 +81,11 @@ route engine and the print worker (each is another service with its own data), a
 
 ## What is in the image
 
-The server with the optional parts for Meshtastic, MeshCore, MQTT, Bluetooth, Reticulum, AIS, pictures, time zones,
-map files, games and notifications. The translation engine is large and left out; build with
-`--build-arg EXTRAS=...,translate` to include it. The route planner's page (BRouter-Web) is not in the image: put a
-build of it in `data/planner/site` (see `meshfu/services/planner.py`).
+The server with its own optional parts (Bluetooth, pictures, time zones, map files) and its plugins in /app/plugins:
+the Meshtastic and MeshCore radio plugins in Lite, every official plugin in Super. Each plugin brings what it needs
+(the radio libraries, the translation engine...) in its own folder. Plugins added later are kept in data/plugins.
+The route planner's page (BRouter-Web) is not in the image: put a build of it in the Plan and print plugin's folder,
+`data/plugin-data/plan/site`.
 
 The container runs as a user without privileges (number 1000). The data folder must be writable by that user:
 `chown -R 1000:1000 data`.

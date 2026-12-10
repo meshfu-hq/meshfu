@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "meshfu"
 description = "Web-native client for Meshtastic and MeshCore radios "
-version = "0.98.0"
+version = "0.99.0"
 requires-python = ">=3.11"
 license = "GPL-3.0-only"
 license-files = ["LICENSE", "LICENSE-EXCEPTION"]
@@ -15,19 +15,17 @@ dependencies = ["fastapi>=0.115", "uvicorn[standard]>=0.30", "qrcode>=7", "crypt
 dev = ["pytest>=8", "httpx>=0.27"]
 meshtastic = ["meshtastic>=2.7"]
 mqtt = ["meshtastic>=2.7", "paho-mqtt>=1.6"]
-meshcore = ["meshcore>=2.3"]
+meshcore = ["meshcore>=2.3.22"]
 bluetooth = ["bleak>=0.22", "dbus-fast>=2"]
 # MeshFu Loom, from its release on GitHub until it is on PyPI
-reticulum = ["meshfu-loom @ https://github.com/arugulax/meshfu-loom/releases/download/v0.98.0/meshfu_loom-0.98.0-py3-none-any.whl"]
+reticulum = ["meshfu-loom @ https://github.com/meshfu-hq/meshfu-loom/releases/download/v0.98.0/meshfu_loom-0.98.0-py3-none-any.whl"]
 ais = ["pyais>=2.6"]
 pictures = ["pillow>=10"]
 timezone = ["timezonefinder>=6"]
 translate = ["ctranslate2>=4", "sentencepiece>=0.2", "py3langid>=0.3"]
-maps = ["pmtiles>=3", "rio-tiler>=7", "fiona>=1.10"]
+maps = ["pmtiles>=3"]                      # GeoTIFF and files of shapes: the Map files plugin
 games = ["chess>=1.10"]
 notify = ["apprise>=1.8"]
-# CHIRP, pinned to a commit of its official repository (it is not on PyPI; the PyPI package named "chirp" is something else)
-handhelds = ["chirp @ https://github.com/kk7ds/chirp/archive/6d04bd6e67feb454bb1d8abeaa780889a6aed8dd.tar.gz#sha256=759d4fa201e21df828925cc8daf3fecd2ec712377c646f3ffc6398b4e259b477"]
 
 [project.scripts]
 meshfu = "meshfu.__main__:main"
@@ -36,7 +34,7 @@ meshfu = "meshfu.__main__:main"
 include = ["meshfu*"]
 
 [tool.setuptools.package-data]
-meshfu = ["static/*", "static/assets/*", "static/sounds/*", "mecp_en.json", "plugins/*.html", "handhelds_samples/*", "handhelds_pin.json", "lang/*.json", "page_licenses.json", "LICENSE", "LICENSE-EXCEPTION"]
+meshfu = ["static/*", "static/assets/*", "static/sounds/*", "static/glyphs/*", "static/glyphs/*/*", "mecp_en.json", "plugins/*.html", "lang/*.json", "page_licenses.json", "LICENSE", "LICENSE-EXCEPTION", "plugin_host/keys/*.pub"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

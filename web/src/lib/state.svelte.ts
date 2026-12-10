@@ -3,6 +3,14 @@ import { api, live, type LiveEvent } from './api'
 import { loadLanguages, t as say_ } from './i18n.svelte'
 import { play } from './sounds.svelte'
 import { dateText, timeText, prefs } from './prefs.svelte'
+import { cleanTheme, offered } from './themes.svelte'
+
+/** The themes the server offers, and its default theme for a device that has not picked one. */
+function serverThemes(p: any) {
+  offered.themes = (p?.themes || []).map((t: any) => cleanTheme(t)).filter(Boolean)
+  offered.dflt = p?.default_theme || ''
+  if (!prefs.themeChosen && offered.dflt && prefs.theme !== offered.dflt) prefs.theme = offered.dflt
+}
 import { untrack } from 'svelte'
 
 export type Conv = { radio: string; channel: number | null; peer: string | null }
@@ -21,17 +29,14 @@ export const app = $state({
   plugins: [] as any[],
   overlays: {} as Record<string, any>,       // shapes plugins asked to have drawn on the map, by plugin
   spot: null as null | { lat: number; lon: number; name: string; n: number },   // a place to show on the map
-  weather: null as any,
-  tr: {} as Record<number, any>,             // translations of messages, by message id (kept for this visit)
   stale: false,                              // the server now serves a newer page than the one that is open
   drawings: { type: 'FeatureCollection', features: [], kinds: {} } as any,   // boundaries and marks people drew on the map
   mecpFor: '' as string,                     // 'radio|channel': open the emergency report composer for this channel
   placing: false,                            // the map is waiting for a click that sets the home base
-  navTarget: null as null | { lon: number; lat: number; name: string; from?: { lon: number; lat: number; name: string } },   // "Route to here": picked up by the planner
   dark: { on: false, report: [] as string[], by: '', busy: false } as any,   // go dark: no radio, no outside request
   chips: JSON.parse(localStorage.getItem('meshfu-chips') || '{}') as Record<string, { plugin: string; label: string; since?: number; until?: number; text?: string; ring?: boolean }>,
   layers: [] as any[],                       // map layers on offer (base maps and overlays)
-  mapView: null as null | { bounds: number[]; zoom: number },   // what the main map shows now
+  mapView: null as null | { bounds: number[]; zoom: number; center?: number[]; bearing?: number; pitch?: number },   // what the main map shows now (and where it opens again)
   call: null as null | { radio: string; status: string; peer?: string | null; name?: string | null; profile?: string | null; muted?: boolean; text?: string },   // a Reticulum call (Voice plugin)
   prefs: null as any,                        // choices for the whole server (the color of our own nodes)
   location: null as any,
@@ -41,8 +46,7 @@ export const app = $state({
   alerts: (localStorage.getItem('meshfu-alerts') || 'private') as 'off' | 'private' | 'all',
   packets: [] as any[],
   tak: null as any,
-  boardTick: 0,                                   // goes up when a bulletin is posted or removed, on the page or over the mesh
-  gamesTick: 0,                               // goes up when a game changed
+  layersOpen: false,                          // a plugin asked for the map's layer panel to open                                   // goes up when a bulletin is posted or removed, on the page or over the mesh
   pairing: null as any,
   scheduled: [] as any[],
   waypoints: [] as any[],
@@ -68,12 +72,41 @@ export function radioColor(id: string): string {
   return app.radios[i]?.color || PALETTE[(i < 0 ? 0 : i) % PALETTE.length]
 }
 
-/** The color a node is drawn in: its own if it was given one, the "our nodes" color if it is marked as ours, else its radio's. */
-export function nodeColor(n: { radio_id: string; color?: string | null; owned?: number | boolean }): string {
-  return n.color || (n.owned ? app.prefs?.mine_color : '') || radioColor(n.radio_id)
+/** The node groups (Settings, Node colors; the same for everyone): personal and team, each optional, named and colored,
+ *  and tags given a color. */
+export type NodeGroups = { personal: { on: boolean; name: string; color: string }; team: { on: boolean; name: string; color: string }; labels: { tag: string; color: string }[] }
+export function groups(): NodeGroups {
+  const g = app.prefs?.node_groups
+  return { personal: { on: g?.personal?.on ?? true, name: g?.personal?.name || 'Personal', color: g?.personal?.color || app.prefs?.mine_color || '' },
+           team: { on: g?.team?.on ?? true, name: g?.team?.name || 'Team', color: g?.team?.color || '' }, labels: g?.labels || [] }
+}
+/** Whether a node counts as personal or team: marked so, and that group switched on. */
+export const isPersonal = (n: any) => !!n?.owned && groups().personal.on
+export const isTeam = (n: any) => !!n?.team && groups().team.on
+
+/** The color a node is drawn in, the first that applies: its own, its group's (personal, team, then a tag given a
+ *  color), else its radio's. */
+export function nodeColor(n: { radio_id: string; color?: string | null; owned?: number | boolean; team?: number | boolean; tags?: any }): string {
+  if (n.color) return n.color
+  const g = groups()
+  if (isPersonal(n) && g.personal.color) return g.personal.color
+  if (isTeam(n) && g.team.color) return g.team.color
+  if (g.labels.length) {
+    const have = tagsOf(n).map((t) => t.toLowerCase())
+    const hit = g.labels.find((l) => have.includes(l.tag.toLowerCase()))
+    if (hit) return hit.color
+  }
+  return radioColor(n.radio_id)
 }
 
-/** Tags people can put on a node besides "Team member" and "Personal node"; any other word can be added as a custom tag. */
+/** A node's battery, as Meshtastic reports it: 101 means on external power, 0 means no reading (not an empty battery). */
+export const batteryKnown = (b: number | null | undefined) => b != null && b > 0
+export const batteryLow = (b: number | null | undefined, limit = 15) => b != null && b > 0 && b <= limit
+export function batteryText(b: number | null | undefined): string {
+  return b == null || b <= 0 ? '' : b > 100 ? 'on power' : Math.round(b) + ' %'
+}
+
+/** Tags people can put on a node besides the personal and team groups; any other word can be added as a custom tag. */
 export const STANDARD_TAGS = ['Vehicle', 'Base station', 'Repeater', 'Mobile', 'Portable', 'Sensor', 'Medical', 'Visitor']
 /** A node's tags as a list (the server stores them as text). */
 export function tagsOf(n: any): string[] {
@@ -147,7 +180,7 @@ function setThreads(list: any[]) { app.threads = list; threadPeers = new Set(lis
 export function listed(n: any): boolean {
   if (prefs.anonPeers || app.radios.find((r) => r.id === n.radio_id)?.protocol !== 'reticulum') return true
   if (!NO_NAME.has(String(n.long_name || n.short_name || '').trim().toLowerCase())) return true
-  if (n.nickname || n.owned || n.team || prefs.tracked.includes(n.radio_id + '|' + n.node_id)) return true
+  if (n.nickname || isPersonal(n) || isTeam(n) || prefs.tracked.includes(n.radio_id + '|' + n.node_id)) return true
   void app.threads                                   // a new conversation lists its peer
   return threadPeers.has(n.radio_id + '|' + n.node_id)
 }
@@ -184,9 +217,9 @@ function flushNodes() {
         try {
           const list = app.nodes[rid], i = list ? where(rid).get(data.node_id) : undefined
           if (gone) { if (list && i !== undefined) { list.splice(i, 1); pos.delete(rid) } continue }
-          // one of ours, a team member or a tracked node whose battery has just fallen to the alert level
+          // a personal or team node, or a tracked one, whose battery has just fallen to the alert level
           const was = list && i !== undefined ? list[i].battery : null, now = data.battery
-          if (prefs.batteryLow > 0 && now != null && now <= prefs.batteryLow && (was == null || was > prefs.batteryLow) && (data.owned || data.team || prefs.tracked.includes(rid + '|' + data.node_id)))
+          if (prefs.batteryLow > 0 && batteryLow(now, prefs.batteryLow) && !batteryLow(was, prefs.batteryLow) && (isPersonal(data) || isTeam(data) || prefs.tracked.includes(rid + '|' + data.node_id)))
             alerts.push(() => { play('battery_low'); say(`${nodeName(rid, data.node_id)}: battery at ${Math.round(now)}%.`) })
           if (list && i !== undefined) list[i] = data
           else if (list) { list.push(data); where(rid).set(data.node_id, list.length - 1) }
@@ -215,6 +248,7 @@ export async function loadAll() {
   app.drawings = await api('/api/drawings')
   if (prefs.tz === 'location') api('/api/timezone').then((z) => { if (z.zone) prefs.tzLocation = z.zone }).catch(() => {})
   app.prefs = await api('/api/prefs')
+  serverThemes(app.prefs)
   app.layers = (await api('/api/layers')).layers
   if (app.conv) await openConv(app.conv)
 }
@@ -247,14 +281,11 @@ function onEvent(e: LiveEvent) {
   } else if (e.kind === 'voice' && e.radio) {          // a call on a Reticulum radio: ringing, calling, in call, ended
     app.call = { ...e.data, radio: e.radio }
   } else if (e.kind === 'prefs') {
+    serverThemes(e.data)
     app.prefs = e.data
   } else if (e.kind === 'dark') {
     app.dark = e.data
     if (!e.data.busy) attempt(async () => { app.radios = await api('/api/radios') })
-  } else if (e.kind === 'board') {
-    app.boardTick++
-  } else if (e.kind === 'games') {
-    app.gamesTick++
   } else if (e.kind === 'drawings') {
     attempt(async () => { app.drawings = await api('/api/drawings') })
   } else if (e.kind === 'plugins') {

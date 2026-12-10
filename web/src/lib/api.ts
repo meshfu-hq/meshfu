@@ -1,4 +1,5 @@
 import { noteTrouble } from './bug'
+import { askForPlugin, neededIn } from './needplugin.svelte'
 
 // Every call the page makes to the server. Errors carry the server's own words for a person.
 export async function api<T = any>(path: string, method = 'GET', body?: unknown): Promise<T> {
@@ -11,6 +12,8 @@ export async function api<T = any>(path: string, method = 'GET', body?: unknown)
   if (r.status === 401 && !path.startsWith('/api/login')) {
     window.dispatchEvent(new Event('meshfu-signed-out'))
   }
+  const needed = await neededIn(r)
+  if (needed && (await askForPlugin(needed))) return api<T>(path, method, body)        // installed and on: try again
   if (!r.ok) {
     let words = r.statusText
     try { words = (await r.json()).detail || words } catch { /* not JSON */ }

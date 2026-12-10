@@ -24,7 +24,7 @@
 <meta name="twitter:image" content="https://meshfu.com/img/og-meshfu.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebSite", "name": "MeshFu", "url": "https://meshfu.com/"}</script>
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "MeshFu", "softwareVersion": "0.98", "applicationCategory": "CommunicationApplication", "operatingSystem": "Linux (Docker); Windows through WSL 2", "description": "Self-hosted web client for mesh radios: Meshtastic, MeshCore, Reticulum, APRS, SMS and more, with offline maps, route planning, TAK server integration and emergency tools.", "url": "https://meshfu.com/", "image": "https://meshfu.com/img/og-meshfu.png", "screenshot": "https://meshfu.com/img/map.png", "license": "https://www.gnu.org/licenses/gpl-3.0.html", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "codeRepository": "https://github.com/arugulax/meshfu"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "MeshFu", "softwareVersion": "0.98", "applicationCategory": "CommunicationApplication", "operatingSystem": "Linux (Docker); Windows through WSL 2", "description": "Self-hosted web client for mesh radios: Meshtastic, MeshCore, Reticulum, APRS, SMS and more, with offline maps, route planning, TAK server integration and emergency tools.", "url": "https://meshfu.com/", "image": "https://meshfu.com/img/og-meshfu.png", "screenshot": "https://meshfu.com/img/map.png", "license": "https://www.gnu.org/licenses/gpl-3.0.html", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "codeRepository": "https://github.com/meshfu-hq/meshfu"}</script>
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
 <script src="theme.js"></script>
 <link rel="stylesheet" href="style.css">
@@ -55,7 +55,7 @@
         <p>It works with no internet connection, and you can turn everything off with the press of a button to go dark instantly.</p>
         <div class="cta">
           <a class="btn go" href="#install">How it installs</a>
-          <a class="btn" href="https://github.com/arugulax/meshfu">Source on GitHub</a>
+          <a class="btn" href="https://github.com/meshfu-hq/meshfu">Source on GitHub</a>
         </div>
         <span class="status below">Version 0.98 · testing preview</span>
       </div>
@@ -92,7 +92,7 @@
       <div><h3>Go dark</h3><p>One switch stops every transmitter MeshFu controls and every request to the outside, and says which radios it could not silence.</p></div>
       <div><h3>In your language</h3><p>The page ships in English with Spanish and French language packs. Incoming messages can be translated on the server, with no outside service.</p></div>
       <div><h3>Resources in view</h3><p>A dashboard shows how much processor time and memory MeshFu, each radio and each TAK, voice or video server use.</p></div>
-      <div><h3>Plugins</h3><p>Most of what follows is a plugin you switch on or off. You can write your own in one HTML file: see the <a href="https://github.com/arugulax/meshfu/blob/main/docs/PLUGINS.md">plugin guide</a> and the <a href="https://github.com/arugulax/meshfu/blob/main/docs/API.md">API guide</a>.</p></div>
+      <div><h3>Plugins</h3><p>Most of what follows is a plugin you switch on or off. You can write your own in one HTML file: see the <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/PLUGINS.md">plugin guide</a> and the <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/API.md">API guide</a>.</p></div>
       <div><h3>Honest connection status</h3><p>Every radio shows how it is reached and when it last heard anything, so a link that is up but silent is not mistaken for a working radio.</p></div>
       <div><h3>Report a bug</h3><p>Anyone signed in can file a report with a dump of the server's log. Text that looks like a key, password or position is removed first, and the report stays on your server until you pass it on.</p></div>
     </div>
@@ -211,7 +211,7 @@
     <h2>One folder, one command</h2>
     <p class="lede">MeshFu runs as a container on Linux. Everything it keeps is in one folder, so moving to another machine means copying that folder. To carry only the settings, export them as one YAML file under Settings, Data, and import it on the new server.</p>
 <pre><span class="c"># on Linux, or inside WSL 2 on Windows</span>
-git clone https://github.com/arugulax/meshfu.git
+git clone https://github.com/meshfu-hq/meshfu.git
 cd meshfu
 ./install.sh
 
@@ -223,7 +223,7 @@ docker compose up -d</pre>
       <div><h3>What the container is given</h3><p>The usual setup is a privileged container on the host's network with the Docker socket, so that USB radios, Bluetooth and the TAK installer work without per-machine settings. That is full control of the machine. A narrower setup is documented for when that is not wanted.</p></div>
       <div><h3>First visit</h3><p>The first user to open the page creates the administrator account. After that MeshFu offers, once, to set up a TAK server. Nothing else is asked.</p></div>
     </div>
-    <p class="note"><strong>Version 0.98 is a testing preview.</strong> Most features work; some bugs remain in less common setups. The source is at <a href="https://github.com/arugulax/meshfu">github.com/arugulax/meshfu</a>. It has been run on Linux as a container; the Windows path through WSL has been written but not yet run on a Windows machine. Tell us what breaks. What comes next is on the <a href="roadmap.html">roadmap</a>, and short answers to common questions are in the <a href="faq.html">FAQ</a>.</p>
+    <p class="note"><strong>Version 0.98 is a testing preview.</strong> Most features work; some bugs remain in less common setups. The source is at <a href="https://github.com/meshfu-hq/meshfu">github.com/meshfu-hq/meshfu</a>. It has been run on Linux as a container; the Windows path through WSL has been written but not yet run on a Windows machine. Tell us what breaks. What comes next is on the <a href="roadmap.html">roadmap</a>, and short answers to common questions are in the <a href="faq.html">FAQ</a>.</p>
   </div>
 </section>
 
@@ -233,7 +233,7 @@ docker compose up -d</pre>
     <h2>Free software, and what it is built from</h2>
     <div class="plain">
       <p>MeshFu is free software under the <a href="https://www.gnu.org/licenses/gpl-3.0.html">GNU General Public License, version 3</a>. You may use it, study it, change it and pass it on under those terms. It comes with no warranty, to the extent the law allows.</p>
-      <p>Anyone who receives a copy of MeshFu, as source or as a container image, is entitled to the source code of that copy. The source is at <a href="https://github.com/arugulax/meshfu">github.com/arugulax/meshfu</a>, with a tag for each release.</p>
+      <p>Anyone who receives a copy of MeshFu, as source or as a container image, is entitled to the source code of that copy. The source is at <a href="https://github.com/meshfu-hq/meshfu">github.com/meshfu-hq/meshfu</a>, with a tag for each release.</p>
       <p>MeshFu is built with other people's software, each under its own license, and uses data that must be credited. The complete list, with versions and licenses, is on the <a href="licenses.html">licenses and notices page</a>. Inside the app the same list, with every license text, is under Settings, About.</p>
     </div>
     <div class="cols">
@@ -271,7 +271,7 @@ docker compose up -d</pre>
 
 <footer>
   <div class="wrap">
-    <p><strong>MeshFu</strong> · free software under the GNU General Public License, version 3 · <a href="roadmap.html">Roadmap</a> · <a href="faq.html">FAQ</a> · <a href="licenses.html">Licenses and notices</a> · <a href="https://github.com/arugulax/meshfu/issues/new?template=feature_request.yml">Suggest a feature</a></p>
+    <p><strong>MeshFu</strong> · free software under the GNU General Public License, version 3 · <a href="roadmap.html">Roadmap</a> · <a href="faq.html">FAQ</a> · <a href="licenses.html">Licenses and notices</a> · <a href="https://github.com/meshfu-hq/meshfu/issues/new?template=feature_request.yml">Suggest a feature</a></p>
     <p>MeshFu is an independent project. It is not affiliated with Meshtastic LLC, the MeshCore project, the Reticulum project, the TAK Product Center or any other organization named on this site.</p>
     <p>This site sets no cookies of its own. The Ko-fi button is loaded from ko-fi.com.</p>
   </div>

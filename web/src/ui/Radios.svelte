@@ -29,7 +29,7 @@
     meshcom: 'A MeshCom node that passes what it hears to this server over UDP. Receive only until you give your amateur call sign.',
     aprs: 'Amateur radio positions and messages, from the APRS internet service or from a radio modem (Direwolf). Receive only until you give your call sign.',
     sms: 'Text messages through a cellular modem in this server. Each phone number becomes a conversation.',
-    iridium: 'Short texts by satellite through a RockBLOCK or similar modem. Works anywhere with open sky; every exchange uses a credit.',
+    iridium: 'Short texts by satellite through a RockBLOCK or similar modem. Works anywhere with open sky. Carrier data rates apply: every exchange uses a credit.',
     adsb: 'Aircraft from an ADS-B decoder (dump1090, readsb or tar1090) on this server or another one. Receive only.',
     ais: 'Ships from an AIS decoder (AIS-catcher, rtl_ais and others) on this server or another one. Receive only.',
   }
@@ -254,14 +254,14 @@
         <label class="tick"><input type="checkbox" bind:checked={gw.del} /> Delete texts from the modem once they have been read</label>
         <label class="tick"><input type="checkbox" bind:checked={gw.group} disabled={!gw.allow.trim()} /> Make the allowed numbers one group channel (ten numbers at most)</label>
         <p class="small soft">On the group channel, what any allowed number texts is shown together, and what is sent goes to each number as its own text. A bridge between that channel and a private mesh channel carries the mesh to those phones and back.</p>
-        <p class="small soft">Uses ModemManager on the server. With allowed numbers set, texts from anyone else are logged but not shown, and nothing can be sent to anyone else. Each text costs what the SIM's plan charges.</p>
+        <p class="small soft">Uses ModemManager on the server. With allowed numbers set, texts from anyone else are logged but not shown, and nothing can be sent to anyone else. Carrier texting and data rates apply.</p>
       {:else if protocol === 'iridium'}
         <span class="lbl">2. Modem</span>
         <div class="row"><select bind:value={port} aria-label="USB device"><option value="">{ports.length ? 'Select a device…' : 'No USB devices found on the server'}</option>{#each ports as p}<option value={p.device}>{p.name}</option>{/each}</select>
           <button type="button" onclick={hardware}>Refresh</button></div>
         <label for="gk">Check the satellite mailbox by itself</label>
         <select id="gk" bind:value={gw.checkMin} style="width:auto"><option value="0">Never: only when I press the button, or when the network rings</option><option value="60">Every hour</option><option value="360">Every 6 hours</option><option value="1440">Once a day</option></select>
-        <p class="small soft"><strong>Every exchange with the satellite uses one credit of the account</strong>, whether it sends, receives or finds the mailbox empty. A session that finds no satellite costs nothing. Texts are up to 120 plain characters and go to the service's gateway, which passes them on as the account is set up.</p>
+        <p class="small soft"><strong>Carrier data rates apply: every exchange with the satellite uses one credit of the account</strong>, whether it sends, receives or finds the mailbox empty. A session that finds no satellite costs nothing. Texts are up to 120 plain characters and go to the service's gateway, which passes them on as the account is set up.</p>
       {:else if protocol === 'meshcom'}
         <span class="lbl">2. Source</span>
         <label for="ap">UDP port to listen on</label><input id="ap" bind:value={tcpPort} inputmode="numeric" placeholder="1799" style="max-width:10em" />

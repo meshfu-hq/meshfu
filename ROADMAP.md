@@ -1,7 +1,7 @@
 # Roadmap
 
 Where MeshFu is going. Plans change with what people need: suggest something with **💡 Suggest a feature** in
-MeshFu, or open an [issue](https://github.com/arugulax/meshfu/issues/new?template=feature_request.yml).
+MeshFu, or open an [issue](https://github.com/meshfu-hq/meshfu/issues/new?template=feature_request.yml).
 
 **Guiding principle: most of what is planned here comes as plugins.** An administrator switches each one on or off
 with one press, nothing new is on until someone switches it on, and a plugin that is off costs no memory, processor
@@ -34,6 +34,22 @@ Also in this preview: Meshtastic and MeshCore radios, maps, routes, TAK, plugins
 (CHIRP). MeshFu Pocket 0.9 and MeshFu RadioHead 0.5.
 
 Why Loom is a separate program, and how to run it on its own: [meshfu.com/loom.html](https://meshfu.com/loom.html).
+
+## Next: 0.99 (testing preview), the plugin system restructured
+
+MeshFu 0.99 restructures the plugin system to slim down the release size. Every feature beyond the core, every kind
+of radio included, becomes a plugin written for interface version 2, so an install carries only what its people use:
+
+- **MeshFu Lite** ships with the core and the Meshtastic and MeshCore radio plugins; **MeshFu Super** is exactly the
+  same program with every official plugin. Loom Lite and Loom Super the same way.
+- Plugins get only the permissions an administrator grants, shown before each is added; official plugins run inside
+  MeshFu, others in their own locked-down process, or every one separately in high-security mode.
+- Official plugins live in their own repositories, with builds for x86-64 and 64-bit ARM where they need them.
+- Docker images on GitHub and Docker Hub, with files for completely offline installs.
+- The Handheld radios plugin redone to look, feel and behave like the CHIRP program its users know.
+- Interface version 1 is deprecated, and ends in 1.0.
+
+Details: [docs/RELEASE-PLAN.md](docs/RELEASE-PLAN.md).
 
 ## 1.0
 
@@ -98,6 +114,14 @@ The most important work next, in this order.
    MeshFu can send a node's owner a short, polite direct message saying what is wrong and how to fix it, at most once
    a day per node.
 
+## Maps
+
+- **Topo from elevation data, sharp at any zoom.** The Contour lines plugin (0.99) draws contour lines from
+  Contournado, a free dataset of US contour lines, every 20 feet, by state, laid over any base map and offline once
+  downloaded, with heights on the lines in feet or meters. Still to come: Contournado's first published release (the
+  plugin downloads from it), and hillshade from the same elevation files (Mapterhorn's, cut by state), which suits
+  handhelds especially (the Android app, MeshFu Pocket).
+
 ## Phones and home
 
 - **MeshFu for Android.** An app that connects to your MeshFu server: notifications for messages and alerts (check-in
@@ -121,10 +145,10 @@ contrast themes, accent colors, dark palettes and a text size. Next:
 - **Granular theming:** every color can be changed on its own (backgrounds, text, lines, buttons, alerts, the
   message bubbles of each network, channel colors, map markers and trails), with a live preview and a way back to
   the theme it started from.
-- **Theme manager:** one place for every theme: the built-in ones, your own and those others made. Preview, duplicate,
-  rename, edit, delete, and choose which one is in use. Import a theme from a file or a link, and export one to a file
-  to share or keep (a small JSON file, also part of the instance export). An administrator can offer themes to
-  everyone and set the one new accounts start with.
+- **Theme manager** (0.99, under Settings): one list of the built-in themes, your own and those the server offers,
+  with use, duplicate, edit (the ten main colors, seen live, with a warning when text gets hard to read), rename,
+  delete, and export or import as a small JSON file. An administrator offers themes to everyone and sets the one
+  devices start with. Still to come: themes in the instance export.
 - **A theme repository:** a public repository of its own (`meshfu-themes`) where anyone can add a theme with a pull
   request. Each theme is checked automatically before it is accepted: the file is valid, text is readable against
   its background, and it works in the Night and high-contrast cases it claims to. The theme manager browses it,

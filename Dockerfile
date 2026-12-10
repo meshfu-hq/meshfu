@@ -1,11 +1,12 @@
-# MeshFu in a container. Build:  docker build -t meshfu .      Run: see compose.yaml and docs/CONTAINER.md
-# EXTRAS chooses the optional parts built in (pyproject.toml). The translation engine is large and left out unless asked for:
-#   docker build --build-arg EXTRAS="meshtastic,mqtt,meshcore,bluetooth,reticulum,ais,pictures,timezone,maps,games,notify,handhelds,translate" -t meshfu .
-# Every kind of radio is built in. Only Meshtastic is switched on to begin with; an administrator switches on the others.
+# MeshFu in a container. Build (the plugin files come from the meshfu-plugins repository's release tool, tools/release.py):
+#   docker build --build-context plugins=../meshfu-plugins/dist -t meshfu .                          MeshFu Lite
+#   docker build --build-context plugins=../meshfu-plugins/dist --build-arg VARIANT=super -t meshfu:super .     MeshFu Super
+# Run: see compose.yaml and docs/CONTAINER.md.
+# Lite is MeshFu with the Meshtastic and MeshCore radio plugins; Super adds every official plugin (the Super pack).
+# Each plugin file is checked against the project's key before it is unpacked; anything else is refused.
 
-# ---- MeshFu Loom (Reticulum), which the reticulum extra installs from its release on GitHub. To build in a local copy instead, make its
-# wheel and name the folder it is in:   docker build --build-context loom=../meshfu-loom/dist ...
-FROM scratch AS loom
+# ---- the plugin files (dist/x86_64 and dist/arm64 from tools/release.py)
+FROM scratch AS plugins
 
 # ---- the page
 FROM node:22-slim AS page
@@ -18,7 +19,10 @@ RUN node tools/page-licenses.mjs && npx vite build
 
 # ---- the server
 FROM python:3.13-slim
-ARG EXTRAS="meshtastic,mqtt,meshcore,bluetooth,reticulum,ais,pictures,timezone,maps,games,notify,handhelds"
+ARG TARGETARCH
+ARG VARIANT=lite
+# MeshFu's own optional parts; radios and features come as plugins, each with what it needs
+ARG EXTRAS="bluetooth,pictures,timezone,maps"
 # what MeshFu calls on the host's behalf, each optional at run time: lp (paper printing), mmcli (SMS through the host's
 # ModemManager), bluetoothctl (pairing through the host's BlueZ), docker (TAK server management through a socket you choose to share)
 RUN apt-get update && apt-get install -y --no-install-recommends cups-client modemmanager bluez docker-cli ca-certificates tzdata \
@@ -33,11 +37,16 @@ COPY LICENSE ./LICENSE
 COPY LICENSE ./meshfu/LICENSE
 COPY LICENSE-EXCEPTION ./LICENSE-EXCEPTION
 COPY LICENSE-EXCEPTION ./meshfu/LICENSE-EXCEPTION
-COPY --from=loom / /tmp/loom/
-RUN if ls /tmp/loom/*.whl >/dev/null 2>&1; then pip install --no-cache-dir /tmp/loom/*.whl; fi \
-    && pip install --no-cache-dir ".[${EXTRAS}]" && rm -rf /tmp/loom && mkdir /data && chown meshfu:meshfu /data
+RUN pip install --no-cache-dir ".[${EXTRAS}]" && mkdir /data && chown meshfu:meshfu /data
+# the plugin files are mounted for this one step only, so they take no room in the image
+RUN --mount=type=bind,from=plugins,source=/,target=/tmp/plugins \
+    M=$([ "$TARGETARCH" = "arm64" ] && echo arm64 || echo x86_64) \
+    && ls /tmp/plugins/$M/radio-meshtastic-[0-9]*.mfp >/dev/null 2>&1 || { echo "No plugin files for $M: build with --build-context plugins=../meshfu-plugins/dist" >&2; exit 1; } \
+    && meshfu plugins install --official-only --into /app/plugins /tmp/plugins/$M/radio-meshtastic-[0-9]*.mfp /tmp/plugins/$M/radio-meshcore-[0-9]*.mfp \
+    && if [ "$VARIANT" = "super" ]; then meshfu plugins install --official-only --into /app/plugins /tmp/plugins/$M/meshfu-super-pack-*-$M.tar; fi \
+    && chown -R root:root /app/plugins && chmod -R a+rX,go-w /app/plugins
 USER meshfu
-ENV MESHFU_DATA=/data MESHFU_HOST=0.0.0.0 MESHFU_PORT=8200 PYTHONUNBUFFERED=1
+ENV MESHFU_DATA=/data MESHFU_HOST=0.0.0.0 MESHFU_PORT=8200 MESHFU_PLUGINS=/app/plugins PYTHONUNBUFFERED=1
 VOLUME /data
 EXPOSE 8200
 # asks the server where it actually listens: the address in MESHFU_HOST when one is named, this machine otherwise

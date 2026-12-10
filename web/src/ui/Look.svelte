@@ -1,6 +1,7 @@
 <script lang="ts">
   // Colors and where things sit. All of it is kept in this browser, so each device can be set its own way.
-  import { prefs, look, THEMES, ACCENTS, PALETTES, resetLook, arrange, useUnits } from '../lib/prefs.svelte'
+  import { prefs, look, ACCENTS, resetLook, arrange, useUnits } from '../lib/prefs.svelte'
+  import Themes from './Themes.svelte'
   import { app, radioColor, attempt, say, unlistedCount } from '../lib/state.svelte'
   import { api } from '../lib/api'
   const hiddenNow = $derived(unlistedCount())
@@ -60,10 +61,10 @@
     </div>
   </div>
 
+  <Themes />
+
   <div class="card">
     <h3>{t('Colors')}</h3>
-    <label for="lt">{t('Theme')}</label>
-    <select id="lt" bind:value={prefs.theme}>{#each THEMES as [id, title]}<option value={id}>{t(title)}</option>{/each}</select>
     <span class="label">{t('Accent color')}</span>
     <div class="row swatches">
       {#each ACCENTS as [c, title]}
@@ -71,12 +72,10 @@
       {/each}
       <input type="color" value={prefs.accent || '#1f6fd0'} onchange={(e) => (prefs.accent = e.currentTarget.value)} aria-label={t('Custom color')} title={t('Custom color')} />
     </div>
-    {#if prefs.theme === 'night'}<p class="small soft">{t('The night theme always uses red. The accent color applies to the other themes.')}</p>{/if}
-    {#if look.theme === 'dark'}<label for="lp">Palette (dark theme)</label>
-      <select id="lp" bind:value={prefs.palette}>{#each PALETTES as [id, title]}<option value={id}>{title}</option>{/each}</select>{/if}
+    {#if String(prefs.theme).startsWith('my:') || String(prefs.theme).startsWith('srv:')}<p class="small soft">The accent color applies to the built-in themes; your own themes have their own (Edit, under Themes).</p>{/if}
     <label for="ls">{t('Text size: {n} px', { n: prefs.size })}</label>
     <div class="row"><button onclick={() => (prefs.size = Math.max(11, prefs.size - 1))} aria-label="Smaller text">−</button><input id="ls" type="range" min="11" max="24" step="1" bind:value={prefs.size} /><button onclick={() => (prefs.size = Math.min(24, prefs.size + 1))} aria-label="Larger text">+</button><button onclick={() => (prefs.size = 15)}>Reset</button><span class="small soft">{Math.round(prefs.size / 15 * 100)}%</span></div>
-    <label class="row check"><input type="checkbox" bind:checked={prefs.reduceMotion} /> Reduce motion (no animated decoration; progress indicators still move)</label>
+    <label class="row check"><input type="checkbox" bind:checked={prefs.reduceMotion} /> Reduce motion (progress indicators still move)</label>
   </div>
 
   <div class="card">
@@ -91,12 +90,12 @@
 
   <div class="card">
     <h3>Map and node filtering</h3>
-    <p class="small soft">Hides nodes on this device only. Nothing is deleted, and other people's views are not changed.</p>
+    <p class="small soft">Hides nodes on this device only. Nothing is deleted, and other users' views are not changed.</p>
     <label class="row check"><input type="checkbox" bind:checked={prefs.farFilter} /> Hide nodes farther than
       <input type="number" min="1" max="20000" bind:value={prefs.farMax} style="width:6em" aria-label="Distance" /> <select bind:value={prefs.farUnit} style="width:auto" aria-label="Unit"><option value="mi">miles</option><option value="km">km</option></select> from the home base</label>
     {#if prefs.farFilter && !app.location?.fix}<p class="small bad">The home base has no position yet, so no node is hidden by distance.</p>{/if}
     <label class="row check"><input type="checkbox" bind:checked={prefs.hideMqtt} /> Hide nodes heard only through an MQTT broker</label>
-    <label class="row check"><input type="checkbox" bind:checked={prefs.anonPeers} /> List Reticulum peers that announce no name{#if !prefs.anonPeers && hiddenNow} ({hiddenNow} not listed now){/if}</label>
+    <label class="row check"><input type="checkbox" bind:checked={prefs.anonPeers} /> Show Reticulum peers without a name{#if !prefs.anonPeers && hiddenNow} ({hiddenNow} not listed now){/if}</label>
     <label class="row check"><input type="checkbox" checked={prefs.trails !== 'off'} onchange={(e) => (prefs.trails = e.currentTarget.checked ? 'tracked' : 'off')} /> Show movement paths</label>
     <label for="lt">Path history window</label>
     <select id="lt" bind:value={prefs.trailHours}><option value={1}>1 hour</option><option value={4}>4 hours</option><option value={6}>6 hours</option><option value={24}>24 hours</option><option value={72}>3 days</option><option value={168}>7 days</option><option value={720}>30 days</option></select>
@@ -104,8 +103,9 @@
 
   <div class="card">
     <h3>{t('Node colors')}</h3>
-    <p class="small soft">{t('Stored on the server and the same for everyone. A node uses the first color that applies: its own color (set in its details), the color for our own nodes if it is marked "ours", or otherwise the color of the radio it was heard on.')}</p>
+    <p class="small soft">Saved on the server and the same for every user. A node uses the first color that applies: its own color (set in its details), its group's (personal, then team, then a tag with a color), or otherwise the color of the radio it was heard on. A group that is off is not offered in node details and gives no color.</p>
     <span class="label">{t('By radio: every node heard through a radio, regardless of owner')}</span>
+    <p class="small soft">{t("You can also change a radio's name, label and color from the top bar: click the radio.")}</p>
     {#each app.radios as r (r.id)}
       <div class="row line">
         <span class="dot" style="background:{radioColor(r.id)}"></span><span class="grow ellipsis">{r.label}</span>
@@ -115,14 +115,8 @@
         {/if}
       </div>
     {:else}<span class="soft small">{t('No radios yet.')}</span>{/each}
-    <span class="label">{t('Our own nodes: nodes marked "ours" in their details, on any radio')}</span>
-    <div class="row line">
-      <span class="dot" style="background:{app.prefs?.mine_color}"></span><span class="grow">{t('Our nodes')}</span>
-      {#if admin}
-        <input type="color" value={app.prefs?.mine_color} onchange={(e) => minePaint(e.currentTarget.value)} aria-label="Color of our own nodes" />
-        {#if app.prefs?.mine_color !== app.prefs?.mine_color_default}<button onclick={() => minePaint(null)}>{t('Default')}</button>{/if}
-      {/if}
-    </div>
+    <span class="label">Node groups</span>
+    <p class="small soft">Personal, team and tags with a color are set in the <strong>Node groups</strong> plugin{app.plugins.some((p) => p.id === 'groups' && p.enabled) ? '' : ' (turn it on under Plugin manager)'}.</p>
     {#if !admin}<p class="small soft">{t('Only administrators can change these.')}</p>{/if}
   </div>
 

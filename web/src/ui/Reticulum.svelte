@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { askForPlugin } from '../lib/needplugin.svelte'
   // The Reticulum plugin's pane: files, pages and the node that holds messages. All of it goes through the chosen
   // Reticulum radio; nothing here reaches the internet by itself.
   import { onDestroy } from 'svelte'
@@ -79,6 +80,16 @@
   let rooms = $state<any>(null), servers = $state<any[]>([]), srvPick = $state(''), srvAddr = $state(''), srvRoom = $state(''), roomText = $state(''), roomLog = $state<string[]>([])
   let talking = $state(false)
   let vm = $state<any>(null), vmPlaying: HTMLAudioElement | null = null
+  // voice needs LXST, which MeshFu may not ship: an administrator gets it here (the same dialog as Plugins, Parts to get)
+  let lxst = $state<any>(null)
+  $effect(() => { if (rooms && !rooms.available && app.me?.role === 'admin' && !lxst)
+    api('/api/plugins/v2-components').then((d: any) => { lxst = (d.components || []).find((c: any) => c.id === 'lxst') || { installed: true } }).catch(() => {}) })
+  async function getLxst() {
+    const c = lxst
+    const ok = await askForPlugin({ plugin: c.plugin, name: c.name, why: c.why, installed: false, available: true, about: '', kind: [], requires: [], optional: [], trust: '', source: '', mode: '',
+      component: { id: c.id, version: c.version, license: c.license, license_url: c.license_url || '', site: c.site, file_type: c.file_type || '', downloadable: c.downloadable, plugin_name: c.plugin_name } })
+    if (ok) { lxst = null; setTimeout(() => location.reload(), 8000) }
+  }
   async function loadVm() { if (rid && up && can) vm = await attempt(() => call('voicemail_list')) }
   async function playVm(id: string) {
     const r = await fetch(`/api/radios/${rid}/voicemail/${id}`)
@@ -183,7 +194,7 @@
               {/each}
             </div>
           {/if}
-        {:else}<p class="soft">Select a node to read its pages. Pages are text written by other people. Their links lead only to other pages and files on Reticulum.</p>{/if}
+        {:else}<p class="soft">Select a node to read its pages. Pages are text written by other users. Their links lead only to other pages and files on Reticulum.</p>{/if}
       </div>
     </div>{/if}
   {:else if view === 'files'}
@@ -206,11 +217,12 @@
           <a class="button" href={`/api/radios/${rid}/files/${f.id}`} download={f.name}>Download</a>
           {#if can}<button class="danger" onclick={async () => { await attempt(() => api(`/api/radios/${rid}/files/${f.id}`, 'DELETE')); loadFiles() }}>Delete</button>{/if}</div>
       {:else}<p class="soft">No files yet.</p>{/each}
-      <p class="small soft">Files from other people are untrusted. They are saved exactly as received and never opened here. Treat them as you would an attachment from a stranger.</p>
+      <p class="small soft">Files from other users are untrusted. They are saved exactly as received and never opened here. Treat them as you would an attachment from a stranger.</p>
     </div>
   {:else if view === 'rooms'}
     {#if !can}<p class="soft">Voice rooms require the operator role.</p>
     {:else if rooms && !rooms.available}<p class="soft">{rooms.why}</p>
+      {#if lxst && !lxst.installed && app.me?.role === 'admin'}<button class="primary" onclick={getLxst}>Get LXST</button>{/if}
     {:else}
     {#if vm && (vm.settings?.on || vm.messages?.length)}
       <div class="card">
@@ -238,7 +250,7 @@
         {#if rooms?.motd}<p class="small soft">{rooms.motd}</p>{/if}
         {#if rooms?.mode === 'ptt'}<div class="row"><button class="ptt" class:on={talking} onpointerdown={(e) => { e.preventDefault(); ptt(true) }} onpointerup={() => ptt(false)} onpointerleave={() => ptt(false)}>Hold to talk</button>
           <span class="small soft">or hold the space bar</span>{#if rooms?.transmitting}<span class="small on-air">● on the air</span>{/if}</div>{/if}
-        <table class="small"><thead><tr><th>Room</th><th>People</th><th></th></tr></thead><tbody>
+        <table class="small"><thead><tr><th>Room</th><th>Users</th><th></th></tr></thead><tbody>
           {#each rooms?.rooms || [] as r (r.id)}<tr><td>{#if r.id === rooms.room}<b>{r.name}</b>{:else}{r.name}{/if}{r.locked ? ' 🔒' : ''} <span class="soft">{r.profile}</span></td><td>{r.people}</td>
             <td>{#if r.id === rooms.room}you are here{:else}<button onclick={async () => { await attempt(() => call('rooms_move', { room: r.name })); loadRooms() }}>Go here</button>{/if}</td></tr>{/each}
         </tbody></table>

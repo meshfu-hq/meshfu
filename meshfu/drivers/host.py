@@ -53,8 +53,14 @@ class RadioProc:
             except Exception:
                 pass
             await self._kill()
-        if self._task:
-            self._task.cancel()
+        t = self._task
+        if t:
+            t.cancel()
+            if t is not asyncio.current_task():          # so that a start right after this one begins afresh
+                try:
+                    await asyncio.wait_for(asyncio.shield(t), 5)
+                except BaseException:
+                    pass
         self._set_status("disconnected", "")
 
     async def _kill(self):
@@ -94,8 +100,10 @@ class RadioProc:
                 await self.host.before_start(self)
             except Exception:
                 pass
+        spec = self.host.resolve(self.protocol) if getattr(self.host, "resolve", None) else None
+        env = dict(os.environ, MESHFU_DRIVER=json.dumps(spec)) if spec else None
         self.proc = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", "meshfu.drivers.runner", self.protocol,
+            sys.executable, "-m", "meshfu.drivers.runner", self.protocol, env=env,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=1 << 20)
         reader = asyncio.create_task(self._read())
         watcher = asyncio.create_task(self._watch())

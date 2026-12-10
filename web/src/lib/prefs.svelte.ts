@@ -1,7 +1,9 @@
 // How this browser shows MeshFu: colors, where things sit, which nodes are tracked. Kept in the browser, per device.
 import { untrack } from 'svelte'
+import { COLOR_KEYS, offered, type ThemeDef } from './themes.svelte'
 
-export type Theme = 'system' | 'light' | 'dark' | 'night' | 'contrast'
+// system, light, dark, night, contrast, dark:<palette>, my:<id> (this device's own) or srv:<id> (offered by the server)
+export type Theme = string
 export const THEMES: [Theme, string][] = [['system', 'Device theme'], ['light', 'Light'], ['dark', 'Dark'], ['night', 'Night (red on black)'], ['contrast', 'High contrast']]
 export const ACCENTS: [string, string][] = [['', 'Default'], ['#1f6fd0', 'Blue'], ['#0b8a6f', 'Teal'], ['#2e7d32', 'Green'], ['#b7791f', 'Amber'], ['#c2410c', 'Orange'], ['#b91c1c', 'Red'], ['#7c3aed', 'Violet'], ['#be185d', 'Pink']]
 
@@ -42,12 +44,16 @@ const first = {
   keepOffline: [] as string[],               // radios whose nodes stay on the map while the radio is disconnected (otherwise they go)
   radioBar: true,                            // the strip of radios under the top bar
   panes: {} as Record<string, Record<string, boolean | string>>,   // per-panel choices (see lib/panes.ts)
-  heat: 'off' as 'off' | 'nodes' | 'coverage' | 'reach' | 'hops',   // on the map: off, node density, where packets were heard (wardrive), or each node's estimated reach (terrain and hardware)
+  heat: 'off' as string,                         // on the map: off, node density, where packets were heard (wardrive), or each node's estimated reach (terrain and hardware)
   mapShow: { nodes: true, waypoints: true, incidents: true, tak: true, home: true, drawings: true } as Record<string, boolean>,   // which kinds of marker the map draws
   darkMap: false,                            // the base map is shown inverted, for use at night
   pins: [] as { id: string; lat: number; lon: number; name: string; color: string }[],   // this device's own pins on the map
   baseLayer: '',                             // the base map chosen on this device ('' = the first one)
   overlays: [] as string[],                  // overlay layers shown on this device
+  themes: [] as ThemeDef[],                  // this device's own themes (the theme manager, under Settings)
+  themeChosen: false,                        // a theme was picked on this device; until then the server's default is used
+  contourHeights: [] as string[],            // contour layers whose lines show their heights on this device
+  contourStep: { ft: 100, m: 50 } as { ft: number; m: number },   // how much height between two numbers on contour lines (feet, meters)
   tempUnit: 'f' as 'f' | 'c',
   windUnit: 'mph' as 'mph' | 'kmh' | 'ms' | 'kn',
   precipUnit: 'in' as 'in' | 'mm',
@@ -59,23 +65,31 @@ export const prefs = $state({ ...first, ...saved })
 export function resetLook() { Object.assign(prefs, { theme: first.theme, accent: '', size: 15, order: [], hidden: [], pinned: [...first.pinned], listSide: 'usual', navOpen: true }) }
 
 const dark = window.matchMedia('(prefers-color-scheme: dark)')
-export const look = $state({ theme: 'light' as Exclude<Theme, 'system'>, n: 0 })
+export const look = $state({ theme: 'light' as 'light' | 'dark' | 'night' | 'contrast', n: 0 })
 function apply() {
-  look.theme = prefs.theme === 'system' ? (dark.matches ? 'dark' : 'light') : prefs.theme
+  const th = String(prefs.theme || 'system')
+  const own: ThemeDef | undefined = th.startsWith('my:') ? (prefs.themes || []).find((t: ThemeDef) => 'my:' + t.id === th) : th.startsWith('srv:') ? offered.themes.find((t) => 'srv:' + t.id === th) : undefined
+  let pal = ''
+  if (own) look.theme = own.base
+  else if (th.startsWith('dark:')) { look.theme = 'dark'; pal = th.slice(5) }
+  else if (th === 'light' || th === 'dark' || th === 'night' || th === 'contrast') { look.theme = th; if (th === 'dark') pal = prefs.palette }
+  else look.theme = dark.matches ? 'dark' : 'light'          // the device's, also for a theme that is no longer there
   const root = document.documentElement
   root.dataset.theme = look.theme
   root.dataset.side = prefs.listSide
   root.dataset.motion = prefs.reduceMotion ? 'reduce' : ''
-  root.dataset.palette = look.theme === 'dark' ? prefs.palette : ''
+  root.dataset.palette = pal
+  for (const [k] of COLOR_KEYS) if (own) root.style.setProperty('--' + k, own.colors[k]); else root.style.removeProperty('--' + k)
   root.dataset.compact = prefs.compact ? '1' : ''
   root.dataset.actions = prefs.showActions ? '1' : ''
-  if (prefs.accent && look.theme !== 'night') root.style.setProperty('--accent', prefs.accent); else root.style.removeProperty('--accent')
+  if (!own) { if (prefs.accent && look.theme !== 'night') root.style.setProperty('--accent', prefs.accent); else root.style.removeProperty('--accent') }
   root.style.fontSize = prefs.size + 'px'
   look.n++
 }
 dark.addEventListener('change', apply)
 $effect.root(() => {
   $effect(() => { localStorage.setItem(KEY, JSON.stringify(prefs)); untrack(apply) })
+  $effect(() => { void JSON.stringify(offered.themes); untrack(apply) })
 })
 
 /** The colors a plugin's frame is given, so that it looks like the rest of the page. */

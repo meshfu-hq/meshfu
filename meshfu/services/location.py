@@ -120,6 +120,9 @@ class Location:
         self._mmcli = mmcli or shutil.which("mmcli")
         self.follow_s = lambda: FOLLOW_S         # set by the server: how often, at most, a following radio is rewritten
         radios.hub.listeners.append(self._on_event)
+        # what is known at once (a fixed position) is the position from the start, so pages loaded while the server
+        # is starting do not see "no position"; announcing it and following radios wait for the first choice
+        self.best = next((f for f in (self._fresh(k, time.time()) for k in self.conf["order"]) if f), None)
 
     # ---- settings
     def save(self):

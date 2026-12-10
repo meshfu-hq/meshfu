@@ -61,25 +61,6 @@ CATALOG = [
     {"key": "transport", "name": "Public transport (ÖPNV-Karte)", "type": "xyz", "role": "base", "maxzoom": 18, "ahead": False,
      "url": "https://tile.memomaps.de/tilegen/{z}/{x}/{y}.png", "attribution": "© OpenStreetMap contributors; style memomaps.de (CC BY-SA)"},
 ]
-# Weather overlays: on offer to everyone while the Weather plugin is enabled, with nothing to set up.
-_NOAA = "https://mapservices.weather.noaa.gov/%s?bbox={bbox}&bboxSR=3857&imageSR=3857&size=256,256&format=png32&transparent=true&f=image"
-WEATHER = [
-    {"id": "wx-radar", "name": "Precipitation radar", "type": "special", "role": "overlay", "maxzoom": 10, "refresh_s": 300, "opacity": 0.6, "attribution": "Radar: NEXRAD via Iowa Environmental Mesonet, or RainViewer"},
-    {"id": "wx-precip", "name": "Precipitation, last hour (United States)", "type": "wms", "role": "overlay", "maxzoom": 10, "refresh_s": 900, "opacity": 0.6,
-     "url": _NOAA.replace("MapServer/export", "ImageServer/exportImage") % "raster/rest/services/obs/mrms_qpe/ImageServer/exportImage", "attribution": "NOAA MRMS"},
-    {"id": "wx-temp", "name": "Temperature forecast (United States)", "type": "wms", "role": "overlay", "maxzoom": 10, "refresh_s": 3600, "opacity": 0.55,
-     "url": _NOAA % "raster/rest/services/NDFD/NDFD_temp/MapServer/export", "attribution": "NOAA NDFD"},
-    {"id": "wx-warnings", "name": "Watches, warnings and advisories (United States)", "type": "wms", "role": "overlay", "maxzoom": 12, "refresh_s": 300, "opacity": 0.6,
-     "url": _NOAA % "eventdriven/rest/services/WWA/watch_warn_adv/MapServer/export", "attribution": "NOAA National Weather Service"},
-    {"id": "wx-clouds", "name": "Clouds (satellite, infrared)", "type": "wms", "role": "overlay", "maxzoom": 8, "refresh_s": 900, "opacity": 0.55,
-     "url": "https://nowcoast.noaa.gov/geoserver/satellite/wms?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=global_longwave_imagery_mosaic&STYLES=&FORMAT=image/png&TRANSPARENT=true"
-            "&SRS=EPSG:3857&WIDTH=256&HEIGHT=256&BBOX={bbox}", "attribution": "Satellite: NOAA nowCOAST"},
-    {"id": "wx-fronts", "name": "Fronts and pressure systems (United States, today)", "type": "wms", "role": "overlay", "maxzoom": 8, "refresh_s": 3600, "opacity": 0.9,
-     "url": _NOAA % "vector/rest/services/outlooks/natl_fcst_wx_chart/MapServer/export" + "&layers=show:1,2", "attribution": "NOAA Weather Prediction Center"},
-    {"id": "wx-fire", "name": "Wildfires (United States, current perimeters)", "type": "geojson", "role": "overlay", "maxzoom": 22, "refresh_s": 1800, "opacity": 0.9, "color": "#dc2626",
-     "attribution": "Wildfires: National Interagency Fire Center (WFIGS)"},
-    {"id": "wx-wind", "name": "Wind (arrows, worldwide)", "type": "live", "role": "overlay", "maxzoom": 22, "refresh_s": 900, "opacity": 1, "attribution": "Wind: Open-Meteo"},
-]
 STATIC_KEEP = 60 * 86400                # a copy of a map that does not change is fetched again after this long
 
 
@@ -195,8 +176,8 @@ def _get(url, timeout=20):
 
 
 class Layers:
-    def __init__(self, store, cfg, is_dark=lambda: False, weather_on=lambda: False, special=None):
-        self.store, self.cfg, self.is_dark, self.weather_on, self.special = store, cfg, is_dark, weather_on, special or {}
+    def __init__(self, store, cfg, is_dark=lambda: False, extra=lambda: []):
+        self.store, self.cfg, self.is_dark, self.extra = store, cfg, is_dark, extra       # extra: map layers plugins offer
         self.files = os.path.join(cfg.data_dir, "layers")
         self.cache = os.path.join(cfg.data_dir, "tilecache")
         self.jobs = {}
@@ -222,17 +203,46 @@ class Layers:
             if admin:
                 row["url"], row["file"] = r.get("url"), r.get("file")
             out.append(row)
-        if self.weather_on():
-            out += [dict({k: w.get(k) for k in ("id", "name", "type", "role", "attribution", "maxzoom", "opacity", "refresh_s", "color")}, minzoom=0, enabled=True, fixed=True, online=True, ahead=False, weather=True)
-                    for w in WEATHER]
+        out += [dict(r) for r in (self.extra() or [])]
+        looks = self.store.pref("layer_looks") or {}
+        for row in out:                       # how an overlay is drawn, as set in the layer manager: any overlay, a plugin's too
+            lk = looks.get(row["id"]) if row.get("role") == "overlay" else None
+            if lk:
+                row.update({k: lk[k] for k in ("opacity", "width") if k in lk})
+                if lk.get("color"):
+                    row["color"], row["color_set"] = lk["color"], True
+                row["look"] = lk
         return out
 
+    def set_look(self, lid, body):
+        """An overlay's colour (#rrggbb), line width (times the usual, 0.25 to 4) and opacity (0.1 to 1); "reset" goes
+        back to how it is drawn by default."""
+        if not any(r["id"] == lid and r.get("role") == "overlay" for r in self.list()):
+            raise LayerError("Layer not found.")
+        looks = dict(self.store.pref("layer_looks") or {})
+        lk = {} if body.get("look_reset") else dict(looks.get(lid) or {})
+        if "color" in body:
+            c = str(body["color"] or "")
+            if c and not re.fullmatch(r"#[0-9a-fA-F]{6}", c):
+                raise LayerError("A color is written #rrggbb.")
+            if c:
+                lk["color"] = c.lower()
+            else:
+                lk.pop("color", None)
+        for k, lo, hi in (("width", 0.25, 4.0), ("opacity", 0.1, 1.0)):
+            if k in body:
+                try:
+                    lk[k] = round(max(lo, min(hi, float(body[k]))), 2)
+                except (TypeError, ValueError):
+                    raise LayerError("That is not a number.")
+        if lk:
+            looks[lid] = lk
+        else:
+            looks.pop(lid, None)
+        self.store.set_pref("layer_looks", looks)
+        return next(r for r in self.list() if r["id"] == lid)
+
     def get(self, lid):
-        if lid.startswith("wx-"):
-            w = next((w for w in WEATHER if w["id"] == lid), None)
-            if not w or not self.weather_on():
-                raise LayerError("Layer not found.")
-            return w
         if lid == "server" and self.cfg.tiles:
             return {"id": "server", "type": "xyz", "url": self.cfg.tiles, "refresh_s": 0, "maxzoom": 22, "local": True}
         r = next((r for r in self._rows() if r["id"] == lid), None)
@@ -534,6 +544,12 @@ class Layers:
     def edit(self, lid, body):
         rows = self._rows()
         r = next((r for r in rows if r["id"] == lid), None)
+        look = {k: body[k] for k in ("color", "width", "opacity", "look_reset") if k in body}
+        if look and (not r or r.get("role") == "overlay"):
+            out = self.set_look(lid, look)
+            if not r or not (set(body) - set(look)):
+                return out
+            body = {k: v for k, v in body.items() if k not in look}
         if not r:
             raise LayerError("Layer not found.")
         if "name" in body:
@@ -561,6 +577,9 @@ class Layers:
             os.remove(os.path.join(self.files, r["file"]))
         self.clear_cache(lid)
         self._save([x for x in rows if x["id"] != lid])
+        looks = dict(self.store.pref("layer_looks") or {})
+        if looks.pop(lid, None) is not None:
+            self.store.set_pref("layer_looks", looks)
         return True
 
     # ---- handing out tiles and shapes
@@ -621,13 +640,6 @@ class Layers:
                 fh.write(data)
             os.replace(path + ".new", path)
             return data, "image/png"
-        if r["type"] == "special":
-            if self.is_dark():
-                raise LayerError("MeshFu is dark: nothing is fetched from outside.")
-            try:
-                return await self.special[lid](z, x, y), "image/png"
-            except Exception as e:
-                raise LayerError(str(e))
         if r["type"] not in ("xyz", "wms"):
             raise LayerError("This layer has no tiles.")
         if z > int(r.get("maxzoom") or 22):

@@ -73,7 +73,7 @@
   {#if !admin}<p class="soft">An administrator can install a TAK server.</p>
   {:else if !v}<p class="soft">Looking at this machine…</p>
   {:else}
-    <p class="small soft">MeshFu works without a TAK server. If your people use ATAK, iTAK or WinTAK, MeshFu can put a TAK server beside itself, or be pointed at one you already have. Nothing here is required, and you can come back to it at any time.</p>
+    <p class="small soft">MeshFu works without a TAK server. If your users use ATAK, iTAK or WinTAK, MeshFu can put a TAK server beside itself, or be pointed at one you already have. Nothing here is required, and you can come back to it at any time.</p>
     <div class="card">
       <h3>This machine</h3>
       <p>{f.cores} processor cores · {f.memory_gb ?? '?'} GB of memory ({f.memory_free_gb ?? '?'} GB free) · {f.disk_free_gb ?? '?'} GB of disk free · <span translate="no">{f.machine}</span></p>
@@ -113,7 +113,7 @@
               {#if !v.job?.server && v.fts}<p class="small">Devices connect to <strong translate="no">{v.fts.host}</strong>, port <strong>{v.fts.ports.cot}</strong> (plain) or <strong>{v.fts.ports.cot_tls}</strong> (encrypted). Data packages: port {v.fts.ports.packages}.</p>{/if}
               {#if v.job?.server}<p class="small">Devices connect to <strong translate="no">{v.job.server.host}</strong>, port <strong>{v.job.server.ports.cot}</strong> (plain) or <strong>{v.job.server.ports.cot_tls}</strong> (encrypted). Data packages: port {v.job.server.ports.packages}.</p>{/if}
               <div class="row wrap"><button class="primary" onclick={() => (app.tab = 'plugin:ftsadmin')}>Open FreeTAKServer management</button><button onclick={() => (app.tab = 'plugin:takserver')}>Connect MeshFu to it</button></div>
-              <p class="small soft">Under management you add the people and devices and hand out their connection packages. To have MeshFu's nodes appear in TAK, connect MeshFu to the server under TAK Server (address 127.0.0.1, the plain port).</p>
+              <p class="small soft">Under management you add the users and devices and hand out their connection packages. To have MeshFu's nodes appear in TAK, connect MeshFu to the server under TAK Server (address 127.0.0.1, the plain port).</p>
               <div class="row wrap small" style="margin-top:0.8em"><label class="row pick"><input type="checkbox" bind:checked={withData} /> also delete what it stored</label><button class="danger" onclick={remove}>Remove FreeTAKServer</button></div>
             {/if}
           {:else}
@@ -188,7 +188,7 @@
           {:else}
             {#if v.job?.kind === 'official' && v.job.state === 'failed'}<p class="bad"><strong>The build did not finish.</strong> {v.job.error}</p>{/if}
             <p><strong>1. Get the release file from tak.gov.</strong></p>
-            <p class="small">The TAK Product Center gives the server only to people with a tak.gov account. MeshFu never asks for that account: sign in there in your own browser and download the <strong>Docker</strong> release of TAK Server, a file named like <code>takserver-docker-5.7-RELEASE-14.zip</code>.</p>
+            <p class="small">The TAK Product Center gives the server only to users with a tak.gov account. MeshFu never asks for that account: sign in there in your own browser and download the <strong>Docker</strong> release of TAK Server, a file named like <code>takserver-docker-5.7-RELEASE-14.zip</code>.</p>
             <a class="button" href={v.official_site} target="_blank" rel="noopener noreferrer">Open tak.gov in a new tab</a>
             <p style="margin-top:0.9em"><strong>2. Give the file to MeshFu.</strong></p>
             {#if v.official_file}<p class="small">Received: <strong translate="no">{v.official_file.name}</strong> ({Math.round(v.official_file.bytes / 1e6)} MB).</p>{/if}

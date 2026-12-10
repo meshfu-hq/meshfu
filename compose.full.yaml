@@ -1,0 +1,11 @@
+# The Full setup, on top of compose.yaml:
+#     docker compose -f compose.yaml -f compose.full.yaml up -d
+# Adds what the TAK installer and the TAK, voice and video server management need: the Docker socket, and a privileged
+# container that reaches every device. That is the same as full control of the machine: use it only where MeshFu's
+# administrators are people you would give that to.
+services:
+  meshfu:
+    privileged: true
+    cap_add: [ALL]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock     # the TAK installer and the TAK, voice and video management

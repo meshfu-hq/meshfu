@@ -244,13 +244,6 @@ def test_waypoints_and_a_drivers_further_abilities(client):
     assert client.post("/api/radios/%s/call" % rid, json={"method": "snapshot"}, headers=H).status_code == 400       # only what the driver lists
 
 
-def test_a_meshtastic_waypoint_packet_is_read():
-    from meshfu.drivers.meshtastic_driver import read_packet
-    pkt = {"from": 0xAABBCCDD, "to": 0xFFFFFFFF, "id": 5, "channel": 1, "decoded": {"portnum": "WAYPOINT_APP", "waypoint": {"id": 99, "latitudeI": 470000000, "longitudeI": 80000000, "expire": 2000000000, "name": "Hut", "icon": 127968}}}
-    f = [x for x in read_packet(pkt, 1)["facts"] if x["fact"] == "waypoint"][0]
-    assert (f["wp_id"], f["name"], round(f["lat"], 3), f["icon"], f["deleted"]) == (99, "Hut", 47.0, "🏠", False)
-    gone = dict(pkt, decoded={"portnum": "WAYPOINT_APP", "waypoint": {"id": 99}})
-    assert [x for x in read_packet(gone, 1)["facts"] if x["fact"] == "waypoint"][0]["deleted"] is True
 
 
 def test_a_first_direct_message_refused_for_an_unknown_key_is_sent_again_once(client):
@@ -280,40 +273,8 @@ def test_go_dark_and_back(client):
     assert client.post("/api/radios/%s/messages" % rid, json={"text": "hi", "channel": 0}, headers=H).status_code == 200
 
 
-def test_wardrive_logs_packets_with_the_server_position(client):
-    assert client.get("/api/wardrive", headers=H).json()["on"] is False
-    client.put("/api/location", json={"lat": 39.1, "lon": -98.1, "name": "t"}, headers=H)
-    w = client.post("/api/wardrive", json={"on": True, "name": "Run 1"}, headers=H).json()
-    assert w["on"] and w["session"] == "Run 1"
-    rid = add_demo(client)[0]
-    client.post("/api/radios/%s/messages" % rid, json={"text": "ping", "channel": 0}, headers=H)       # the pretend radio answers, with a signal reading
-    got = wait(lambda: client.get("/api/wardrive/points?session=Run%201", headers=H).json()["features"], 15)
-    assert got[0]["geometry"]["coordinates"] == [-98.1, 39.1] and "snr" in got[0]["properties"] and got[0]["properties"]["color"].startswith("#")
-    s = client.post("/api/wardrive", json={"on": False}, headers=H).json()["sessions"][0]
-    assert s["session"] == "Run 1" and s["points"] >= 1 and s["km"] == 0
-    assert client.get("/api/wardrive/points?format=csv", headers=H).text.startswith("time_utc,latitude,longitude")
-    assert client.delete("/api/wardrive?session=Run%201", headers=H).json()["sessions"] == []
-    client.put("/api/plugins/wardrive", json={"enabled": False}, headers=H)
-    assert client.get("/api/wardrive", headers=H).status_code == 404
 
 
-def test_network_stress_test(client, monkeypatch):
-    from meshfu.services import stress as S
-    monkeypatch.setattr(S, "MIN_GAP_S", 0)
-    monkeypatch.setattr(S, "WAIT_S", 3)
-    assert S.verdict(10, 10, [2, 3]) == "Stable" and S.verdict(10, 9, [30, 40]) == "Mostly stable (slow)" and S.verdict(10, 6, [1]) == "Unstable"
-    assert S.verdict(10, 2, [1]) == "Unreliable" and S.verdict(10, 0, []) == "Unreachable"
-    rid = add_demo(client)[0]
-    assert client.post("/api/stress", json={"radio": rid, "nodes": []}, headers=H).status_code == 400
-    assert client.post("/api/stress", json={"radio": rid, "nodes": ["!demo0001"] * 30, "rounds": 50}, headers=H).status_code == 400          # more than a test may send
-    j = client.post("/api/stress", json={"radio": rid, "nodes": ["!demo0001", "!demo0002"], "rounds": 2, "gap_s": 1, "kind": "message"}, headers=H).json()
-    assert j["running"] and j["total"] == 4
-    assert client.post("/api/stress", json={"radio": rid, "nodes": ["!demo0001"]}, headers=H).status_code == 400                               # one at a time
-    done = wait(lambda: (lambda v: v if v["state"] == "done" else None)(client.get("/api/stress", headers=H).json()), 30)
-    assert done["sent"] == 4 and done["answered"] == 4 and done["rate"] == 100 and done["verdict"] == "Stable" and len(done["nodes"]) == 2
-    assert any("stress test" in a["what"] for a in client.get("/api/audit", headers=H).json())
-    client.post("/api/dark", json={"on": True}, headers=H)
-    assert client.post("/api/stress", json={"radio": rid, "nodes": ["!demo0001"]}, headers=H).status_code == 400
 
 
 def test_monitor_diagnostics_and_rf(client):
@@ -325,23 +286,6 @@ def test_monitor_diagnostics_and_rf(client):
     rf = wait(lambda: (lambda x: x if x["packets"] else None)(client.get("/api/radios/%s/rf?hours=1" % rid, headers=H).json()), 15)
     assert len(rf["series"]) == 48 and sum(b["count"] for b in rf["series"]) == rf["packets"] and rf["nodes"][0]["packets"] >= 1 and rf["snr"] is not None
     assert client.get("/api/diagnostics").status_code == 401
-
-
-def test_planner_direct_mode_and_route_details(client):
-    from meshfu.services import maps as M
-    r = client.post("/api/route", json={"stops": [[-98.10, 39.10, "A"], [-98.10, 39.20, "B"], [-98.00, 39.20, "C"]], "profile": "direct"}, headers=H).json()
-    assert r["direct"] and [l["bearing"] for l in r["legs"]] == [0, 90] and 11000 < r["legs"][0]["m"] < 11300 and r["turns"][1]["kind"] == "Head 90°" and r["turns"][-1]["kind"] == "arrive"
-    assert r["time_s"] > 0 and r["line"] == [[-98.10, 39.10], [-98.10, 39.20], [-98.00, 39.20]]
-    assert client.post("/api/route", json={"stops": [[-98.1, 39.1]], "profile": "direct"}, headers=H).status_code == 409
-    # a right-angle bend in a path is told as a turn to the right
-    line = [[-98.10, 39.10 + i * 0.0005] for i in range(10)] + [[-98.10 + i * 0.0006, 39.1045] for i in range(1, 10)]
-    t = M.turns_of(line)
-    assert [x["kind"] for x in t] == ["start", "Turn right", "arrive"] and 400 < t[1]["at_m"] < 600
-    chart, up, down = M.elevation_of([[0, 0, 100], [0, 0.001, 110], [0, 0.002, 104], [0, 0.003, 120]])
-    assert up == 26 and down == 6 and chart[0] == [0, 100.0]
-    sur, ways = M.surfaces_of([["Distance", "WayTags"], ["100", "highway=track surface=gravel"], ["300", "highway=residential surface=asphalt"], ["50", "highway=service"]])
-    assert sur == {"paved": 300, "unpaved": 100, "unknown": 50} and ways[0] == ["residential", 300]
-    assert [g[0] for g in client.get("/api/config").json()["maps"]["profile_groups"]] == ["On road", "Trails and off road"]
 
 
 def test_node_icon_and_picture(client, tmp_path):
@@ -387,43 +331,6 @@ def test_node_tags_team_and_build_stamp(client):
     assert len(client.get("/api/config").json()["build"]) in (0, 12)
 
 
-def test_coverage_estimate_on_made_up_land(client, monkeypatch):
-    import numpy as np
-    from meshfu.services import coverage as C
-    cov = C.Coverage(client.app.state.store_dir)
-
-    def flat(lat, lon):                               # level ground at 100 m
-        return np.full(lat.shape, 100.0, dtype=np.float32), True
-
-    def ridge(lat, lon):                              # the same, with a 400 m wall a few kilometers to the north
-        h = np.full(lat.shape, 100.0, dtype=np.float32)
-        h[(lat > 39.14) & (lat < 39.15)] = 500.0
-        return h, True
-    a = cov.assume({"hw": "HELTEC_V3", "role": "CLIENT"})
-    assert a["power_dbm"] == 21 and a["known_hw"] and a["height_m"] == 2.0 and cov.assume({"hw": "something new", "role": "ROUTER"})["height_m"] == 10.0
-    monkeypatch.setattr(cov, "heights", flat)
-    open_land = cov.estimate(39.1, -98.1, a, 30)
-    monkeypatch.setattr(cov, "heights", ridge)
-    cov._done.clear()
-    walled = cov.estimate(39.1, -98.1, a, 30)
-    assert open_land["image"].startswith("data:image/png;base64,") and len(open_land["corners"]) == 4 and 0.1 < open_land["covered_share"] <= 1
-    assert walled["covered_share"] < open_land["covered_share"] * 0.9                                  # the wall shadows the land behind it
-    strong = cov.estimate(39.1, -98.1, cov.assume({"hw": "STATION_G2", "role": "ROUTER"}), 30)
-    assert strong["covered_share"] > walled["covered_share"] and strong["assume"]["power_dbm"] == 30   # more power and a mast reach further
-    assert float(C.knife_edge_db(np.array([-2.0]))[0]) == 0 and 6 < float(C.knife_edge_db(np.array([0.0]))[0]) < 6.1 and float(C.knife_edge_db(np.array([2.0]))[0]) > 18
-    assert C.tile_name(39.5, -98.5) == ("N39", "N39W099") and C.tile_name(-0.5, 10.2) == ("S01", "S01E010")
-    nodes = [{"id": "a", "lat": 39.10, "lon": -98.10, "hw": "HELTEC_V3", "role": "CLIENT"}, {"id": "b", "lat": 39.10, "lon": -97.95, "hw": "HELTEC_V3", "role": "CLIENT"},
-             {"id": "c", "lat": 39.10, "lon": -97.80, "hw": "HELTEC_V3", "role": "CLIENT"}, {"id": "far", "lat": 39.9, "lon": -96.5, "hw": None, "role": None}]
-    monkeypatch.setattr(cov, "heights", flat)
-    cov._done.clear()
-    cloud = cov.area(nodes, [-98.3, 38.9, -97.6, 39.3], "signal", range_km=20)
-    assert cloud["nodes"] == 4 and cloud["unknown_hw"] == 1 and cloud["legend"][0]["label"] == "edge" and cloud["corners"][0] == [-98.3, 39.3]
-    hops = cov.area(nodes, [-98.3, 38.9, -97.6, 39.3], "hops", "a", range_km=20)
-    assert hops["hops"] == {"a": 0, "b": 1, "c": 2} and [l["label"] for l in hops["legend"]] == ["1 hop", "2 hops", "3 hops"]            # a chain: each node reaches only the next
-    import pytest as _pt
-    with _pt.raises(C.CoverageError):
-        cov.area(nodes, [-120, 30, -90, 50])                                    # far too large an area to estimate
-    assert client.get("/api/coverage", headers=H).json()["options"]["range_km"] == "30"
 
 
 def test_boundaries_drawn_on_the_map(client):

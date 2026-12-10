@@ -5,16 +5,17 @@
   import { api } from '../lib/api'
   import { MAY } from '../lib/plugins'
   import OptionsForm from './OptionsForm.svelte'
+  import PluginsV2 from './PluginsV2.svelte'
 
   const admin = $derived(app.me.role === 'admin')
   let filter = $state(''), show = $state<'all' | 'on' | 'off'>('all'), picker = $state<HTMLInputElement>()
   const SOURCE: Record<string, string> = { built: 'Built in', shipped: 'Included', added: 'Installed here' }
   const groups = $derived((['built', 'shipped', 'added'] as const).map((src) => ({
     src, title: { built: 'Built-in plugins', shipped: 'Included plugins', added: 'Installed plugins' }[src],
-    note: { built: 'Part of MeshFu. They can have a server component, which only responds while the plugin is enabled.',
-            shipped: 'Single-file plugins that come with MeshFu. They run sandboxed in the browser.',
-            added: 'Single-file plugins installed on this server. They run sandboxed in the browser and stay disabled until an administrator enables them.' }[src],
-    list: app.plugins.filter((p) => p.source === src && (show === 'all' || (show === 'on') === !!p.enabled) && (!filter.trim() || (p.name + ' ' + p.about).toLowerCase().includes(filter.trim().toLowerCase()))),
+    note: { built: 'Part of MeshFu for now. They are moving to interface version 2 plugins, one by one.',
+            shipped: 'Single-file plugins that come with MeshFu, written for interface version 1. They run sandboxed in the browser. Version 1 is deprecated and ends in MeshFu 1.0; these are moving to version 2.',
+            added: 'Single-file plugins installed on this server, written for interface version 1. Version 1 is deprecated and ends in MeshFu 1.0: ask their authors for a version 2 plugin file (.mfp).' }[src],
+    list: app.plugins.filter((p) => p.source === src && p.api !== 2 && (show === 'all' || (show === 'on') === !!p.enabled) && (!filter.trim() || (p.name + ' ' + p.about).toLowerCase().includes(filter.trim().toLowerCase()))),
   })))
   const reload = async () => { app.plugins = (await attempt(() => api('/api/plugins'))) || app.plugins }
   async function toggle(p: any) {
@@ -52,13 +53,15 @@
     <input bind:value={filter} placeholder="Search plugins" aria-label="Search plugins" style="max-width:16em" />
     <select bind:value={show} style="width:auto" aria-label="Show"><option value="all">All</option><option value="on">Enabled</option><option value="off">Disabled</option></select>
   </div>
-  <p class="small soft">{app.plugins.filter((p) => p.enabled).length} of {app.plugins.length} enabled.{admin ? '' : ' Only administrators can change plugins; you are viewing the enabled ones.'}</p>
+  <p class="small soft">{app.plugins.filter((p) => p.enabled).length} of {app.plugins.length} switched on.{admin ? '' : ' Only administrators can change plugins; you are viewing the enabled ones.'}</p>
+
+  <PluginsV2 {filter} {show} />
 
   {#if admin}
     <div class="card">
-      <h3>Install a plugin</h3>
+      <h3>Install a version 1 plugin (deprecated)</h3>
       <div class="row"><input type="file" accept=".html,.htm,text/html" bind:this={picker} aria-label="Plugin file" style="width:auto" /><button class="primary" onclick={install}>Install</button></div>
-      <p class="small soft">A plugin is a single HTML file (up to 256 KB). The file name becomes its ID: up to 24 letters, digits, hyphens or underscores. Installing a file with the same ID as an included plugin replaces it until you remove it. Developer guide: docs/PLUGINS.md. How to write one: the <a href="https://github.com/arugulax/meshfu/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener noreferrer">plugin guide</a>.</p>
+      <p class="small soft">A plugin is a single HTML file (up to 256 KB). The file name becomes its ID: up to 24 letters, digits, hyphens or underscores. Installing a file with the same ID as an included plugin replaces it until you remove it. Developer guide: docs/PLUGINS.md. How to write one: the <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener noreferrer">plugin guide</a>.</p>
     </div>
   {/if}
 

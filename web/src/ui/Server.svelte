@@ -157,38 +157,38 @@
   {#if !d}<p class="soft">Loading…</p>
   {:else if part === 'server'}
     <h2>Server</h2>
-    <p class="small soft">These settings apply to the whole install and to everyone who signs in.</p>
+    <p class="small soft">These settings apply to this server and every user.</p>
     <div class="card">
       <h3>Radio types</h3>
-      <p class="small soft">Every kind of radio is in MeshFu, but only the kinds switched on here can be used. A kind that is off has no radios running, so it costs no memory or processor time. Switching one off stops its radios; their history is kept.</p>
+      <p class="small soft">Only the radio types turned on here can be used. A type that is off uses no memory or processor time. Turning a type off stops its radios; their history is kept.</p>
       {#each kindsList as k (k.id)}
-        <div class="row line wrap"><span class="grow"><strong>{k.name}</strong> <span class="small soft">· {k.radios || 'no'} radio(s){k.note ? ' · ' + k.note : ''}</span></span>
-          {#if k.on}<span class="small">On</span><button disabled={!!kindBusy} onclick={() => kindOff(k)}>Switch off</button>
-          {:else}<button class="primary" disabled={!!kindBusy} onclick={() => kindOn(k)}>{k.accept ? 'Accept and switch on' : 'Switch on'}</button>{/if}</div>
+        <div class="row line wrap"><span class="grow"><strong>{k.name}</strong> <span class="small soft">· {k.radios ? k.radios + (k.radios === 1 ? ' radio' : ' radios') : 'no radios'}{k.note ? ' · ' + k.note : ''}</span></span>
+          {#if k.on}<span class="small">On</span><button disabled={!!kindBusy} onclick={() => kindOff(k)}>Turn off</button>
+          {:else}<button class="primary" disabled={!!kindBusy} onclick={() => kindOn(k)}>{k.accept ? 'Accept and turn on' : 'Turn on'}</button>{/if}</div>
         {#if k.accept && !k.on}<p class="small">{k.accept}</p>{/if}
       {/each}
     </div>
     <div class="card">
       <h3>Log</h3>
       <div class="row wrap">
-        <label class="row pick">Record <select bind:value={d.log_level} onchange={() => save(['log_level'])} style="width:auto"><option value="warning">Warnings only</option><option value="info">Normal</option><option value="debug">Debug (everything)</option></select></label>
+        <label class="row pick">Log level <select bind:value={d.log_level} onchange={() => save(['log_level'])} style="width:auto"><option value="warning">Warnings only</option><option value="info">Normal</option><option value="debug">Debug (everything)</option></select></label>
         <label class="row pick"><input type="checkbox" bind:checked={d.log_file} onchange={() => save(['log_file'])} /> Also write the log to a file</label>
       </div>
-      {#if d.log_path}<p class="small soft">File: <code translate="no">{d.log_path}</code> (up to four files of 2 MB; older lines are dropped).</p>{/if}
+      {#if d.log_path}<p class="small soft">File: <code translate="no">{d.log_path}</code> (up to four 2 MB files; the oldest lines are removed).</p>{/if}
       <div class="row wrap">
-        <label class="row pick">Show <select bind:value={level} style="width:auto"><option value="warning">Warnings</option><option value="info">Normal and above</option><option value="debug">Everything</option></select></label>
-        <label class="row pick"><input type="checkbox" bind:checked={follow} /> Follow</label>
+        <label class="row pick">Show <select bind:value={level} style="width:auto"><option value="warning">Warnings</option><option value="info">Normal</option><option value="debug">Everything</option></select></label>
+        <label class="row pick"><input type="checkbox" bind:checked={follow} /> Auto-scroll</label>
         <a class="button" href="/api/upkeep/log.txt" download>Download</a>
         <button onclick={() => (lines = [])}>Clear view</button>
       </div>
       <div class="log" bind:this={box} translate="no">
         {#each shown as x (x.n)}<div class={x.level}><span class="soft">{stamp(x.t)}</span> <strong>{x.source}</strong> {x.text}</div>{:else}<div class="soft">Nothing recorded at this level since the server started.</div>{/each}
       </div>
-      <p class="small soft">The server keeps the last 3,000 lines in memory. It records what the server and the radio drivers report, not message text.</p>
+      <p class="small soft">The last 3,000 lines are kept in memory. The log holds server and radio events, never message text.</p>
     </div>
     <div class="card">
       <h3>Scheduled adverts</h3>
-      <p class="small soft">A radio that announces itself can do so on a schedule. Off by default. The first one goes out a full interval after saving. A flood advert is relayed across the whole mesh and uses everyone's airtime: no more often than every 6 hours.</p>
+      <p class="small soft">Radios that can announce themselves can do it on a schedule (off by default). The first advert goes out one interval after saving. A flood advert is relayed across the whole mesh and uses everyone's airtime, so send it at most every 6 hours.</p>
       {#each advertRadios as r (r.id)}
         {@const a = d.advert[r.id]}
         <div class="row line wrap"><span class="grow">{r.label || r.id}</span>
@@ -197,12 +197,12 @@
           {#if a}<span>every</span><input type="number" min="1" max="720" value={a.every_h} aria-label="Hours" style="width:5em" onchange={(e) => setAdvert(r.id, a.name, Number(e.currentTarget.value))} /><span>hours</span>
             {#if d.advert_last[r.id]}<span class="small soft">counted from {stamp(d.advert_last[r.id])}</span>{/if}{/if}
         </div>
-      {:else}<p class="soft">No connected radio offers an advert.</p>{/each}
+      {:else}<p class="soft">No connected radio supports adverts.</p>{/each}
       {#if advertRadios.length}<button class="primary" onclick={() => save(['advert'])}>Save schedule</button>{/if}
     </div>
     <div class="card">
       <h3>Saved locations</h3>
-      <p class="small soft">Positions to set the home base to with one click, for a server that moves between known places.</p>
+      <p class="small soft">Places the home base can be switched to with one click, for a server that moves between known locations.</p>
       {#each d.places as p, i (i + p.name)}
         <div class="row line"><span class="grow" translate="no">{p.name}</span>
           <button onclick={() => usePlace(p)}>Use as home base</button>
@@ -211,26 +211,26 @@
       <form class="row" onsubmit={(e) => { e.preventDefault(); keepPlace() }}>
         <input bind:value={placeName} maxlength="80" placeholder="Name for the current home base position" aria-label="Name for the current home base position" disabled={!fix} /><button class="primary" disabled={!fix || !placeName.trim()}>Save current position</button></form>
       {#if !fix}<p class="small soft">The server has no position yet. Set one under Location first.</p>{/if}
-      <label class="row pick" style="margin-top:0.8em">Update radios that follow the server at most every
+      <label class="row pick" style="margin-top:0.8em">Update the position of radios that follow the server at most every
         <input type="number" min="1" max="1440" bind:value={d.follow_min} style="width:5em" onchange={() => save(['follow_min'])} /> minutes</label>
     </div>
   {:else if part === 'upkeep'}
     <h2>Upkeep and alerts</h2>
     <div class="card">
       <h3>Retention and limits</h3>
-      <p class="small soft">Applied once an hour, for each radio. 0 means no limit. A node you marked (a name, a note, a color, a pin, one of ours, a team member, a person) is never forgotten. Nodes are forgotten from MeshFu's list, not from the radio's own memory.</p>
+      <p class="small soft">Checked every hour for each radio; 0 means no limit. Nodes you have marked (named, noted, colored, pinned, in a group or linked to a contact) are always kept. Removing a node here doesn't remove it from the radio itself.</p>
       <div class="grid">
-        <label for="r1">Forget nodes that never sent a name, after (days)</label><input id="r1" type="number" min="0" bind:value={d.retention.unnamed_days} />
-        <label for="r2">Forget nodes not heard for (days)</label><input id="r2" type="number" min="0" bind:value={d.retention.unheard_days} />
-        <label for="r3">Most nodes kept per radio (50 or more)</label><input id="r3" type="number" min="0" bind:value={d.retention.max_nodes} />
-        <label for="r4">Most messages kept per radio (50 or more)</label><input id="r4" type="number" min="0" bind:value={d.retention.max_messages} />
+        <label for="r1">Remove unnamed nodes after (days)</label><input id="r1" type="number" min="0" bind:value={d.retention.unnamed_days} />
+        <label for="r2">Remove nodes not heard for (days)</label><input id="r2" type="number" min="0" bind:value={d.retention.unheard_days} />
+        <label for="r3">Maximum nodes per radio (at least 50)</label><input id="r3" type="number" min="0" bind:value={d.retention.max_nodes} />
+        <label for="r4">Maximum messages per radio (at least 50)</label><input id="r4" type="number" min="0" bind:value={d.retention.max_messages} />
       </div>
-      <div class="row wrap"><button class="primary" onclick={() => save(['retention'])}>Save</button><button onclick={() => tidy(true)}>Save and count what would go</button><button class="danger" onclick={() => tidy(false)}>Save and apply now</button></div>
+      <div class="row wrap"><button class="primary" onclick={() => save(['retention'])}>Save</button><button onclick={() => tidy(true)}>Save and preview</button><button class="danger" onclick={() => tidy(false)}>Save and apply now</button></div>
       {#if preview}<p class="small">{preview.dry_run ? 'Would forget' : 'Forgot'}: {preview.unnamed} unnamed nodes, {preview.unheard} unheard nodes, {preview.over_limit} nodes over the limit, {preview.messages} old messages.</p>{/if}
     </div>
     <div class="card">
       <h3>Blocked nodes</h3>
-      <p class="small soft">Messages from a blocked node are not stored, shown or alerted on, and its emergency reports are ignored. It stays on the node list and in the packet log. Messages already stored remain.</p>
+      <p class="small soft">A blocked node's messages are not stored, shown or alerted on, and its emergency reports are ignored. It still appears in the node list and packet log. Messages already stored are kept.</p>
       {#each d.blocked as key (key)}
         <div class="row line"><span class="grow"><NodeLink radio={key.split('|')[0]} node={key.split('|')[1]} /> <span class="small soft" translate="no">· {app.radios.find((x: any) => x.id === key.split('|')[0])?.label || key.split('|')[0]}</span></span><button onclick={() => { d.blocked = d.blocked.filter((x: string) => x !== key); save(['blocked'], 'Unblocked.') }}>Unblock</button></div>
       {:else}<p class="soft">None.</p>{/each}
@@ -242,13 +242,13 @@
     </div>
     <div class="card">
       <h3>Operational alerts</h3>
-      <p class="small soft">Shown to everyone signed in, with the "Diagnostics error" sound, written to the log and sent to webhooks that ask for alerts. Each is said once, and again only after the condition has cleared.</p>
-      <label class="row pick"><input type="checkbox" bind:checked={d.alerts.link_on} /> A radio link stays down for <input type="number" min="1" max="1440" bind:value={d.alerts.link_minutes} style="width:5em" aria-label="Minutes" /> minutes</label>
-      <label class="row pick"><input type="checkbox" bind:checked={d.alerts.silence_on} /> One of our nodes or a team member is not heard for <input type="number" min="1" max="720" bind:value={d.alerts.silence_hours} style="width:5em" aria-label="Hours" /> hours</label>
-      <label class="row pick"><input type="checkbox" bind:checked={d.alerts.diag_on} /> The mesh diagnostics find a degraded condition (a flooding node, a very busy channel)</label>
+      <p class="small soft">Shown to every signed-in user with the "Diagnostics error" sound, written to the log, and sent to webhooks that subscribe to alerts. Each alert goes off once, and again only after the problem clears.</p>
+      <label class="row pick"><input type="checkbox" bind:checked={d.alerts.link_on} /> A radio is disconnected for <input type="number" min="1" max="1440" bind:value={d.alerts.link_minutes} style="width:5em" aria-label="Minutes" /> minutes</label>
+      <label class="row pick"><input type="checkbox" bind:checked={d.alerts.silence_on} /> A personal or team node is not heard for <input type="number" min="1" max="720" bind:value={d.alerts.silence_hours} style="width:5em" aria-label="Hours" /> hours</label>
+      <label class="row pick"><input type="checkbox" bind:checked={d.alerts.diag_on} /> Diagnostics find a problem (a flooding node, a very busy channel)</label>
       <label for="cs">Callsign watchlist</label>
       <input id="cs" bind:value={calls} placeholder="Callsigns separated by commas, for example DL1ABC, OE3XYZ" translate="no" />
-      <p class="small soft">An alert is raised when a station with one of these callsigns in its name is heard after at least 30 minutes of silence. Any suffix (-7, -12) matches.</p>
+      <p class="small soft">Alerts when a station with one of these callsigns is heard after 30 minutes or more of silence. Suffixes (-7, -12) match too.</p>
       <button class="primary" onclick={saveAlerts}>Save alerts</button>
       {#if recent.length}
         <h3>Recent alerts</h3>
@@ -258,22 +258,22 @@
     <div class="card">
       <h3>Emergency reports (MECP)</h3>
       <label class="row pick"><input type="checkbox" bind:checked={d.mecp.buttons} /> Show the emergency report button in chats</label>
-      <label class="row pick long"><input type="checkbox" bind:checked={d.mecp.ic} /> This is an Incident Command station: a MAYDAY or URGENT report keeps sounding on every signed-in page until someone marks it seen, acknowledges it or resolves it</label>
+      <label class="row pick long"><input type="checkbox" bind:checked={d.mecp.ic} /> This is an Incident Command station: MAYDAY and URGENT reports keep sounding for every signed-in user until someone marks them seen, acknowledges or resolves them</label>
       <label class="row pick">Repeat the alarm every <input type="number" min="15" max="3600" bind:value={d.mecp.repeat_s} style="width:6em" aria-label="Seconds" /> seconds</label>
       <h3>Senders whose reports are ignored</h3>
       {#each d.mecp.blocked as key (key)}
         <div class="row line"><span class="grow"><NodeLink radio={key.split('|')[0]} node={key.split('|')[1]} /> <span class="small soft" translate="no">· {app.radios.find((x: any) => x.id === key.split('|')[0])?.label || key.split('|')[0]}</span></span><button onclick={() => (d.mecp.blocked = d.mecp.blocked.filter((x: string) => x !== key))}>Remove</button></div>
-      {:else}<p class="soft">None. Their ordinary messages are still shown; only their emergency reports are ignored.</p>{/each}
+      {:else}<p class="soft">None. Only emergency reports are ignored; regular messages still show.</p>{/each}
       <div class="row wrap">
         <select bind:value={pickRadio2} aria-label="Radio" style="width:auto" onchange={() => (pickNode2 = '')}><option value="">Radio…</option>{#each app.radios as r (r.id)}<option value={r.id}>{r.label || r.id}</option>{/each}</select>
         <select bind:value={pickNode2} aria-label="Node" style="max-width:20em" disabled={!pickRadio2} translate="no"><option value="">Node…</option>{#each nodesOf(pickRadio2) as n (n.node_id)}<option value={n.node_id}>{nodeName(pickRadio2, n.node_id)}</option>{/each}</select>
         <button disabled={!pickNode2} onclick={() => { d.mecp.blocked = [...new Set([...d.mecp.blocked, pickRadio2 + '|' + pickNode2])]; pickNode2 = '' }}>Add</button>
       </div>
       <h3>Rebroadcast bridge</h3>
-      <p class="small soft">An emergency report heard on one radio is sent once, unchanged, on each channel listed here that belongs to another radio, so a report on one mesh reaches the others. It transmits: choose channels where that is welcome. The same report is not passed on again within 15 minutes.</p>
+      <p class="small soft">An emergency report heard on one radio is resent once, unchanged, on each channel listed here from another radio, so a report on one mesh reaches the others. This transmits, so choose channels where that is welcome. The same report is not resent within 15 minutes.</p>
       {#each d.mecp.rebroadcast as t, i (t.radio + '|' + t.channel)}
         <div class="row line"><span class="grow" translate="no">{chanName(t)}</span><button onclick={() => (d.mecp.rebroadcast = d.mecp.rebroadcast.filter((_: any, k: number) => k !== i))}>Remove</button></div>
-      {:else}<p class="soft">Off: no channel chosen.</p>{/each}
+      {:else}<p class="soft">Off (no channels chosen).</p>{/each}
       <div class="row wrap">
         <select bind:value={rbRadio} aria-label="Radio" style="width:auto" onchange={() => (rbChannel = 0)}><option value="">Radio…</option>{#each app.radios.filter((r: any) => chans(r.id).length) as r (r.id)}<option value={r.id}>{r.label || r.id}</option>{/each}</select>
         <select bind:value={rbChannel} aria-label="Channel" style="width:auto" disabled={!rbRadio} translate="no">{#each chans(rbRadio) as c (c.index)}<option value={c.index}>{c.name || 'channel ' + c.index}</option>{/each}</select>
@@ -285,7 +285,7 @@
     <h2>Data</h2>
     <div class="card">
       <h3>Export and merge</h3>
-      <p class="small soft">The export holds nodes (with your names, notes and marks), people and messages as one JSON file. It holds no channel keys, passwords or secrets. Another MeshFu can merge it in: nothing there is overwritten, a known node only gains what it lacked, and a message already stored is skipped. Rows are matched by radio, so they are merged only for radios with the same identifier and type.</p>
+      <p class="small soft">Exports nodes (with your names, notes and marks), contacts and messages as one JSON file, without channel keys, passwords or other secrets. Another MeshFu server can merge it in: nothing is overwritten, known nodes only gain missing details, and messages already stored are skipped. Data is matched by radio, so it merges only into radios with the same ID and type.</p>
       <div class="row wrap">
         <label class="row pick">Messages from <select bind:value={days} style="width:auto"><option value={0}>all time</option><option value={7}>the last 7 days</option><option value={30}>the last 30 days</option><option value={365}>the last year</option></select></label>
         <a class="button" href={'/api/upkeep/export' + (days ? '?days=' + days : '')} download>Download export</a>
@@ -297,7 +297,7 @@
     </div>
     <div class="card">
       <h3>Instance settings</h3>
-      <p class="small soft">This server's whole configuration as one YAML file: radios and their options, accounts and roles, plugins, hooks, bridges, scheduled messages, people, the channel library, drawings, routes, your notes on nodes, Handheld radios lists and every setting. No messages, history, map files or pictures. Import it into another MeshFu and that server continues as this one was.</p>
+      <p class="small soft">This server's whole setup as one YAML file: radios and their options, accounts and roles, plugins, hooks, bridges, scheduled messages, contacts, the channel library, drawings, routes, your notes on nodes, Handheld radios lists and every setting. No messages, history, map files or pictures. Import it on another MeshFu server to carry on where this one left off.</p>
       <div class="row wrap"><input type="password" bind:value={phraseOut} placeholder="Passphrase for the secrets (optional)" autocomplete="new-password" style="width:18em" />
         <button disabled={!!instBusy} onclick={exportInstance}>{instBusy === 'export' ? 'Exporting…' : 'Export instance settings'}</button></div>
       <p class="small soft">With a passphrase (10 characters or more) the passwords, channel keys and other secrets go into the file encrypted with it; you need it again to import. Without one the file holds no secrets.</p>
@@ -314,12 +314,12 @@
     </div>
     <div class="card">
       <h3>Fault finding</h3>
-      <p class="small soft">The snapshot holds versions, the state of each radio, row counts, these settings and the recent log. It holds no connection addresses, keys, passwords, names of people, messages or positions. The support bundle is the snapshot and the whole log in one zip. The log can name radios and nodes: read it before sending it to anyone.</p>
+      <p class="small soft">The snapshot includes versions, radio states, row counts, these settings and the recent log, but no connection addresses, keys, passwords, user names, messages or positions. The support bundle adds the full log, zipped. The log can name radios and nodes, so read it before sharing it.</p>
       <div class="row wrap"><a class="button" href="/api/upkeep/snapshot" download>Download debug snapshot</a><a class="button" href="/api/upkeep/bundle" download>Download support bundle</a></div>
     </div>
     <div class="card danger-zone">
       <h3>Danger zone</h3>
-      <p class="small soft">Deletes stored data from this server for good. Radios, channels, accounts and settings are not touched. Download a server backup first if there is any doubt.</p>
+      <p class="small soft">Permanently deletes stored data from this server. Radios, channels, accounts and settings are not affected. If in doubt, download a server backup first.</p>
       <div class="row wrap">
         <select bind:value={what} aria-label="What to delete" style="width:auto">{#each CLEARS as [id, title]}<option value={id}>{title} ({d.counts?.[id] ?? 0})</option>{/each}</select>
         <select bind:value={clearRadio} aria-label="Radio" style="width:auto"><option value="">of every radio</option>{#each app.radios as r (r.id)}<option value={r.id}>of {r.label || r.id}</option>{/each}</select>

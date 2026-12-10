@@ -15,6 +15,8 @@ MULTIMESH_PRINTER   address of the map print worker (for example http://127.0.0.
 MESHFU_LOCAL_HOST   in a container without the host's network: the name the machine itself is reached by (install.sh sets it)
 MESHFU_DATA_HOST    in a container: where the data folder is on the machine itself (compose.yaml sets it)
 MESHFU_PLANNER_SITE, MESHFU_PLANNER_PROFILES   folders of a BRouter-Web build and of the routing profiles (see services/planner.py)
+MESHFU_PLUGINS      folders of plugins that come with this install (Lite's, the Super pack), separated by ":"
+                    (default /app/plugins in the container); plugins added on this server go to <data folder>/plugins
 """
 import os
 from dataclasses import dataclass
@@ -42,6 +44,7 @@ class Config:
     planner_profiles: str = ""  # the routing profiles (default <data folder>/planner/profiles2)
     sticks: str = ""
     usb_root: str = "/sys/bus/usb/devices"
+    plugins: str = ""           # folders of bundled plugins (interface version 2), ":"-separated
 
     @property
     def db_path(self):
@@ -77,4 +80,5 @@ def from_env(env=None):
         static=get("STATIC"),
         tiles=get("TILES"), tiles_attribution=get("TILES_ATTRIBUTION"),
         router=get("ROUTER").rstrip("/"), printer=get("PRINTER").rstrip("/"), sticks=get("STICKS"),
-        planner_site=get("PLANNER_SITE"), planner_profiles=get("PLANNER_PROFILES"), data_host=get("DATA_HOST"), local_host=get("LOCAL_HOST") or "127.0.0.1")
+        planner_site=get("PLANNER_SITE"), planner_profiles=get("PLANNER_PROFILES"), data_host=get("DATA_HOST"), local_host=get("LOCAL_HOST") or "127.0.0.1",
+        plugins=get("PLUGINS") or ("/app/plugins" if os.path.isdir("/app/plugins") else ""))

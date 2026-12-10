@@ -5,23 +5,30 @@
 #   ./install.sh --dir /srv/meshfu --port 8443
 #   ./install.sh --listen 127.0.0.1   answer on this machine only (for use behind a web server of your own)
 #   ./install.sh --yes           ask nothing (for a script)
+#   ./install.sh --super         MeshFu Super: every official plugin (Lite, the default, is the Meshtastic and MeshCore radios)
+#   ./install.sh --full          the Full setup: also the TAK installer and the TAK, voice and video server management
+#                                (a privileged container with the Docker socket: full control of this machine)
 #
-# Run it from a copy of the MeshFu source (this folder). It builds the image, makes the install folder with a
-# compose.yaml and an empty data folder, starts MeshFu, and waits until it answers. The install folder is the whole
+# Run it from a copy of the MeshFu source (this folder), or from an offline bundle. From the source it builds the
+# image; from an offline bundle (a saved image file meshfu-<version>-<lite|super>-<machine>.tar.gz beside this
+# script, and a plugin-store folder) it loads the image and needs no internet. Then it makes the install folder with
+# a compose.yaml and an empty data folder, starts MeshFu, and waits until it answers. The install folder is the whole
 # install: to move it, stop MeshFu, copy the folder to another machine, and run "docker compose up -d" there
 # (or this script again with the same --dir).
 #
 # What it needs: Docker (or Docker Desktop on Windows, with its WSL integration on). On Debian, Ubuntu and Fedora it
 # offers to install Docker from the system's own packages. It changes nothing else on the machine.
 
-DIR="$HOME/meshfu"; PORT=8200; YES=0; LISTEN=0.0.0.0
+DIR="$HOME/meshfu"; PORT=8200; YES=0; LISTEN=0.0.0.0; VARIANT=lite; FULL=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir) DIR="$2"; shift 2 ;;
     --port) PORT="$2"; shift 2 ;;
     --listen) LISTEN="$2"; shift 2 ;;
     --yes|-y) YES=1; shift ;;
-    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --super) VARIANT=super; shift ;;
+    --full) FULL=1; shift ;;
+    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $1 (see --help)"; exit 2 ;;
   esac
 done
@@ -32,7 +39,13 @@ ask() { [ "$YES" = 1 ] && return 0; printf '%s [y/N] ' "$1"; read -r a; [ "$a" =
 
 case "$PORT" in ''|*[!0-9]*) fail "--port takes a number." ;; esac
 case "$LISTEN" in *[!0-9a-fA-F.:]*|'') fail "--listen takes an address of this machine, for example 127.0.0.1." ;; esac
-[ -f "$SRC/Dockerfile" ] && [ -d "$SRC/meshfu" ] || fail "run this from a copy of the MeshFu source (Dockerfile not found beside this script)."
+case "$(uname -m)" in x86_64|amd64) MACHINE=x86_64 ;; aarch64|arm64) MACHINE=arm64 ;; *) MACHINE="$(uname -m)" ;; esac
+IMAGE_FILE=""                                  # an offline bundle: the saved image for this machine and variant
+for f in "$SRC"/meshfu-*-"${VARIANT}"-"${MACHINE}".tar.gz; do [ -f "$f" ] && IMAGE_FILE="$f"; done
+if [ -z "$IMAGE_FILE" ]; then
+  ls "$SRC"/meshfu-*.tar.gz >/dev/null 2>&1 && fail "this bundle has no MeshFu ${VARIANT} image for this machine (${MACHINE}). Files here: $(cd "$SRC" && ls meshfu-*.tar.gz | tr '\n' ' ')"
+  [ -f "$SRC/Dockerfile" ] && [ -d "$SRC/meshfu" ] || fail "run this from a copy of the MeshFu source or from an offline bundle (no Dockerfile and no image file beside this script)."
+fi
 [ "$(uname -s)" = Linux ] || fail "this script is for Linux and for WSL 2 on Windows. On Windows, open your WSL distribution and run it there."
 
 WSL=0
@@ -47,6 +60,7 @@ if ! command -v docker >/dev/null 2>&1; then
   if [ "$WSL" = 1 ]; then
     fail "Docker was not found. Install Docker Desktop on Windows and switch on its WSL integration for this distribution (Settings > Resources > WSL integration), then run this again."
   fi
+  [ -n "$IMAGE_FILE" ] && echo "Docker is needed first. With no internet, install it from this system's own packages on a USB stick or DVD."
   say "Docker is not installed."
   if command -v apt-get >/dev/null 2>&1; then PKG="sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 || sudo apt-get install -y docker.io docker-compose-plugin"
   elif command -v dnf >/dev/null 2>&1; then PKG="sudo dnf install -y moby-engine docker-compose || sudo dnf install -y docker docker-compose"
@@ -93,17 +107,27 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
 YAML
   else
+    if [ "$FULL" = 1 ]; then
+      ACCESS='    privileged: true
+'; SOCKET='      - /var/run/docker.sock:/var/run/docker.sock
+'; NOTE="# The Full setup: the container is privileged and holds the Docker socket, full control of this machine (docs/CONTAINER.md)."
+    else
+      ACCESS='    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    device_cgroup_rules: ["c 188:* rmw", "c 166:* rmw"]
+'; SOCKET=''; NOTE="# The Standard setup: not privileged, no Docker socket; USB serial radios, Bluetooth and SMS only (docs/CONTAINER.md)."
+    fi
     cat > "$DIR/compose.yaml" <<YAML
 # MeshFu (written by install.sh). The whole install is this folder: this file and data/.
-# The container is privileged and holds the Docker socket: it has full control of this machine (see docs/CONTAINER.md).
+${NOTE}
 services:
   meshfu:
     image: meshfu
     restart: unless-stopped
     init: true
     stop_grace_period: 30s
-    privileged: true
-    user: "0:0"
+${ACCESS}    user: "0:0"
     network_mode: host
     environment:
       MESHFU_HOST: "${LISTEN}"
@@ -113,17 +137,33 @@ services:
       - ./data:/data
       - /dev:/dev
       - /run/dbus:/run/dbus:ro
-      - /var/run/docker.sock:/var/run/docker.sock
-      - /etc/localtime:/etc/localtime:ro
+${SOCKET}      - /etc/localtime:/etc/localtime:ro
     logging:
       options: {max-size: "10m", max-file: "3"}
 YAML
   fi
 fi
 
-# ---- build and start
-say "Building the MeshFu image (a few minutes the first time)"
-$D build -q -t meshfu "$SRC" >/dev/null || fail "the image could not be built. Run:  $D build -t meshfu $SRC   to see why."
+# ---- the image: loaded from the bundle, or built from the source
+if [ -n "$IMAGE_FILE" ]; then
+  if [ -f "$SRC/SHA256SUMS" ]; then
+    say "Checking the bundle's files"
+    ( cd "$SRC" && sha256sum --quiet -c SHA256SUMS ) || fail "a file in the bundle is damaged or changed (SHA256SUMS does not match)."
+  fi
+  say "Loading the MeshFu image from $(basename "$IMAGE_FILE") (a minute or two)"
+  LOADED="$(gunzip -c "$IMAGE_FILE" | $D load | sed -n 's/^Loaded image: //p' | tail -1)"
+  [ -n "$LOADED" ] || fail "the image file could not be loaded."
+  $D tag "$LOADED" meshfu || fail "the loaded image could not be named."
+  if [ -d "$SRC/plugin-store" ]; then           # plugins MeshFu offers to install when something needs one, with no internet
+    mkdir -p "$DIR/data/plugin-store" && cp -a "$SRC/plugin-store/." "$DIR/data/plugin-store/" || fail "the plugin store could not be copied."
+  fi
+else
+  say "Building the MeshFu image (a few minutes the first time)"
+  PLUGINS="${PLUGINS:-$SRC/../meshfu-plugins/dist}"        # the plugin files, from the meshfu-plugins repository's tools/release.py
+  [ -d "$PLUGINS" ] || fail "no plugin files in $PLUGINS: run  python3 tools/release.py --key ...  in meshfu-plugins, or set PLUGINS."
+  $D build -q --build-context plugins="$PLUGINS" --build-arg VARIANT="${VARIANT:-lite}" -t meshfu "$SRC" >/dev/null \
+    || fail "the image could not be built. Run:  $D build --build-context plugins=$PLUGINS -t meshfu $SRC   to see why."
+fi
 say "Starting MeshFu"
 ( cd "$DIR" && $D compose up -d ) || fail "the container could not be started."
 printf 'Waiting for it to answer'

@@ -20,14 +20,16 @@ Import replaces the settings of this server with those in the file. Before it wr
 backup of this install (core/backup.py) into data/instance-backups/; MeshFu then restarts so that every part starts
 from the imported settings.
 """
-import base64, json, os, secrets as rnd, time
+import base64, json, os, re, secrets as rnd, time
 
 import yaml
 
 FORMAT, VERSION = "meshfu-instance", 1
 VOLATILE_PREFS = {"advert_last", "glass_unreviewed", "home_picture", "dark"}   # moments, pictures and states, not settings
-TABLES = ("radios", "accounts", "plugins", "plugin_store", "hooks", "bridges", "scheduled", "people", "channel_lib", "drawings", "routes")
-JSON_COLUMNS = {("radios", "options"), ("hooks", "kinds"), ("routes", "stops"), ("routes", "line"), ("drawings", "geometry"), ("plugins", "granted")}
+TABLES = ("radios", "accounts", "plugins", "plugin_store", "hooks", "bridges", "scheduled", "people", "channel_lib", "drawings")
+# tables that moved into a plugin's own database: a file from before keeps them under "tables", they go to the plugin
+MOVED = {"routes": "plan"}
+JSON_COLUMNS = {("radios", "options"), ("hooks", "kinds"), ("drawings", "geometry"), ("plugins", "granted")}
 NODE_NOTES = ("nickname", "color", "owned", "notes", "pin_lat", "pin_lon", "person_id", "icon", "team", "tags")
 SKIP_COLUMNS = {("hooks", "last_t"), ("hooks", "last_result"), ("scheduled", "last_t"), ("scheduled", "last_result")}
 
@@ -61,8 +63,32 @@ def _rows(store, table):
 
 
 class Instance:
-    def __init__(self, store, vault, data_dir, version):
-        self.store, self.vault, self.dir, self.version = store, vault, data_dir, version
+    def __init__(self, store, vault, data_dir, version, plugin_tables=lambda: []):
+        # plugin_tables(): [(plugin id, its database file, [tables that are settings])] (manifest "instance")
+        self.store, self.vault, self.dir, self.version, self.plugin_tables = store, vault, data_dir, version, plugin_tables
+
+    def _plugin_rows(self, path, table):
+        import sqlite3
+        if not os.path.isfile(path):
+            return None
+        db = sqlite3.connect(path)
+        db.row_factory = sqlite3.Row
+        try:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+                return None
+            out = []
+            for r in db.execute("SELECT * FROM %s" % table).fetchall():
+                row = dict(r)
+                for k, v in row.items():               # JSON kept as text (a plugin's settings) travels as JSON, so its secrets are found
+                    if isinstance(v, str) and v[:1] in "{[":
+                        try:
+                            row[k] = {"$json": json.loads(v)}
+                        except ValueError:
+                            pass
+                out.append(row)
+            return out
+        finally:
+            db.close()
 
     # ---- export ---------------------------------------------------------------------------------
     def export(self, passphrase=None):
@@ -101,6 +127,13 @@ class Instance:
         notes = [dict(r) for r in self.store._all("SELECT %s FROM nodes" % cols)]
         doc["node_notes"] = [n for n in notes if any(n.get(k) not in (None, "", 0) for k in NODE_NOTES)]
         doc["files"] = self._files()
+        plug = {}
+        for pid, path, tables in self.plugin_tables():
+            for t in tables:
+                rows = self._plugin_rows(path, t)
+                if rows is not None:
+                    plug.setdefault(pid, {})[t] = hide(rows)
+        doc["plugin_settings"] = plug
         if passphrase:
             salt = rnd.token_bytes(16)
             from cryptography.fernet import Fernet
@@ -115,8 +148,8 @@ class Instance:
     def _files(self):
         """Text files that are settings: plugins installed here, the transceiver file, the Handheld radios lists and library."""
         out = {}
-        wanted = [("plugins", lambda n: n.endswith(".html")), ("handhelds/lists", lambda n: n.endswith(".csv") or n == "index.json"),
-                  ("handhelds", lambda n: n == "library.json"), ("", lambda n: n == "sticks.json")]
+        wanted = [("plugins", lambda n: n.endswith(".html")), ("plugin-data/handhelds/lists", lambda n: n.endswith(".csv") or n == "index.json"),
+                  ("plugin-data/handhelds", lambda n: n == "library.json"), ("", lambda n: n == "sticks.json")]
         for folder, ok in wanted:
             base = os.path.join(self.dir, folder) if folder else self.dir
             if not os.path.isdir(base):
@@ -129,6 +162,41 @@ class Instance:
                     except UnicodeDecodeError:
                         pass
         return out
+
+    def _plugins_back(self, plug):
+        """Plugins' settings from the file: into the plugin's own database where its tables exist, otherwise kept in
+        plugin-data/<id>/import.json until the plugin first starts (the host applies it then)."""
+        import sqlite3
+        known = {pid: (path, tables) for pid, path, tables in self.plugin_tables()}
+        for pid, tables in plug.items():
+            if not isinstance(tables, dict):
+                continue
+            if pid not in known:                         # not installed here: kept until it is (its first start applies them)
+                if re.fullmatch(r"[a-z][a-z0-9-]{0,40}", str(pid)):
+                    keep = {t: rows for t, rows in tables.items() if isinstance(t, str) and isinstance(rows, list)}
+                    if keep:
+                        folder = os.path.join(self.dir, "plugin-data", pid)
+                        os.makedirs(folder, exist_ok=True)
+                        with open(os.path.join(folder, "import.json"), "w", encoding="utf-8") as fh:
+                            json.dump(keep, fh)
+                continue
+            path, allowed = known[pid]
+            tables = {t: rows for t, rows in tables.items() if t in allowed and isinstance(rows, list)}
+            waiting = {}
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            db = sqlite3.connect(path)
+            try:
+                for t, rows in tables.items():
+                    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (t,)).fetchone():
+                        waiting[t] = rows
+                        continue
+                    write_rows(db, t, rows)
+                db.commit()
+            finally:
+                db.close()
+            if waiting:
+                with open(os.path.join(os.path.dirname(path), "import.json"), "w", encoding="utf-8") as fh:
+                    json.dump(waiting, fh)
 
     # ---- import ---------------------------------------------------------------------------------
     def read(self, text, passphrase=None):
@@ -206,7 +274,14 @@ class Instance:
             sets = [k for k in NODE_NOTES if k in n]
             s._run("UPDATE nodes SET %s WHERE radio_id=? AND node_id=?" % ",".join("%s=?" % k for k in sets),
                    tuple(n[k] for k in sets) + (n["radio_id"], n["node_id"]))
+        moved = dict(doc.get("plugin_settings") or {})
+        for t, pid in MOVED.items():                    # an older file: its routes go to the Plan and print plugin
+            if (doc.get("tables") or {}).get(t) and t not in (moved.get(pid) or {}):
+                moved.setdefault(pid, {})[t] = [{k: ({"$json": v} if isinstance(v, (list, dict)) else v) for k, v in r.items()} for r in doc["tables"][t]]
+        self._plugins_back(fill(moved))
         for rel, body in (doc.get("files") or {}).items():
+            if rel.startswith("handhelds/"):                 # an export from before Handheld radios became a plugin
+                rel = "plugin-data/" + rel
             path = os.path.normpath(os.path.join(self.dir, rel))
             if not path.startswith(os.path.normpath(self.dir) + os.sep) or ".." in rel.split("/"):
                 continue
@@ -216,3 +291,14 @@ class Instance:
             os.replace(path + ".new", path)
         return {"radios": len(tables.get("radios") or []), "accounts": len(tables.get("accounts") or []),
                 "settings": len(doc.get("settings") or {}), "secrets": found is not None}
+
+
+def write_rows(db, table, rows):
+    """Replace a plugin table's rows with those from an instance file (JSON values back to text)."""
+    have = {r[1] for r in db.execute("PRAGMA table_info(%s)" % table).fetchall()}
+    db.execute("DELETE FROM %s" % table)
+    for row in rows:
+        row = {k: (json.dumps(v["$json"]) if isinstance(v, dict) and set(v) == {"$json"} else v) for k, v in row.items() if k in have}
+        if row:
+            cols = list(row)
+            db.execute("INSERT INTO %s (%s) VALUES (%s)" % (table, ",".join(cols), ",".join("?" * len(cols))), tuple(row[c] for c in cols))

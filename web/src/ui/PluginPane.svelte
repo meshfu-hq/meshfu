@@ -19,7 +19,10 @@
     void lang.n                                  // a change of language makes the frame again, in that language
     doc = ''; failed = ''; listening = new Set(); sendOk = false
     if (app.plugins.find((p) => p.id === pid)?.source === 'built') return      // a built-in plugin this page does not have yet: nothing to fetch
-    api(`/api/plugins/${pid}/code`).then((r) => { if (pid === id) doc = frameDoc(r.code, themeVars(), look.theme, prefs.lang, prefs.units, prefs.hour12, zone() || '', lang.words) }, (e) => { failed = e.message })
+    const p2 = app.plugins.find((p) => p.id === pid && p.api === 2)
+    const code = p2 ? fetch(`/plugins/${pid}/${p2.version}/index.html`, { credentials: 'same-origin', cache: 'no-cache' }).then((r) => { if (!r.ok) throw new Error('The plugin could not be loaded.'); return r.text() }).then((code) => ({ code }))
+                    : api(`/api/plugins/${pid}/code`)
+    code.then((r: any) => { if (pid === id) doc = frameDoc(r.code, themeVars(), look.theme, prefs.lang, prefs.units, prefs.hour12, zone() || '', lang.words) }, (e) => { failed = e.message })
   })
   $effect(() => { void look.n; tell('theme', { name: look.theme, vars: themeVars() }) })
   $effect(() => { tell('options', plugin?.values || {}) })

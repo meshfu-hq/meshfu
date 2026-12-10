@@ -18,6 +18,22 @@ def main():
             out.write(json.dumps(obj, separators=(",", ":")) + "\n")
 
     from .base import RadioError, load
+
+    def driver_class():
+        """The driver: from the plugin that provides this radio kind (MESHFU_DRIVER, set by the driver host), else
+        one still built into MeshFu."""
+        spec = os.environ.get("MESHFU_DRIVER")
+        if not spec:
+            return load(protocol)
+        spec = json.loads(spec)
+        for p in reversed(spec.get("paths", [])):
+            if p not in sys.path:
+                sys.path.insert(0, p)
+        import importlib
+        try:
+            return getattr(importlib.import_module(spec["module"]), spec["class"])
+        except ImportError as e:
+            raise RadioError("The %s plugin is missing part of what it needs (%s)." % (spec.get("plugin", protocol), e))
     driver = None
     for line in sys.stdin:
         try:
@@ -27,7 +43,7 @@ def main():
         mid, op = msg.get("id"), msg.get("op")
         try:
             if op == "start":
-                driver = load(protocol)(msg["conn"], lambda ev, data=None: send({"ev": ev, "data": data}), msg.get("options"))
+                driver = driver_class()(msg["conn"], lambda ev, data=None: send({"ev": ev, "data": data}), msg.get("options"))
                 driver.start()
                 result = driver.describe()
             elif op == "stop":

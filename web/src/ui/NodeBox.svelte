@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { app, attempt, nodeName, findNode, radioLabel, radioColor, ago, clock, openConv, say, tagsOf, STANDARD_TAGS } from '../lib/state.svelte'
+  import { slots } from '../lib/pluginsdk.svelte'
+  import { app, attempt, nodeName, findNode, radioLabel, radioColor, ago, clock, openConv, say, tagsOf, STANDARD_TAGS, groups, batteryKnown, batteryLow, batteryText } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import IconPicker from './IconPicker.svelte'
   import RemoteAdmin from './RemoteAdmin.svelte'
@@ -99,7 +100,7 @@
           {#if n.hw || n.role}<tr><th>Type</th><td>{[n.hw, n.role].filter(Boolean).join(' · ')}</td></tr>{/if}
           <tr><th>Heard</th><td>{ago(n.last_heard)}{n.hops != null ? (n.hops === 0 ? ', direct' : `, ${n.hops} hop${n.hops > 1 ? 's' : ''} away`) : ''}{n.via === 'mqtt' ? ', via MQTT' : ''}</td></tr>
           {#if n.snr != null}<tr><th>Signal</th><td>SNR {n.snr} dB{n.rssi != null ? `, RSSI ${n.rssi} dBm` : ''}</td></tr>{/if}
-          {#if n.battery != null}<tr><th>Battery</th><td class:bad={n.battery <= 15}>{Math.round(n.battery)} %{n.voltage ? `, ${n.voltage.toFixed(2)} V` : ''}</td></tr>{/if}
+          {#if batteryKnown(n.battery)}<tr><th>Battery</th><td class:bad={batteryLow(n.battery)}>{batteryText(n.battery)}{n.voltage ? `, ${n.voltage.toFixed(2)} V` : ''}</td></tr>{/if}
           <tr><th>Position</th><td>{n.lat != null ? `${n.lat.toFixed(5)}, ${n.lon.toFixed(5)} (${ago(n.pos_time)}${n.precision != null && n.precision < 32 ? ', approximate' : ''})` : 'Not reported'}</td></tr>
         </tbody>
       </table>
@@ -107,6 +108,7 @@
         <div class="row tools">
           <button onclick={() => { app.tab = 'inbox'; openConv({ radio: box.radio, channel: null, peer: box.node }); app.nodeBox = null }}>Message</button>
           {#each radio?.about?.node_tools || [] as [name, label]}<button onclick={() => ask(name)} disabled={radio?.status?.state !== 'connected'}>{label}</button>{/each}
+          {#each slots.actions.filter((x) => !x.protocols || x.protocols.includes(radio?.protocol || '')) as x (x.plugin + x.id)}<button onclick={() => { try { x.run({ radio: box.radio, id: box.node, name: n?.long_name || n?.short_name || box.node }) } catch (e) { console.warn(e) } }} title={'From the ' + x.plugin + ' plugin'}>{x.icon} {x.label}</button>{/each}
           {#if extras.has('voice_call')}<button onclick={placeCall} disabled={radio?.status?.state !== 'connected' || (app.call && app.call.status !== 'idle')} title="A voice call (Loom's Voice plugin, LXST)">📞 Call</button>{/if}
         </div>
       {/if}
@@ -174,8 +176,8 @@
           <label for="nb-o">Notes</label><textarea id="nb-o" bind:value={notes} rows="2"></textarea>
           <label for="nb-p">Corrected position (latitude, longitude). Leave empty to use the position the node reports.</label><input id="nb-p" bind:value={pin} placeholder="46.5, 7.9" />
           <div class="row" style="margin-top:0.7em">
-            <label class="row" style="margin:0"><input type="checkbox" checked={!!n.owned} onchange={(e) => attempt(() => api(path, 'PATCH', { owned: e.currentTarget.checked ? 1 : 0 }))} style="width:auto" /> Personal node</label>
-            <label class="row" style="margin:0"><input type="checkbox" checked={!!n.team} onchange={(e) => attempt(() => api(path, 'PATCH', { team: e.currentTarget.checked ? 1 : 0 }))} style="width:auto" /> Team member</label>
+            {#if groups().personal.on}<label class="row" style="margin:0"><input type="checkbox" checked={!!n.owned} onchange={(e) => attempt(() => api(path, 'PATCH', { owned: e.currentTarget.checked ? 1 : 0 }))} style="width:auto" /> {groups().personal.name}</label>{/if}
+            {#if groups().team.on}<label class="row" style="margin:0"><input type="checkbox" checked={!!n.team} onchange={(e) => attempt(() => api(path, 'PATCH', { team: e.currentTarget.checked ? 1 : 0 }))} style="width:auto" /> {groups().team.name}</label>{/if}
             <label class="row" style="margin:0">Color <input type="color" value={color || radioColor(box.radio)} onchange={(e) => (color = e.currentTarget.value)} style="width:3em;padding:0" /></label>
             {#if color}<button type="button" onclick={() => (color = '')}>Default color</button>{/if}
             <span class="grow"></span><button class="primary">Save</button>

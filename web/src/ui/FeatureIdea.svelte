@@ -3,7 +3,7 @@
   // nothing itself; the browser opens GitHub, where the person reviews it and submits with their own account.
   import { app } from '../lib/state.svelte'
 
-  const NEW_ISSUE = 'https://github.com/arugulax/meshfu/issues/new'
+  const NEW_ISSUE = 'https://github.com/meshfu-hq/meshfu/issues/new'
   const PARTS = ['MeshFu', 'A MeshFu plugin', 'Handheld radios (CHIRP)', 'MeshFu Pocket', 'MeshFu RadioHead', 'The website', 'Something else']
   let part = $state('MeshFu'), title = $state(''), problem = $state(''), idea = $state('')
   const version = $derived(`MeshFu ${app.config?.version || '?'} (page ${app.config?.build || '?'})`)

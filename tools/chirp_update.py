@@ -6,15 +6,18 @@
 1. Asks CHIRP's official repository (github.com/kk7ds/chirp) for its newest commit. Nothing new: stops.
 2. Downloads that commit and packs CHIRP's `chirp/` package (drivers, radio definitions and the core they need,
    without the desktop interface, its translations and icons) with a manifest (commit, date, sha256, models).
-3. Runs MeshFu's handheld tests against the pack (tests/test_handhelds.py, with MESHFU_CHIRP_PACK set), which read
-   and write CHIRP's sample radio images. Any failure stops here: nothing is published.
+3. Runs the Handheld radios plugin's tests against the pack (handhelds/tests/test_handhelds.py in the plugin
+   repository, with MESHFU_CHIRP_PACK set), which read and write CHIRP's sample radio images. Any failure stops here:
+   nothing is published.
 4. Publishes the pack and manifest as the release "chirp-pack" of the MeshFu repository (its files are replaced
-   each time, so the repository's history does not grow), and commits the new pin
-   (meshfu/handhelds_pin.json) to the working copy and the release copy, pushing the release copy.
+   each time, so the repository's history does not grow), and commits the new pin to the plugin repository
+   (handhelds/server/handhelds_pin.json) and to the release copy of MeshFu (meshfu/handhelds_pin.json, which MeshFu
+   0.98 reads), pushing the release copy.
 
 Everything it does is logged to stdout; run it from cron. Exit status: 0 published or nothing new, 1 failed.
 Settings (environment): MESHFU_SRC (default: this repository), MESHFU_RELEASE (the copy that is pushed),
-MESHFU_REPO (owner/name on GitHub), MESHFU_PYTHON (the Python with MeshFu's test dependencies).
+MESHFU_REPO (owner/name on GitHub), MESHFU_PYTHON (the Python with MeshFu's test dependencies), MESHFU_PLUGINS_SRC
+(the plugin repository; default: meshfu-plugins beside this repository).
 """
 import hashlib, io, json, os, shutil, subprocess, sys, tarfile, tempfile, time, urllib.request
 
@@ -22,9 +25,11 @@ UPSTREAM = "kk7ds/chirp"
 AGENT = "MeshFu-chirp-update/1.0 (+https://meshfu.com)"
 SRC = os.environ.get("MESHFU_SRC") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RELEASE = os.environ.get("MESHFU_RELEASE", "")
-REPO = os.environ.get("MESHFU_REPO", "arugulax/meshfu")
+REPO = os.environ.get("MESHFU_REPO", "meshfu-hq/meshfu")
 PYTHON = os.environ.get("MESHFU_PYTHON") or os.path.join(SRC, ".venv", "bin", "python")
-PIN = os.path.join("meshfu", "handhelds_pin.json")
+PIN = os.path.join("meshfu", "handhelds_pin.json")                          # in MeshFu 0.98's release copy
+PLUGINS = os.environ.get("MESHFU_PLUGINS_SRC") or os.path.join(os.path.dirname(SRC), "meshfu-plugins")
+PLUGIN_PIN = os.path.join("handhelds", "server", "handhelds_pin.json")          # in the plugin repository
 LEAVE_OUT = ("wxui", "locale", "share")              # the desktop program only
 GIT = ["git", "-c", "user.name=arugulax", "-c", "user.email=arugulax@users.noreply.github.com"]
 
@@ -42,7 +47,7 @@ def get(url, binary=False):
 
 def current_pin():
     try:
-        return json.load(open(os.path.join(SRC, PIN)))
+        return json.load(open(os.path.join(PLUGINS, PLUGIN_PIN)))
     except (OSError, ValueError):
         return {}
 
@@ -79,12 +84,12 @@ def test(pack_path, manifest, work):
     with tarfile.open(pack_path) as t:
         t.extractall(unpack, filter="data")
     env = dict(os.environ, MESHFU_CHIRP_PACK=unpack)
-    r = subprocess.run([PYTHON, "-m", "pytest", "-q", "tests/test_handhelds.py"], cwd=SRC, env=env, capture_output=True, text=True, timeout=900)
+    r = subprocess.run([PYTHON, "-m", "pytest", "-q", os.path.join("handhelds", "tests", "test_handhelds.py")], cwd=PLUGINS, env=env, capture_output=True, text=True, timeout=900)
     tail = (r.stdout or "").strip().splitlines()[-1:] or ["(no output)"]
     log("tests: " + tail[0])
     if r.returncode != 0 or " skipped" in tail[0]:
         raise RuntimeError("the handheld tests did not all pass against this CHIRP; nothing published:\n" + (r.stdout or "")[-3000:])
-    out = subprocess.run([PYTHON, "-I", os.path.join(SRC, "meshfu", "handhelds_worker.py")], input=json.dumps({"job": "models", "chirp_path": unpack}),
+    out = subprocess.run([PYTHON, "-I", os.path.join(PLUGINS, "handhelds", "server", "handhelds_worker.py")], input=json.dumps({"job": "models", "chirp_path": unpack}),
                          capture_output=True, text=True, timeout=300)
     models = json.loads(out.stdout.strip().splitlines()[-1])["done"]["models"]
     return len(models)
@@ -109,14 +114,14 @@ def publish(pack_path, manifest, work):
 
 def commit_pin(manifest, push):
     pin = {k: manifest[k] for k in ("commit", "date", "pack", "sha256", "models", "upstream_sha256", "tested")}
-    for repo in [SRC] + ([RELEASE] if RELEASE else []):
-        with open(os.path.join(repo, PIN), "w") as f:
+    for repo, where in [(PLUGINS, PLUGIN_PIN)] + ([(RELEASE, PIN)] if RELEASE else []):
+        with open(os.path.join(repo, where), "w") as f:
             json.dump(pin, f, indent=1)
             f.write("\n")
-        subprocess.run(GIT + ["-C", repo, "add", PIN], check=True)
+        subprocess.run(GIT + ["-C", repo, "add", where], check=True)
         if subprocess.run(["git", "-C", repo, "diff", "--cached", "--quiet"]).returncode != 0:
             subprocess.run(GIT + ["-C", repo, "commit", "-q", "-m", "Handheld radios: CHIRP radio drivers from %s (%s), %d models" % (
-                manifest["commit"][:7], manifest["date"][:10], manifest["models"]), "--", PIN], check=True)
+                manifest["commit"][:7], manifest["date"][:10], manifest["models"]), "--", where], check=True)
     if RELEASE and push:
         subprocess.run(["git", "-C", RELEASE, "push", "-q", "origin", "HEAD"], check=True)
         log("pushed the pin to %s" % REPO)

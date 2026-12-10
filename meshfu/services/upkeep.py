@@ -43,7 +43,7 @@ ACCEPT = {"reticulum": "Reticulum and LXMF are not under the GPL. Their license 
                        "By switching Reticulum on you accept those conditions from its author for this install."}
 NOTES = {"reticulum": "LoRa only for now, through a Reticulum node that has a LoRa radio. Full Reticulum support is planned.", "aprs": "Receive only until the radio is given a call sign: amateur, or GMRS on a radio modem.", "meshcom": "Receive only until the radio is given an amateur call sign.", "lora-sdr": "Receive only.",
          "adsb": "Receive only. Needs a decoder that is already running.", "ais": "Receive only. Needs a decoder that is already running.",
-         "sms": "Each text costs what the SIM's plan charges.", "iridium": "Every exchange with the satellite uses a credit of the account."}
+         "sms": "Carrier texting and data rates apply.", "iridium": "Carrier data rates apply: every exchange with the satellite uses a credit of the account."}
 FEEDS = ("adsb", "ais")                                  # these tidy themselves and are left alone here
 
 
@@ -286,9 +286,10 @@ class Upkeep:
         return (p.status if p else {}).get("state")
 
     def watch(self, now=None):
-        """A radio link that stays down, and one of our nodes gone quiet. Each is said once, and again only after it recovered."""
+        """A radio link that stays down, and a personal or team node gone quiet. Each is said once, and again only after it recovered."""
         now, a = now or time.time(), self.conf["alerts"]
         down, quiet = set(), set()
+        groups = self.store.pref("node_groups") or {}           # a group switched off (Settings, Node colors) is not watched
         for r in self.store.radios():
             rid = r["id"]
             if self.is_dark() or not r["enabled"] or self.off(r["protocol"]) or self._state(rid) == "connected":
@@ -301,7 +302,7 @@ class Upkeep:
             if a["silence_on"] and r["protocol"] not in FEEDS:
                 for n in self.store.nodes(rid):
                     heard = n["last_heard"] or 0
-                    if (n["owned"] or n["team"]) and heard and a["silence_hours"] * 3600 < now - heard < 30 * 86400:
+                    if ((n["owned"] and groups.get("personal", {}).get("on", True)) or (n["team"] and groups.get("team", {}).get("on", True))) and heard and a["silence_hours"] * 3600 < now - heard < 30 * 86400:
                         key = "quiet|%s|%s" % (rid, n["node_id"])
                         quiet.add(key)
                         self.alert(key, "silence", "attention", "A watched node has gone quiet", "%s was last heard %d hours ago." % (n["nickname"] or n["long_name"] or n["node_id"], (now - heard) // 3600), rid, n["node_id"])

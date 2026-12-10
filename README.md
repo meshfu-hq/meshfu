@@ -8,7 +8,7 @@ can open. It works with no internet connection.
 
 ## What it does
 
-- **Radios:** Meshtastic, MeshCore, Reticulum (over LoRa, the local network and the internet, through [MeshFu Loom](https://github.com/arugulax/meshfu-loom), which runs as its own program), Meshtastic over MQTT, APRS, SMS through a cellular modem, Iridium short
+- **Radios:** Meshtastic, MeshCore, Reticulum (over LoRa, the local network and the internet, through [MeshFu Loom](https://github.com/meshfu-hq/meshfu-loom), which runs as its own program), Meshtastic over MQTT, APRS, SMS through a cellular modem, Iridium short
   burst data, and receive-only feeds (MeshCom, LoRa by SDR, aircraft, ships). All are in the program; only Meshtastic
   is switched on to begin with, and an administrator switches on the others with one press each, so a kind you do
   not use costs nothing. Each radio runs in its own process.
@@ -36,13 +36,13 @@ can open. It works with no internet connection.
 - [Roadmap](ROADMAP.md): what comes next.
 
 Ideas and faults: **💡 Suggest a feature** and **🐞 Report a bug** in MeshFu, or the
-[issues](https://github.com/arugulax/meshfu/issues/new/choose) here.
+[issues](https://github.com/meshfu-hq/meshfu/issues/new/choose) here.
 
 ## Install
 
 On Linux, or inside WSL 2 on Windows, with Docker:
 
-    git clone https://github.com/arugulax/meshfu.git
+    git clone https://github.com/meshfu-hq/meshfu.git
     cd meshfu
     ./install.sh
 

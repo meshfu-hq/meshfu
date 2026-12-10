@@ -89,7 +89,7 @@
           {#each v.maps as m (m.file)}
             <label class="row pick"><input type="checkbox" checked={edit.maps.includes(m.file)} onchange={(e) => (edit.maps = toggle(edit.maps, m.file, e.currentTarget.checked))} /> <span translate="no">{m.file}</span> <span class="small soft">{Math.round(m.bytes / 1e6)} MB</span></label>
           {:else}<p class="small soft">No offline map exports yet.</p>{/each}
-          <label for="ke">A line for the person (optional)</label><input id="ke" bind:value={edit.note} maxlength="200" placeholder="Charge it first. Net check-in at 1900." />
+          <label for="ke">A line for the user (optional)</label><input id="ke" bind:value={edit.note} maxlength="200" placeholder="Charge it first. Net check-in at 1900." />
           <div class="row"><button class="primary">Save kit</button><button type="button" onclick={() => (edit = null)}>Cancel</button></div>
         </form>
       {/if}
@@ -100,17 +100,17 @@
         <h3>Hand a kit over</h3>
         <div class="row wrap">
           <div><label for="pk">Kit</label><select id="pk" bind:value={kitId}>{#each v.kits as k (k.id)}<option value={k.id}>{k.name}</option>{/each}</select></div>
-          <div class="grow"><label for="pw">For (the person's or device's name)</label><input id="pw" bind:value={who} maxlength="30" placeholder="Ann, or Relay 7" translate="no" /></div>
+          <div class="grow"><label for="pw">For (the user's or device's name)</label><input id="pw" bind:value={who} maxlength="30" placeholder="Ann, or Relay 7" translate="no" /></div>
         </div>
         <label for="pb">Address of this MeshFu, as the device will reach it</label><input id="pb" bind:value={base} translate="no" />
-        {#if kit?.tak.server}<label class="row pick"><input type="checkbox" bind:checked={withTak} /> Make a TAK user for this person and put the enrollment on the sheet</label>{/if}
+        {#if kit?.tak.server}<label class="row pick"><input type="checkbox" bind:checked={withTak} /> Make a TAK account for this user and put the enrollment on the sheet</label>{/if}
         <div class="row wrap" style="margin-top:0.6em">
           <button class="primary" disabled={!who.trim() || !!busy} onclick={makeSheet}>{busy === 'sheet' ? 'Making…' : 'Make a sheet'}</button>
           <span class="soft small">or</span>
           <select bind:value={radio} aria-label="Radio connected to this server" style="width:auto"><option value="">A radio connected to this server…</option>{#each radios as r (r.id)}<option value={r.id}>{r.label || r.id}</option>{/each}</select>
           <button disabled={!radio || !who.trim() || !!busy} onclick={write}>{busy === 'write' ? 'Writing…' : 'Write into this radio'}</button>
         </div>
-        <p class="small soft">A sheet holds the channel keys inside its QR codes, and a TAK sign-in when asked for: hand it only to the person it is for. Making one is recorded in the audit log. Map and TAK package links on it work for one day.</p>
+        <p class="small soft">A sheet holds the channel keys inside its QR codes, and a TAK sign-in when asked for: hand it only to the user it is for. Making one is recorded in the audit log. Map and TAK package links on it work for one day.</p>
         {#if wrote}<p>Written: {wrote.done.join(', ') || 'nothing needed changing'}.{#if wrote.skipped.length} Not on this kind of radio: {wrote.skipped.join(', ')}.{/if}</p>{/if}
       </div>
     {/if}

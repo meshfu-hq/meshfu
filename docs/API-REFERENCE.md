@@ -5,7 +5,7 @@ tokens, roles, live events, examples) is in [API.md](API.md).
 
 **Role** is the least an account needs: `viewer` < `operator` < `admin`; `none` means no sign-in. **Plugin**: the
 route answers 404 while that plugin is switched off. A description in italics is the handler's name: that route
-has no written description yet. 402 routes.
+has no written description yet. 343 routes.
 
 ## accounts
 
@@ -28,14 +28,6 @@ has no written description yet. 402 routes.
 |---|---|---|---|---|
 | GET | `/api/audit` | admin |  | _audit_ |
 | POST | `/api/audit/glass-reviewed` | admin |  | _glass reviewed_ |
-
-## automation
-
-| Method | Path | Role | Plugin | What it does |
-|---|---|---|---|---|
-| GET | `/api/automation` | admin | automation | _automation view_ |
-| PUT | `/api/automation` | admin | automation | _automation put_ |
-| POST | `/api/automation/notify/{nid}/test` | admin | automation | _automation test_ |
 
 ## backup
 
@@ -63,16 +55,6 @@ has no written description yet. 402 routes.
 | POST | `/api/bluetooth/power` | admin |  | _bluetooth power_ |
 | GET | `/api/bluetooth/status` | viewer |  | _bluetooth status_ |
 
-## board
-
-| Method | Path | Role | Plugin | What it does |
-|---|---|---|---|---|
-| GET | `/api/board` | viewer | board | _board view_ |
-| PUT | `/api/board` | admin | board | _board put_ |
-| DELETE | `/api/board/posts/{post_id}` | operator | board | _board remove_ |
-| GET | `/api/board/{name}` | viewer | board | _board posts_ |
-| POST | `/api/board/{name}` | operator | board | _board post_ |
-
 ## bridges
 
 | Method | Path | Role | Plugin | What it does |
@@ -99,20 +81,20 @@ has no written description yet. 402 routes.
 |---|---|---|---|---|
 | GET | `/api/config` | none |  | The server's version, API level, page build and the radio kinds on offer. No sign-in. |
 
-## coverage
-
-| Method | Path | Role | Plugin | What it does |
-|---|---|---|---|---|
-| GET | `/api/coverage` | viewer | coverage | _coverage status_ |
-| GET | `/api/coverage/area` | viewer | coverage | One coverage picture for the stretch of map given: best signal from any node, or hops from an origin (a node as "radio\|node", or the home base). |
-| GET | `/api/coverage/{radio_id}/{node_id}` | viewer | coverage | _coverage node_ |
-
 ## dark
 
 | Method | Path | Role | Plugin | What it does |
 |---|---|---|---|---|
 | GET | `/api/dark` | viewer |  | Whether the server has gone dark (everything that transmits stopped). |
 | POST | `/api/dark` | operator |  | Go dark, or come back: {on: true\|false}. |
+
+## datapacks
+
+| Method | Path | Role | Plugin | What it does |
+|---|---|---|---|---|
+| GET | `/api/datapacks` | admin |  | Data packs installed here and those that can be had (this machine's store, or the project's release). |
+| PUT | `/api/datapacks/file` | admin |  | Install a data pack from a file sent as the body of the request (it may be gigabytes: it is written to disk as it comes). |
+| POST | `/api/datapacks/get` | admin |  | Download a data pack and install it, in the background: {"id"}. Its progress is in GET /api/datapacks. |
 
 ## diagnostics
 
@@ -134,24 +116,6 @@ has no written description yet. 402 routes.
 | Method | Path | Role | Plugin | What it does |
 |---|---|---|---|---|
 | GET | `/api/export` | viewer |  | _export_ |
-
-## exports
-
-| Method | Path | Role | Plugin | What it does |
-|---|---|---|---|---|
-| GET | `/api/exports` | viewer | plan | _exports_ |
-| POST | `/api/exports` | operator | plan | _export start_ |
-| GET | `/api/exports/jobs/{job_id}` | viewer | plan | _export job_ |
-| GET | `/api/exports/{name}` | viewer | plan | _export get_ |
-| DELETE | `/api/exports/{name}` | operator | plan | _export delete_ |
-
-## feed
-
-| Method | Path | Role | Plugin | What it does |
-|---|---|---|---|---|
-| GET | `/api/feed` | admin | feed | _feed view_ |
-| PUT | `/api/feed` | admin | feed | _feed put_ |
-| POST | `/api/feed/push` | admin | feed | _feed push_ |
 
 ## ftsadmin
 
@@ -177,38 +141,6 @@ has no written description yet. 402 routes.
 | POST | `/api/ftsadmin/{sid}/streams/announce` | admin | ftsadmin | _manage announce_ |
 | POST | `/api/ftsadmin/{sid}/users` | admin | ftsadmin | _manage user_ |
 | DELETE | `/api/ftsadmin/{sid}/users/{name}` | admin | ftsadmin | _manage user delete_ |
-
-## games
-
-| Method | Path | Role | Plugin | What it does |
-|---|---|---|---|---|
-| GET | `/api/games/{kind}` | viewer |  | _games list_ |
-| POST | `/api/games/{kind}` | operator |  | _games invite_ |
-| POST | `/api/games/{kind}/{game_id}/{action}` | operator |  | _games act_ |
-
-## handhelds
-
-| Method | Path | Role | Plugin | What it does |
-|---|---|---|---|---|
-| GET | `/api/handhelds` | viewer | handhelds | _handhelds view_ |
-| GET | `/api/handhelds/backups/{name}` | admin | handhelds | _handhelds backup_ |
-| POST | `/api/handhelds/drivers/check` | admin | handhelds | _handhelds drivers check_ |
-| POST | `/api/handhelds/drivers/undo` | admin | handhelds | _handhelds drivers undo_ |
-| POST | `/api/handhelds/drivers/update` | admin | handhelds | _handhelds drivers update_ |
-| GET | `/api/handhelds/job` | viewer | handhelds | _handhelds job_ |
-| GET | `/api/handhelds/library` | viewer | handhelds | _handhelds library_ |
-| POST | `/api/handhelds/library` | operator | handhelds | _handhelds library add_ |
-| DELETE | `/api/handhelds/library/{bid}` | operator | handhelds | _handhelds library remove_ |
-| POST | `/api/handhelds/lists` | viewer | handhelds | _handhelds new_ |
-| GET | `/api/handhelds/lists/{lid}` | viewer | handhelds | _handhelds list_ |
-| PUT | `/api/handhelds/lists/{lid}` | viewer | handhelds | _handhelds put_ |
-| DELETE | `/api/handhelds/lists/{lid}` | viewer | handhelds | _handhelds delete_ |
-| GET | `/api/handhelds/lists/{lid}.csv` | viewer | handhelds | _handhelds list csv_ |
-| GET | `/api/handhelds/models` | operator | handhelds | _handhelds models_ |
-| POST | `/api/handhelds/order` | operator | handhelds | _handhelds order_ |
-| POST | `/api/handhelds/read` | admin | handhelds | _handhelds read_ |
-| POST | `/api/handhelds/restore` | admin | handhelds | _handhelds restore_ |
-| POST | `/api/handhelds/write` | admin | handhelds | _handhelds write_ |
 
 ## home
 
@@ -264,13 +196,6 @@ has no written description yet. 402 routes.
 | POST | `/api/instance/import` | admin |  | Replace this server's settings with an instance file's, then restart: {yaml, passphrase, confirm: "IMPORT"}. A full backup of this install is taken first (data/instance-backups/). |
 | POST | `/api/instance/preview` | admin |  | What an instance file holds, without changing anything: {yaml, passphrase}. |
 
-## irc
-
-| Method | Path | Role | Plugin | What it does |
-|---|---|---|---|---|
-| GET | `/api/irc` | admin | irc | _irc view_ |
-| PUT | `/api/irc` | admin | irc | _irc put_ |
-
 ## kinds
 
 | Method | Path | Role | Plugin | What it does |
@@ -300,7 +225,7 @@ has no written description yet. 402 routes.
 | POST | `/api/layers/{layer_id}/ahead` | admin |  | _layers ahead_ |
 | DELETE | `/api/layers/{layer_id}/cache` | admin |  | _layers clear_ |
 | GET | `/api/layers/{layer_id}/glyphs/{stack}/{span}.pbf` | viewer |  | _layers style glyphs_ |
-| GET | `/api/layers/{layer_id}/shapes` | viewer |  | _layers shapes_ |
+| GET | `/api/layers/{layer_id}/shapes` | viewer |  | A layer's shapes as GeoJSON. For a live layer a plugin offers, give the view: w, s, e, n. |
 | GET | `/api/layers/{layer_id}/sprite{suffix}` | viewer |  | _layers style sprite_ |
 | GET | `/api/layers/{layer_id}/style` | viewer |  | _layers style_ |
 | GET | `/api/layers/{layer_id}/vt/{n}/{z}/{x}/{y}` | viewer |  | _layers style tile_ |
@@ -387,12 +312,6 @@ has no written description yet. 402 routes.
 | POST | `/api/otsadmin/{sid}/users` | admin | otsadmin | _manage user_ |
 | DELETE | `/api/otsadmin/{sid}/users/{name}` | admin | otsadmin | _manage user delete_ |
 
-## paper
-
-| Method | Path | Role | Plugin | What it does |
-|---|---|---|---|---|
-| GET | `/api/paper` | viewer | plan | _paper_ |
-
 ## people
 
 | Method | Path | Role | Plugin | What it does |
@@ -418,18 +337,29 @@ has no written description yet. 402 routes.
 | GET | `/api/places/near` | viewer |  | _places near_ |
 | GET | `/api/places/search` | viewer |  | _places search_ |
 
-## planner
-
-| Method | Path | Role | Plugin | What it does |
-|---|---|---|---|---|
-| GET | `/api/planner` | viewer |  | _planner about_ |
-
 ## plugins
 
 | Method | Path | Role | Plugin | What it does |
 |---|---|---|---|---|
 | GET | `/api/plugins` | viewer |  | Everyone gets the plugins that are switched on; an administrator gets every one. |
 | POST | `/api/plugins` | admin |  | _plugin add_ |
+| GET | `/api/plugins/v2` | viewer |  | Plugins written for interface version 2: everyone gets those switched on; an administrator gets every one, with what each was granted, its countdown if superseded, and why one cannot run here. |
+| GET | `/api/plugins/v2-components` | admin |  | Parts that plugins need but MeshFu may not ship, with their license, site, version and whether they are here. |
+| POST | `/api/plugins/v2-components/{pid}/{cid}/file` | admin |  | Install a part from a file fetched elsewhere: {"data": base64, "accept_license": true}; it must be the tested version. |
+| POST | `/api/plugins/v2-components/{pid}/{cid}/get` | admin |  | Download a part from its own project and install it: {"accept_license": true} (its license was shown). |
+| POST | `/api/plugins/v2-get` | admin |  | Install an official plugin something needs, from this machine's plugin store or the project's release, and switch it on (with what it requires; its optional abilities stay off). {"id"}. No restart is needed. |
+| PUT | `/api/plugins/v2-glass` | admin |  | Break glass: superseded plugins keep running with no end date, for a widespread emergency. |
+| POST | `/api/plugins/v2-restart` | admin |  | Restart MeshFu so plugins switched on or installed start (radios keep their own processes). |
+| GET | `/api/plugins/v2-routes/{pid}` | viewer |  | The API routes a plugin owns: its screen may call these and nothing else. |
+| POST | `/api/plugins/v2/file` | admin |  | Install a plugin from a .mfp file: {"name", "data": base64}. Only administrators add plugins. |
+| PUT | `/api/plugins/v2/mode` | admin |  | Where plugins run: standard (official plugins inside MeshFu) or high (every plugin in its own process). Takes effect after a restart. |
+| PUT | `/api/plugins/v2/{pid}` | admin |  | Switch a plugin on (with the optional permissions allowed) or off. |
+| GET | `/api/plugins/v2/{pid}/data/{what}` | viewer |  | Data for a plugin's page part, exactly as its grants allow (positions blurred to its grant). |
+| POST | `/api/plugins/v2/{pid}/extend` | admin |  | _v2 extend_ |
+| PUT | `/api/plugins/v2/{pid}/mine` | operator |  | An operator switches an optional permission the administrator allowed, for themselves only. |
+| PUT | `/api/plugins/v2/{pid}/options` | admin |  | Change a plugin's options (only those its manifest declares, each brought to its type). |
+| POST | `/api/plugins/v2/{pid}/reminded` | admin |  | _v2 reminded_ |
+| POST | `/api/plugins/v2/{pid}/send` | operator |  | Send a message for a plugin's page part, within its grants and rates. |
 | PUT | `/api/plugins/{pid}` | admin |  | _plugin switch_ |
 | DELETE | `/api/plugins/{pid}` | admin |  | _plugin remove_ |
 | GET | `/api/plugins/{pid}/code` | viewer |  | _plugin code_ |
@@ -450,15 +380,6 @@ has no written description yet. 402 routes.
 | GET | `/api/prefs` | viewer |  | _prefs_ |
 | PUT | `/api/prefs` | admin |  | _prefs set_ |
 
-## print
-
-| Method | Path | Role | Plugin | What it does |
-|---|---|---|---|---|
-| POST | `/api/print` | operator | plan | _print place_ |
-| GET | `/api/print/files/{name}` | viewer | plan | _print file_ |
-| POST | `/api/print/files/{name}/paper` | operator | plan | _to paper_ |
-| GET | `/api/print/jobs/{job_id}` | viewer | plan | _print job_ |
-
 ## provision
 
 | Method | Path | Role | Plugin | What it does |
@@ -469,20 +390,13 @@ has no written description yet. 402 routes.
 | POST | `/api/provision/sheet` | admin | provision | _provision sheet_ |
 | POST | `/api/provision/write` | admin | provision | _provision write_ |
 
-## public
-
-| Method | Path | Role | Plugin | What it does |
-|---|---|---|---|---|
-| GET | `/api/public` | admin | public | _public view_ |
-| PUT | `/api/public` | admin | public | _public put_ |
-
 ## radios
 
 | Method | Path | Role | Plugin | What it does |
 |---|---|---|---|---|
 | GET | `/api/radios` | viewer |  | Every radio: its kind, connection, state, how it is linked, when it last heard anything, and what it can do. |
 | POST | `/api/radios` | admin |  | Add a radio: {protocol, conn, label, options}. |
-| PATCH | `/api/radios/{radio_id}` | admin |  | Change a radio's label, color or options. |
+| PATCH | `/api/radios/{radio_id}` | admin |  | Change how a radio shows: its name (label), its color, and the second words beside the name on the top bar (bar: "kind" for the kind of network, "channel" for its first channel's name, "none", or words of your own). |
 | DELETE | `/api/radios/{radio_id}` | admin |  | Remove a radio and everything stored for it (nodes, messages, positions). The radio itself is not changed. |
 | POST | `/api/radios/{radio_id}/action` | admin |  | _action_ |
 | POST | `/api/radios/{radio_id}/backups` | admin |  | _backup make_ |
@@ -520,38 +434,13 @@ has no written description yet. 402 routes.
 | POST | `/api/radios/{radio_id}/restore` | admin |  | _restore_ |
 | GET | `/api/radios/{radio_id}/rf` | viewer |  | _radio rf_ |
 | POST | `/api/radios/{radio_id}/seen` | viewer |  | _seen_ |
-| GET | `/api/radios/{radio_id}/settings` | admin |  | A radio's own settings, as far as its kind can tell them. |
-| PUT | `/api/radios/{radio_id}/settings` | admin |  | Change a radio's own settings (administrators). |
+| GET | `/api/radios/{radio_id}/settings` | admin |  | A radio's settings: its own (while connected), then its address and connection options. |
+| PUT | `/api/radios/{radio_id}/settings` | admin |  | Change a radio's settings (administrators). Its own go to the radio; its address and connection options are kept by MeshFu, and changing them restarts the radio. |
 | GET | `/api/radios/{radio_id}/stats` | viewer |  | A radio's traffic statistics. |
 | GET | `/api/radios/{radio_id}/tracks` | viewer |  | Positions over time, oldest first (?id= one node, ?hours= up to 720). |
 | GET | `/api/radios/{radio_id}/voicemail/{mid}` | operator |  | A voicemail message's sound (WAV), from the Reticulum radio's Voice plugin. |
 | POST | `/api/radios/{radio_id}/waypoints` | operator |  | Send a waypoint to the mesh. |
 | DELETE | `/api/radios/{radio_id}/waypoints/{wp_id}` | operator |  | _waypoint delete_ |
-
-## resources
-
-| Method | Path | Role | Plugin | What it does |
-|---|---|---|---|---|
-| GET | `/api/resources` | viewer | resources | _resources view_ |
-
-## route
-
-| Method | Path | Role | Plugin | What it does |
-|---|---|---|---|---|
-| POST | `/api/route` | viewer | plan | Plan a route through stops [[lon, lat, name?], ...]. |
-
-## routes
-
-| Method | Path | Role | Plugin | What it does |
-|---|---|---|---|---|
-| GET | `/api/routes` | viewer |  | _routes list_ |
-| POST | `/api/routes` | operator |  | _route save_ |
-| POST | `/api/routes/from-planner` | operator |  | Save what the planner page shows as a route, or as the new shape of a saved route (`id`). |
-| GET | `/api/routes/{route_id}` | viewer |  | _route get_ |
-| PUT | `/api/routes/{route_id}` | operator |  | _route update_ |
-| DELETE | `/api/routes/{route_id}` | operator |  | _route delete_ |
-| POST | `/api/routes/{route_id}/print` | operator |  | _print route_ |
-| POST | `/api/routes/{route_id}/send` | operator |  | NEW: share a route's stops as waypoints on a radio's channel, a few seconds apart. |
 
 ## scheduled
 
@@ -580,14 +469,6 @@ has no written description yet. 402 routes.
 |---|---|---|---|---|
 | GET | `/api/sticks` | viewer |  | _sticks view_ |
 | POST | `/api/sticks/{serial}` | admin |  | _stick assign_ |
-
-## stress
-
-| Method | Path | Role | Plugin | What it does |
-|---|---|---|---|---|
-| GET | `/api/stress` | viewer | stress | _stress view_ |
-| POST | `/api/stress` | operator | stress | _stress start_ |
-| DELETE | `/api/stress` | operator | stress | _stress stop_ |
 
 ## tak
 
@@ -653,14 +534,6 @@ has no written description yet. 402 routes.
 | POST | `/api/takstress` | admin | takstress | _takstress start_ |
 | DELETE | `/api/takstress` | admin | takstress | _takstress stop_ |
 
-## telemetry
-
-| Method | Path | Role | Plugin | What it does |
-|---|---|---|---|---|
-| GET | `/api/telemetry` | viewer | telemetry | The newest reading of every kind from every node heard in the last days. |
-| GET | `/api/telemetry/prometheus` | viewer | telemetry | The newest readings (at most an hour old) in the Prometheus text format, for Grafana and the like. Read it with an API token. |
-| GET | `/api/telemetry/series` | viewer | telemetry | One kind of reading over time, one line for each node (averaged into at most about 300 steps). |
-
 ## threads
 
 | Method | Path | Role | Plugin | What it does |
@@ -678,13 +551,6 @@ has no written description yet. 402 routes.
 | Method | Path | Role | Plugin | What it does |
 |---|---|---|---|---|
 | GET | `/api/tls/authority` | none |  | The certificate of this server's own authority, for a device to install once so that it trusts the page. No sign-in: it is public by nature. |
-
-## translate
-
-| Method | Path | Role | Plugin | What it does |
-|---|---|---|---|---|
-| GET | `/api/translate` | viewer | translate | _translate status_ |
-| POST | `/api/translate` | viewer | translate | _translate text_ |
 
 ## upkeep
 
@@ -755,31 +621,11 @@ has no written description yet. 402 routes.
 | POST | `/api/voice/{sid}/users` | admin | voice | _manage user_ |
 | DELETE | `/api/voice/{sid}/users/{name}` | admin | voice | _manage user delete_ |
 
-## wardrive
-
-| Method | Path | Role | Plugin | What it does |
-|---|---|---|---|---|
-| GET | `/api/wardrive` | viewer | wardrive | _wardrive view_ |
-| POST | `/api/wardrive` | operator | wardrive | _wardrive set_ |
-| DELETE | `/api/wardrive` | operator | wardrive | _wardrive remove_ |
-| GET | `/api/wardrive/points` | viewer | wardrive | _wardrive points_ |
-
 ## waypoints
 
 | Method | Path | Role | Plugin | What it does |
 |---|---|---|---|---|
 | GET | `/api/waypoints` | viewer |  | _waypoints_ |
-
-## weather
-
-| Method | Path | Role | Plugin | What it does |
-|---|---|---|---|---|
-| GET | `/api/weather` | viewer | weather | _weather get_ |
-| PUT | `/api/weather` | admin | weather | _weather put_ |
-| GET | `/api/weather/hourly` | viewer | weather | _weather hourly_ |
-| GET | `/api/weather/point` | viewer | weather | _weather point_ |
-| GET | `/api/weather/radar/{z}/{x}/{y}.png` | viewer | weather | _weather tile_ |
-| GET | `/api/weather/wind` | viewer | weather | _weather wind_ |
 
 ## ws
 

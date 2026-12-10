@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { askForPlugin, neededIn } from '../lib/needplugin.svelte'
   // The Map layers plugin: which maps this server offers, where they come from, and what is kept for offline use.
   import { onMount } from 'svelte'
   import { app, attempt, say } from '../lib/state.svelte'
@@ -23,12 +24,18 @@
     if (!f) { say('Choose a file first.'); return }
     busy = true
     try {
-      const r = await fetch(`/api/layers/file?name=${encodeURIComponent(f.name)}&role=${fileRole}`, { method: 'POST', body: f, credentials: 'same-origin' })
+      const send = () => fetch(`/api/layers/file?name=${encodeURIComponent(f.name)}&role=${fileRole}`, { method: 'POST', body: f, credentials: 'same-origin' })
+      let r = await send()
+      const needed = await neededIn(r)
+      if (needed && (await askForPlugin(needed))) r = await send()          // the plugin that reads it is now there: once more
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText)
       say('Layer added.'); if (picker) picker.value = ''
     } catch (err) { say((err as Error).message) }
     busy = false; load()
   }
+  // overlays drawn as lines and shapes take a color and a line width; pictures (tiles) only an opacity
+  const lines = (l: any) => ['geojson', 'kml', 'gpx', 'live'].includes(l.type) || !!l.vector_layers?.length
+  const WIDTHS: [number, string][] = [[0.5, 'Thinner'], [0.75, 'Thin'], [1, 'Normal'], [1.5, 'Thick'], [2, 'Thicker'], [3, 'Thickest']]
   const edit = async (l: any, body: object) => { await attempt(() => api('/api/layers/' + l.id, 'PATCH', body)); load() }
   async function remove(l: any) { if (confirm(`Remove the layer "${l.name}" and its stored tiles?`)) { await attempt(() => api('/api/layers/' + l.id, 'DELETE')); load() } }
   async function startAhead(l: any) {
@@ -61,7 +68,6 @@
             <button onclick={() => edit(l, { enabled: !l.enabled })}>{l.enabled ? 'Disable' : 'Enable'}</button>
             <button onclick={() => edit(l, { move: -1 })} disabled={i === 0} aria-label="Move up">↑</button><button onclick={() => edit(l, { move: 1 })} aria-label="Move down">↓</button>
             {#if ['xyz', 'wms', 'mbtiles', 'pmtiles', 'geotiff', 'gpkg-tiles'].includes(l.type)}<select value={l.role} onchange={(e) => edit(l, { role: e.currentTarget.value })} style="width:auto" aria-label="Role"><option value="base">Base map</option><option value="overlay">Overlay</option></select>{/if}
-            {#if l.role === 'overlay'}<label class="row" style="margin:0">Opacity <input type="range" min="0.1" max="1" step="0.1" value={l.opacity} onchange={(e) => edit(l, { opacity: Number(e.currentTarget.value) })} style="width:7em;padding:0" /></label>{/if}
             {#if l.online}<button onclick={() => (aheadFor = aheadFor === l.id ? '' : l.id)} disabled={!l.ahead} title={l.ahead ? '' : 'This source does not allow downloading areas ahead of time. Tiles you view are still stored.'}>Download area…</button>
               <button onclick={async () => { await attempt(() => api(`/api/layers/${l.id}/cache`, 'DELETE')); say('Stored tiles cleared.'); load() }}>Clear stored tiles</button>{/if}
             <button class="danger" onclick={() => remove(l)}>Remove</button>
@@ -75,7 +81,18 @@
                 {#if job.state === 'working'}<button onclick={() => api('/api/layers/jobs/' + job.id, 'DELETE')}>Stop</button>{/if}{/if}
             </div>
           {/if}
-        {:else if l.fixed}<div class="small soft">Configured when the server starts (MESHFU_TILES).</div>{/if}
+        {:else if l.fixed && !l.plugin}<div class="small soft">Configured when the server starts (MESHFU_TILES).</div>{/if}
+        {#if admin && l.role === 'overlay'}
+          <div class="row small tools look">
+            {#if lines(l)}
+              <label class="row" style="margin:0">Color <input type="color" value={l.color && /^#[0-9a-f]{6}$/i.test(l.color) ? l.color : '#d0245a'} onchange={(e) => edit(l, { color: e.currentTarget.value })} style="width:2.6em;padding:0;height:1.8em" /></label>
+              <label class="row" style="margin:0">Lines <select value={String(l.width || 1)} onchange={(e) => edit(l, { width: Number(e.currentTarget.value) })} style="width:auto">
+                {#each WIDTHS as [v, label] (v)}<option value={String(v)}>{label}</option>{/each}</select></label>
+            {/if}
+            <label class="row" style="margin:0">Opacity <input type="range" min="0.1" max="1" step="0.05" value={l.opacity ?? 1} onchange={(e) => edit(l, { opacity: Number(e.currentTarget.value) })} style="width:7em;padding:0" /> {Math.round((l.opacity ?? 1) * 100)}%</label>
+            {#if l.look}<button onclick={() => edit(l, { look_reset: true })} title="Back to how this layer is drawn by default">Reset</button>{/if}
+          </div>
+        {/if}
       </div>
     {:else}<p class="soft">No layers yet.{admin ? ' Add one below.' : ''}</p>{/each}
     {#if info?.cache}<p class="small soft">Stored for offline use: {info.cache.tiles.toLocaleString('en-US')} tiles, {size(info.cache.bytes)}.</p>{/if}

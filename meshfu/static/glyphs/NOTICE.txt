@@ -1,0 +1,4 @@
+The map's letters: "Noto Sans Regular", characters 0-255, as MapLibre glyphs (signed distance fields).
+Font: Noto Sans, Copyright 2022 The Noto Project Authors, under the SIL Open Font License 1.1 (OFL.txt here).
+The glyph file is the one published in https://github.com/protomaps/basemaps-assets (fonts/Noto Sans Regular).
+MeshFu uses it for the heights on contour lines.

@@ -52,7 +52,7 @@
     {/if}
     {#if issue}
       <h3 style="margin-top:1em">For a GitHub issue</h3>
-      <p class="small">Read it first: secrets are removed by pattern, which can miss things, and the log can name radios, nodes and people.</p>
+      <p class="small">Read it first: secrets are removed by pattern, which can miss things, and the log can name radios, nodes and users.</p>
       <textarea id="bi" readonly rows="12" class="mono" value={issue.markdown}></textarea>
       <div class="row wrap">
         <button class="primary" onclick={copyIssue}>{copied ? 'Copied' : 'Copy for GitHub'}</button>

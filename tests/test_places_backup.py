@@ -47,7 +47,6 @@ def test_backup_round_trip(tmp_path):
     cfg = Config(data_dir=str(a), demo=True, token="tok")
     with TestClient(create_app(cfg)) as c:
         c.post("/api/plugins", json={"id": "mine", "code": "<!-- name: Mine -->"}, headers=H)
-        c.put("/api/weather", json={"areas": []}, headers=H)
         got = c.get("/api/backup", headers=H)
         assert got.status_code == 200 and got.headers["content-type"] == "application/gzip" and c.get("/api/backup").status_code == 401
         assert any("backup" in x["what"] for x in c.get("/api/audit", headers=H).json())

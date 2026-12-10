@@ -1,7 +1,10 @@
 <script lang="ts">
+  import NeedPlugin from './ui/NeedPlugin.svelte'
   import { onMount } from 'svelte'
   import { app, start, signOut, attempt, setAlerts, setChip, chime, say } from './lib/state.svelte'
   import { api } from './lib/api'
+  import { slots, startPagePlugins, emitToPlugins } from './lib/pluginsdk.svelte'
+  import { taps } from './lib/state.svelte'
   import { ringing, acknowledge } from './lib/sounds.svelte'
   import CallBar from './ui/CallBar.svelte'
   import Login from './ui/Login.svelte'
@@ -14,30 +17,18 @@
   import NodeBox from './ui/NodeBox.svelte'
   import LocationBox from './ui/LocationBox.svelte'
   import Monitor from './ui/Monitor.svelte'
-  import PlanModes from './ui/PlanModes.svelte'
   import Incident from './ui/Incident.svelte'
   import PluginPane from './ui/PluginPane.svelte'
-  import Weather from './ui/Weather.svelte'
+  import PluginPane2 from './ui/PluginPane2.svelte'
+  import NodeGroups from './ui/NodeGroups.svelte'
+  import FirstStart from './ui/FirstStart.svelte'
   import Reticulum from './ui/Reticulum.svelte'
   import Layers from './ui/Layers.svelte'
-  import Wardrive from './ui/Wardrive.svelte'
-  import Stress from './ui/Stress.svelte'
-  import Translate from './ui/Translate.svelte'
   import TakServer from './ui/TakServer.svelte'
   import TakAdmin from './ui/TakAdmin.svelte'
-  import Telemetry from './ui/Telemetry.svelte'
-  import Board from './ui/Board.svelte'
   import TakStress from './ui/TakStress.svelte'
-  import Feed from './ui/Feed.svelte'
-  import Irc from './ui/Irc.svelte'
   import Settings from './ui/Settings.svelte'
-  import Games from './ui/Games.svelte'
-  import Public from './ui/Public.svelte'
-  import Automation from './ui/Automation.svelte'
-  import Resources from './ui/Resources.svelte'
-  import Coverage from './ui/Coverage.svelte'
   import Provision from './ui/Provision.svelte'
-  import Handhelds from './ui/Handhelds.svelte'
   import BugReport from './ui/BugReport.svelte'
   import FeatureIdea from './ui/FeatureIdea.svelte'
   import TakInstall from './ui/TakInstall.svelte'
@@ -48,7 +39,13 @@
   import { t } from './lib/i18n.svelte'
 
   let ready = $state(false)
-  onMount(async () => { await attempt(start); ready = true })
+  onMount(async () => {
+    await attempt(start); ready = true
+    if (app.me) {                                // plugins' page parts: their map layers, node buttons, bars and settings
+      taps.add((e) => emitToPlugins(e.kind, e.radio || '', e.data))
+      startPagePlugins()
+    }
+  })
 
   const openIncidents = $derived(app.incidents.filter((i) => i.state === 'open').length)
   const alarm = $derived(app.incidents.find((i) => i.state === 'open' && !i.seen && !i.drill && !i.mine && i.severity <= 1))
@@ -56,8 +53,9 @@
   $effect(() => { document.title = (unread ? `(${unread}) ` : '') + 'MeshFu' })
   // every pane there is: [name, title, icon]. Plugins that are switched on come after the built-in panes.
   const all = $derived([
-    ['map', t('Map'), '🗺️'], ['inbox', t('Inbox'), '💬'], ['incident', t('Incidents'), '🚨'], ['links', t('Links'), '🔗'], ['monitor', t('Monitor'), '📡'], ['radios', t('Radios'), '📻'],
-    ...app.plugins.filter((p) => p.enabled).map((p) => ['plugin:' + p.id, t(p.name), p.icon || '🧩']),
+    ['map', t('Map'), '🗺️'], ['inbox', t('Inbox'), '💬'], ['incident', t('Incidents'), '🚨'], ['links', t('Links'), '🔗'], ['monitor', t('Monitor'), '📡'], ['radios', t('Radios'), '📻'], ['layers', t('Map layers'), '🗺️'],
+    ...(app.radios.some((r) => (r.about?.extras || []).includes('files')) ? [['reticulum', t('Reticulum files and pages'), '📚']] : []),
+    ...app.plugins.filter((p) => p.enabled && (p.api !== 2 || p.page)).map((p) => ['plugin:' + p.id, t(p.name), p.icon || '🧩']),
     ['plugins', t('Plugin manager'), '🧩'], ['look', t('Settings'), '⚙️'], ...(app.me?.role === 'admin' ? [['takinstall', t('TAK installer'), '🧰'], ['admin', t('Admin'), '🛡️']] : []),
   ] as [string, string, string][])
   // the left bar: the user's own order first, anything new after it; hidden items are left out (Appearance always stays)
@@ -77,7 +75,7 @@
   let menu = $state<null | { pane: string; x: number; y: number }>(null)
   function paneMenu(e: MouseEvent, pane: string) {
     const el = e.target as HTMLElement
-    if (el.closest('input, textarea, select, a, .maplibregl-map, iframe, [contenteditable]') || e.shiftKey) return
+    if (el.closest('input, textarea, select, a, .maplibregl-map, iframe, [contenteditable], [data-own-menu]') || e.shiftKey) return
     e.preventDefault()
     menu = { pane, x: e.clientX, y: e.clientY }
   }
@@ -95,9 +93,34 @@
   function pick(id: string) {
     drawer = false
     if (!side) { app.tab = id; return }
-    panes = panes.includes(id) ? (panes.length > 1 ? panes.filter((t) => t !== id) : panes) : [...panes, id].slice(-4)
+    if (panes.includes(id)) { closePane(id); return }
+    panes = [...panes, id].slice(-4)
     app.tab = id
   }
+  // closing a pane: the one in front moves to a pane still open (else the rule below would bring the closed one back)
+  function closePane(id: string) {
+    if (panes.length < 2) return
+    panes = panes.filter((t) => t !== id)
+    if (app.tab === id) app.tab = panes[panes.length - 1]
+  }
+  // the columns' widths, as shares of the row, kept per pane on this device; the bar between two columns moves
+  let widths = $state<Record<string, number>>(JSON.parse(localStorage.getItem('meshfu-pane-widths') || '{}'))
+  $effect(() => { localStorage.setItem('meshfu-pane-widths', JSON.stringify(widths)) })
+  const share = (t: string) => (widths[t] > 0 ? widths[t] : 1)
+  function resize(e: PointerEvent, left: string, right: string) {
+    const bar = e.currentTarget as HTMLElement, l = bar.previousElementSibling as HTMLElement, r = bar.nextElementSibling as HTMLElement
+    if (!l || !r) return
+    e.preventDefault()
+    bar.setPointerCapture(e.pointerId)
+    const x0 = e.clientX, lw = l.getBoundingClientRect().width, rw = r.getBoundingClientRect().width, sum = share(left) + share(right), min = 180
+    const move = (ev: PointerEvent) => {
+      const nl = Math.max(min, Math.min(lw + rw - min, lw + ev.clientX - x0))
+      widths = { ...widths, [left]: (sum * nl) / (lw + rw), [right]: (sum * (lw + rw - nl)) / (lw + rw) }
+    }
+    const up = () => { bar.removeEventListener('pointermove', move); bar.removeEventListener('pointerup', up); bar.removeEventListener('pointercancel', up) }
+    bar.addEventListener('pointermove', move); bar.addEventListener('pointerup', up); bar.addEventListener('pointercancel', up)
+  }
+  function evenWidths() { const w = { ...widths }; for (const t of shownPanes) delete w[t]; widths = w }
   $effect(() => { localStorage.setItem('meshfu-side', side ? '1' : '0'); localStorage.setItem('meshfu-panes', JSON.stringify(panes)) })
   $effect(() => { if (side && !panes.includes(app.tab)) panes = [...panes, app.tab].slice(-4) })      // a jump made inside a pane (for example "Message" on the map) brings its pane in
   const fromHash = () => { const h = decodeURIComponent(location.hash.slice(1)); if (h && /^[a-z]+(:[A-Za-z0-9_-]{1,24})?$/.test(h)) { side = false; app.tab = h === 'plan' ? 'plugin:plan' : h } }
@@ -148,7 +171,7 @@
       <select class="alerts" value={app.alerts} onchange={(e) => setAlerts(e.currentTarget.value as any)} aria-label="Alerts" title="Sound and notifications for new messages">
         <option value="off">🔕 No alerts</option><option value="private">🔔 Direct and private</option><option value="all">🔔 All messages</option>
       </select>
-      <button class="plain" onclick={() => (prefs.theme = look.theme === 'light' || look.theme === 'contrast' ? 'dark' : 'light')} title={t('Switch between light and dark')} aria-label={t('Switch between light and dark')}>{look.theme === 'light' || look.theme === 'contrast' ? '🌙' : '☀️'}</button>
+      <button class="plain" onclick={() => { prefs.theme = look.theme === 'light' || look.theme === 'contrast' ? 'dark' : 'light'; prefs.themeChosen = true }} title={t('Switch between light and dark')} aria-label={t('Switch between light and dark')}>{look.theme === 'light' || look.theme === 'contrast' ? '🌙' : '☀️'}</button>
       <button class="plain" onclick={() => (app.showIdea = true)} title="Suggest a feature" aria-label="Suggest a feature">💡</button><button class="plain" onclick={() => (app.showBug = true)} title="Report a bug" aria-label="Report a bug">🐞</button>
       <span class="who small">{app.me.name} · {app.me.role}</span>
       <button class="plain" onclick={signOut} title="Sign out" aria-label="Sign out"><span class="word">{t('Sign out')}</span><span class="ico" aria-hidden="true">⏻</span></button>
@@ -169,7 +192,7 @@
       <div class="banner">Emergency access. This session ends in {left} min and its use is recorded in the audit log.</div>
     {/if}
     {#if app.me.tak_offer}
-      <div class="banner"><span class="grow">Do your people use TAK (ATAK, iTAK or WinTAK)? MeshFu can install a TAK server on this machine, or connect to one you already have. This is optional.</span>
+      <div class="banner"><span class="grow">Do your users use TAK (ATAK, iTAK or WinTAK)? MeshFu can install a TAK server on this machine, or connect to one you already have. This is optional.</span>
         <button class="primary" onclick={() => { app.me.tak_offer = false; app.tab = 'takinstall'; api('/api/installer/offered', 'POST').catch(() => {}) }}>Open the TAK installer</button>
         <button onclick={() => { app.me.tak_offer = false; api('/api/installer/offered', 'POST').catch(() => {}) }}>Not now</button></div>
     {/if}
@@ -199,20 +222,26 @@
         <label class="sidebox small" title="Show up to four panes side by side"><input type="checkbox" bind:checked={side} style="width:auto" /> <span class="word">{t('Side by side')}</span></label>
       </nav>
       <main>
-        {#each shownPanes as t (t)}
+        {#each Object.values(slots.bars) as b (b.plugin + b.id)}
+          <div class="plugbar {b.tone}" role="status"><span class="grow">{b.text}</span>{#each b.buttons as x}<button onclick={() => { try { b.press(x.id) } catch {} }}>{x.label}</button>{/each}</div>
+        {/each}
+        {#each shownPanes as t, i (t)}
+          {#if i > 0}<div class="divider" role="separator" aria-orientation="vertical" aria-label="Drag to change the columns' widths; double-click to make them even" title="Drag to change the widths; double-click to make them even"
+            onpointerdown={(e) => resize(e, shownPanes[i - 1], t)} ondblclick={evenWidths}></div>{/if}
           <section class="pane" class:several={shownPanes.length > 1} class:dense={!!paneOpt(t, 'dense')} role="group" aria-label={titleOf(t)} oncontextmenu={(e) => paneMenu(e, t)}
-            style="font-size:{paneOpt(t, 'size')}em;{paneOpt(t, 'tint') === 'panel' ? 'background:var(--panel);' : paneOpt(t, 'tint') === 'accent' ? 'background:color-mix(in srgb, var(--accent) 7%, var(--bg));' : ''}">
+            style="{shownPanes.length > 1 ? `flex:${share(t)} 1 0;` : ''}font-size:{paneOpt(t, 'size')}em;{paneOpt(t, 'tint') === 'panel' ? 'background:var(--panel);' : paneOpt(t, 'tint') === 'accent' ? 'background:color-mix(in srgb, var(--accent) 7%, var(--bg));' : ''}">
             {#if shownPanes.length > 1}
               <div class="panehead small"><strong>{titleOf(t)}</strong><span class="grow"></span>
                 <button onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); menu = { pane: t, x: r.right - 290, y: r.bottom + 4 } }} title="Customize this panel" aria-label="Customize this panel">⋯</button>
-                <a href={'#' + t} target="_blank" rel="noopener">Open in new tab</a><button onclick={() => pick(t)} aria-label="Close pane">×</button></div>
+                <a href={'#' + t} target="_blank" rel="noopener">Open in new tab</a><button onclick={() => closePane(t)} aria-label="Close pane" title="Close this pane">×</button></div>
             {/if}
             <div class="panebody">
-              {#if t === 'map'}<MapView />{:else if t === 'inbox'}<Inbox />{:else if t === 'incident'}<Incident />{:else if t === 'links'}<Links />{:else if t === 'monitor'}<Monitor />{:else if t === 'radios'}{#if app.manage}<RadioDetail />{:else}<Radios />{/if}{:else if t === 'look'}<Settings items={all} />{:else if t === 'plugins'}<Plugins />{:else if t === 'plugin:plan'}<PlanModes />{:else if t === 'plugin:weather'}<Weather />{:else if t === 'plugin:reticulum'}<Reticulum />{:else if t === 'plugin:layers'}<Layers />{:else if t === 'plugin:wardrive'}<Wardrive />{:else if t === 'plugin:stress'}<Stress />{:else if t === 'plugin:translate'}<Translate />{:else if t === 'plugin:takserver'}<TakServer />{:else if t === 'plugin:takadmin'}<TakAdmin base="/api/takadmin" title="TAK Server management" />{:else if t === 'plugin:otsadmin'}<TakAdmin base="/api/otsadmin" title="OpenTAKServer management" />{:else if t === 'plugin:ftsadmin'}<TakAdmin base="/api/ftsadmin" title="FreeTAKServer management" />{:else if t === 'plugin:voice'}<TakAdmin base="/api/voice" title="Voice (Mumble)" />{:else if t === 'plugin:video'}<TakAdmin base="/api/video" title="Video relay (MediaMTX)" />{:else if t === 'plugin:telemetry'}<Telemetry />{:else if t === 'plugin:board'}<Board />{:else if t === 'plugin:public'}<Public />{:else if t === 'plugin:automation'}<Automation />{:else if t === 'plugin:resources'}<Resources />{:else if t === 'plugin:coverage'}<Coverage />{:else if t === 'plugin:provision'}<Provision />{:else if t === 'plugin:handhelds'}<Handhelds />{:else if t === 'takinstall'}<TakInstall />{:else if t === 'plugin:tictactoe'}<Games kind="tictactoe" title="Tic-tac-toe" />{:else if t === 'plugin:checkers'}<Games kind="checkers" title="Checkers" />{:else if t === 'plugin:chess'}<Games kind="chess" title="Chess" />{:else if t === 'plugin:takstress'}<TakStress />{:else if t === 'plugin:feed'}<Feed />{:else if t === 'plugin:irc'}<Irc />{:else if t.startsWith('plugin:')}<PluginPane id={t.slice(7)} />{:else if t === 'admin'}<Admin />{/if}
+              {#if t === 'map'}<MapView />{:else if t === 'inbox'}<Inbox />{:else if t === 'incident'}<Incident />{:else if t === 'links'}<Links />{:else if t === 'monitor'}<Monitor />{:else if t === 'radios'}{#if app.manage}<RadioDetail />{:else}<Radios />{/if}{:else if t === 'look'}<Settings items={all} />{:else if t === 'plugins'}<Plugins />{:else if t === 'reticulum'}<Reticulum />{:else if t === 'layers'}<Layers />{:else if t === 'plugin:takserver'}<TakServer />{:else if t === 'plugin:takadmin'}<TakAdmin base="/api/takadmin" title="TAK Server management" />{:else if t === 'plugin:otsadmin'}<TakAdmin base="/api/otsadmin" title="OpenTAKServer management" />{:else if t === 'plugin:ftsadmin'}<TakAdmin base="/api/ftsadmin" title="FreeTAKServer management" />{:else if t === 'plugin:voice'}<TakAdmin base="/api/voice" title="Voice (Mumble)" />{:else if t === 'plugin:video'}<TakAdmin base="/api/video" title="Video relay (MediaMTX)" />{:else if t === 'plugin:provision'}<Provision />{:else if t === 'plugin:groups'}<NodeGroups />{:else if t === 'takinstall'}<TakInstall />{:else if t === 'plugin:takstress'}<TakStress />{:else if t.startsWith('plugin:') && app.plugins.some((p) => p.id === t.slice(7) && p.api === 2 && !p.frame)}<PluginPane2 id={t.slice(7)} />{:else if t.startsWith('plugin:')}<PluginPane id={t.slice(7)} />{:else if t === 'admin'}<Admin />{/if}
             </div>
           </section>
         {/each}
       </main>
+      {#if app.me?.role === 'admin'}<FirstStart />{/if}
     </div>
     {#if menu}<PaneMenu pane={menu.pane} title={titleOf(menu.pane)} x={menu.x} y={menu.y} close={() => (menu = null)} />{/if}
     {#if app.nodeBox}<NodeBox />{/if}
@@ -229,6 +258,8 @@
     {/if}
   </div>
 {/if}
+
+<NeedPlugin />
 
 <style>
   .shell { display: flex; flex-direction: column; height: 100%; }
@@ -269,7 +300,9 @@
   .sidebox { margin: 0; padding: 0.6em 0.9em; display: flex; gap: 0.4em; align-items: center; border-top: 1px solid var(--line); }
   .shade { display: none; }
   main { flex: 1; min-height: 0; min-width: 0; display: flex; }
-  .pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; } .pane.several { border-right: 2px solid var(--line); }
+  .pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .divider { flex: none; width: 6px; cursor: col-resize; background: var(--line); touch-action: none; }
+  .divider:hover, .divider:active { background: color-mix(in srgb, var(--accent) 50%, var(--line)); }
   .pane.dense :global(button), .pane.dense :global(input), .pane.dense :global(select) { padding-top: 0.15em; padding-bottom: 0.15em; } .pane.dense :global(.card) { padding: 0.5em; } .pane.dense :global(td), .pane.dense :global(th) { padding-top: 0.05em; padding-bottom: 0.05em; }
   .panehead { display: flex; gap: 0.6em; align-items: center; padding: 0.2em 0.6em; background: var(--panel); border-bottom: 1px solid var(--line); } .panehead button { padding: 0 0.4em; }
   .panebody { flex: 1; min-height: 0; display: flex; }
@@ -285,4 +318,6 @@
   }
   .ringing { position: fixed; top: 0.6em; left: 50%; transform: translateX(-50%); background: var(--card, #fff); color: var(--ink); border: 2px solid #b45309; padding: 0.6em 1em; border-radius: 8px; width: min(36em, 94vw); z-index: 60; box-shadow: 0 4px 18px rgba(0,0,0,.25); display: flex; flex-direction: column; gap: 0.4em; }
   .toast { position: fixed; bottom: 1em; left: 50%; transform: translateX(-50%); background: var(--head); color: var(--head-ink); padding: 0.6em 1em; border-radius: 8px; max-width: 90vw; z-index: 50; }
+  .plugbar { display: flex; gap: 0.5em; align-items: center; padding: 0.35em 0.7em; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .plugbar.warn { border-left: 4px solid #c88a00; } .plugbar.bad { border-left: 4px solid var(--bad); } .plugbar.ok { border-left: 4px solid var(--ok); } .plugbar.info { border-left: 4px solid var(--accent); }
 </style>

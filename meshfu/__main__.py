@@ -11,9 +11,26 @@ meshfu translate add FILE     install a translation model file already on this m
 meshfu translate              show which translation models are installed
 meshfu backup FILE            back up this entire installation to one file (it contains keys: keep it safe)
 meshfu restore FILE [--replace]   restore a backup (stop the server first)"""
-import argparse, getpass, sys
+import argparse, getpass, os, sys
 
 from .config import from_env
+
+
+def plugin_module(pid, name, cfg):
+    """(Translate, TranslateError) from the installed Translation plugin's server part (MeshFu's own plugin folders)."""
+    import glob, importlib.util
+    roots = [d for d in (cfg.plugins or os.environ.get("MESHFU_PLUGINS", "")).split(":") if d] + [os.path.join(cfg.data_dir, "plugins")]
+    for root in roots:
+        for f in sorted(glob.glob(os.path.join(root, pid, "server", name + ".py")) + glob.glob(os.path.join(root, pid, "*", "server", name + ".py")), reverse=True):
+            spec = importlib.util.spec_from_file_location("meshfu_plugin_%s_%s" % (pid, name), f)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod.Translate, mod.TranslateError
+    sys.exit("The Translation plugin is not installed on this server.")
+
+
+def plugin_folder(cfg, pid):
+    return os.path.join(cfg.data_dir, "plugin-data", pid)
 
 
 def main(argv=None):
@@ -36,6 +53,14 @@ def main(argv=None):
     tr.add_argument("args", nargs="*")
     bk = sub.add_parser("backup")
     bk.add_argument("file")
+    pg = sub.add_parser("plugins", help="install plugin files (.mfp) or a Super pack (.tar), each checked before it is unpacked")
+    pg.add_argument("what", choices=("install",))
+    pg.add_argument("files", nargs="+")
+    pg.add_argument("--into", default="", help="unpack here (for example the image's own plugins folder) in place of <data folder>/plugins")
+    pg.add_argument("--official-only", action="store_true", help="refuse anything not signed with the project's key")
+    dp = sub.add_parser("packs", help="check data packs (.mfdata) and add them to this machine's store, ready to install from the page with no internet")
+    dp.add_argument("what", choices=("add",))
+    dp.add_argument("files", nargs="+")
     rs = sub.add_parser("restore")
     rs.add_argument("file")
     rs.add_argument("--replace", action="store_true")
@@ -61,8 +86,8 @@ def main(argv=None):
         return
 
     if args.cmd == "translate":
-        from .services.translate import Translate, TranslateError
-        t = Translate(cfg.data_dir)
+        Translate, TranslateError = plugin_module("translate", "translate", cfg)
+        t = Translate(plugin_folder(cfg, "translate"))                    # the Translation plugin's own folder
         try:
             if args.what == "fetch":
                 if not args.args:
@@ -77,6 +102,68 @@ def main(argv=None):
         st = t.status()
         print("Engine %s. Models: %s" % ("installed" if st["engine"] else "NOT installed (pip install ctranslate2 sentencepiece py3langid)", ", ".join(p["name"] for p in st["pairs"]) or "none"))
         return
+
+    if args.cmd == "packs":
+        import hashlib, json as _json, shutil, tarfile, tempfile
+        from .services.datapacks import verify, PackError, _sha
+        store_dir = os.path.join(cfg.data_dir, "plugin-store")
+        os.makedirs(store_dir, exist_ok=True)
+        listing = os.path.join(store_dir, "data-packs.json")
+        rows = _json.load(open(listing)) if os.path.isfile(listing) else []
+        bad = 0
+        for f in args.files:
+            work = tempfile.mkdtemp(prefix="pack-check-")
+            try:
+                with tarfile.open(f) as t:
+                    t.extractall(work, filter="data")
+                meta = verify(work)
+            except (PackError, tarfile.TarError, OSError) as e:
+                print("%s: refused (%s)" % (f, e)); bad += 1
+                continue
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
+            name = "%s-%s.mfdata" % (meta["id"], meta.get("version", ""))
+            shutil.copyfile(f, os.path.join(store_dir, name))
+            rows = [r for r in rows if r.get("id") != meta["id"]] + [{"id": meta["id"], "name": meta.get("name") or meta["id"], "kind": meta["kind"],
+                    "version": meta.get("version", ""), "about": meta.get("about", ""), "machine": meta.get("machine", "any"), "file": name,
+                    "bytes": os.path.getsize(f), "sha256": _sha(f)}]
+            print("%s: %s %s added; install it under Plugins, Data packs." % (f, meta.get("name") or meta["id"], meta.get("version", "")))
+        with open(listing, "w") as fh:
+            _json.dump(rows, fh, indent=1)
+        sys.exit(1 if bad else 0)
+
+    if args.cmd == "plugins":
+        import io as _io, tarfile
+        from .plugin_host import package as P
+        into = args.into or os.path.join(cfg.data_dir, "plugins")
+        os.makedirs(into, exist_ok=True)
+        done, bad = [], []
+
+        def one(name, data):
+            try:
+                info = P.unpack(data, into)
+            except P.PackageError as e:
+                bad.append("%s: %s" % (name, e))
+                return
+            if args.official_only and info.get("trust") != "official":
+                import shutil
+                shutil.rmtree(info["folder"], ignore_errors=True)
+                bad.append("%s: not signed with the project's key" % name)
+                return
+            done.append("%s %s (%s)" % (info["manifest"]["id"], info["manifest"]["version"], info.get("trust")))
+        for f in args.files:
+            if f.endswith(".tar"):
+                with tarfile.open(f) as t:
+                    for m in t.getmembers():
+                        if m.isfile() and m.name.endswith(".mfp") and "/" not in m.name:
+                            one(m.name, t.extractfile(m).read())
+            else:
+                one(os.path.basename(f), open(f, "rb").read())
+        for d in done:
+            print("installed " + d)
+        for b in bad:
+            print("REFUSED " + b, file=sys.stderr)
+        sys.exit(1 if bad else 0)
 
     if args.cmd in ("backup", "restore"):
         from .core import backup
@@ -129,7 +216,7 @@ def main(argv=None):
         cfg.tls_cert, cfg.tls_key, _ca = webcert.ensure(cfg.data_dir, cfg.host, cfg.tls_names)
     # one server per data folder: a second one on the same database (the same folder started twice, by hand and by a
     # container, say) would have both writing it and both holding the radios
-    import fcntl, os
+    import fcntl
     os.makedirs(cfg.data_dir, exist_ok=True)
     try:
         guard = open(os.path.join(cfg.data_dir, "server.lock"), "a")

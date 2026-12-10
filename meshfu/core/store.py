@@ -135,6 +135,16 @@ ALTER TABLE people ADD COLUMN prefer TEXT;
 """, """
 ALTER TABLE people DROP COLUMN prefer;
 """),       # the way a person prefers to be reached: {"radio", "node_id"}
+    ("""
+CREATE TABLE plugin_grants (plugin TEXT NOT NULL, scope TEXT NOT NULL, required INTEGER NOT NULL, allowed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (plugin, scope));
+CREATE TABLE plugin_choices (plugin TEXT NOT NULL, account TEXT NOT NULL, scope TEXT NOT NULL, used INTEGER NOT NULL, PRIMARY KEY (plugin, account, scope));
+CREATE TABLE app_keys (key_hash TEXT PRIMARY KEY, plugin TEXT NOT NULL, digest TEXT NOT NULL, created REAL, revoked REAL);
+CREATE TABLE plugin_versions (plugin TEXT PRIMARY KEY, version TEXT, digest TEXT, trust TEXT, newer TEXT, learned REAL, grace_until REAL,
+  extended TEXT, withdrawn INTEGER DEFAULT 0, reminded REAL);
+""", """
+DROP TABLE plugin_versions; DROP TABLE app_keys; DROP TABLE plugin_choices; DROP TABLE plugin_grants;
+"""),       # interface version 2: what each plugin was granted, operators' own choices, app keys, versions and updates
+    ("ALTER TABLE radios ADD COLUMN bar TEXT;", "ALTER TABLE radios DROP COLUMN bar;"),         # the second words on the top bar: kind, channel, none or own text
 ]
 
 NODE_HEARD = ("long_name", "short_name", "hw", "role", "public_key", "battery", "voltage", "snr", "rssi", "hops", "via")
@@ -246,7 +256,7 @@ class Store:
 
     def update_radio(self, radio_id, **fields):
         for k, v in fields.items():
-            if k not in ("label", "color", "enabled", "conn"):
+            if k not in ("label", "color", "enabled", "conn", "bar"):
                 raise ValueError(k)
             self._run("UPDATE radios SET %s=? WHERE id=?" % k, (v, radio_id))
         return self.radio(radio_id)
@@ -390,6 +400,49 @@ class Store:
                 db.execute("DELETE FROM %s WHERE radio_id=? AND node_id=?" % t, (radio_id, node_id))
 
     # ---- plugins: which are switched on, and what each keeps
+    # ---- interface version 2: grants, choices, app keys, versions
+    def grants(self, pid):
+        return self._all("SELECT scope, required, allowed FROM plugin_grants WHERE plugin=? ORDER BY required DESC, scope", (pid,))
+
+    def set_grants(self, pid, rows):
+        """rows: [(scope, required, allowed)]; replaces the plugin's grants."""
+        with self._lock:
+            self._run("DELETE FROM plugin_grants WHERE plugin=?", (pid,))
+            for scope, required, allowed in rows:
+                self._run("INSERT INTO plugin_grants (plugin, scope, required, allowed) VALUES (?,?,?,?)", (pid, scope, int(bool(required)), int(bool(allowed))))
+
+    def choices(self, pid, account):
+        return {r["scope"]: bool(r["used"]) for r in self._all("SELECT scope, used FROM plugin_choices WHERE plugin=? AND account=?", (pid, account))}
+
+    def set_choice(self, pid, account, scope, used):
+        self._run("INSERT INTO plugin_choices (plugin, account, scope, used) VALUES (?,?,?,?) ON CONFLICT(plugin, account, scope) DO UPDATE SET used=excluded.used",
+                  (pid, account, scope, int(bool(used))))
+
+    def add_app_key(self, key_hash, pid, digest, t):
+        self._run("INSERT INTO app_keys (key_hash, plugin, digest, created) VALUES (?,?,?,?)", (key_hash, pid, digest, t))
+
+    def app_key(self, key_hash):
+        return self._one("SELECT * FROM app_keys WHERE key_hash=? AND revoked IS NULL", (key_hash,))
+
+    def revoke_app_keys(self, pid, t, except_digest=None):
+        if except_digest:
+            self._run("UPDATE app_keys SET revoked=? WHERE plugin=? AND revoked IS NULL AND digest<>?", (t, pid, except_digest))
+        else:
+            self._run("UPDATE app_keys SET revoked=? WHERE plugin=? AND revoked IS NULL", (t, pid))
+
+    def plugin_version(self, pid):
+        return self._one("SELECT * FROM plugin_versions WHERE plugin=?", (pid,))
+
+    def plugin_versions(self):
+        return self._all("SELECT * FROM plugin_versions")
+
+    def set_plugin_version(self, pid, **cols):
+        row = self.plugin_version(pid) or {"plugin": pid}
+        row.update(cols)
+        keys = [k for k in row if k != "plugin"]
+        self._run("INSERT INTO plugin_versions (plugin, %s) VALUES (?, %s) ON CONFLICT(plugin) DO UPDATE SET %s" % (
+            ", ".join(keys), ", ".join("?" * len(keys)), ", ".join("%s=excluded.%s" % (k, k) for k in keys)), [pid] + [row[k] for k in keys])
+
     def plugin_rows(self):
         return self._all("SELECT * FROM plugins")
 

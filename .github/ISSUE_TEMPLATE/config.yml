@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Documentation (API and plugins)
-    url: https://github.com/arugulax/meshfu/tree/main/docs
+    url: https://github.com/meshfu-hq/meshfu/tree/main/docs
     about: How to use MeshFu's API and how to write a plugin.

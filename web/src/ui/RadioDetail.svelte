@@ -17,7 +17,7 @@
     if (part === 'channels') {
       library = (await attempt(() => api('/api/library'))) || []
       if (up) chans = (await attempt(() => api(`/api/radios/${rid}/channels`))) || []
-    } else if (part === 'settings' && up) {
+    } else if (part === 'settings') {
       settings = (await attempt(() => api(`/api/radios/${rid}/settings`))) || []
       values = {}
       if (!sections.includes(section)) section = sections[0] || ''
@@ -152,8 +152,8 @@
     {/if}
 
   {:else if part === 'settings'}
-    {#if !up}<p class="soft">Connect the radio to read its settings.</p>
-    {:else}
+    {#if !up}<p class="soft small">The radio isn't connected, so only its connection settings are shown. The rest appear once it connects.</p>{/if}
+    {#if settings.length}
       <div class="row" style="flex-wrap:wrap">
         {#each sections as s}<button class:on={section === s} onclick={() => (section = s)}>{s}{changed.some((c) => c.section === s) ? ' •' : ''}</button>{/each}
       </div>

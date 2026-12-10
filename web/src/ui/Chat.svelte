@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { slots, annotate } from '../lib/pluginsdk.svelte'
   import NodeLink from './NodeLink.svelte'
   import { tick } from 'svelte'
   import { app, attempt, say, convTitle, nodeName, radioColor, radioLabel, clock } from '../lib/state.svelte'
@@ -34,19 +35,13 @@
   const lines = $derived(prefs.msgLimit > 0 ? allLines.slice(-prefs.msgLimit) : allLines)      // the newest ones, when this device limits how many are shown
   const quoted = (m: any) => (m.reply_to ? app.messages.find((x) => x.packet_id === m.reply_to) : null)
   const conv = $derived(app.conv)
-  // translation (the Translation plugin): incoming messages are translated once each, on the server, and the result is kept for this visit
-  const trPlugin = $derived(app.plugins.find((p) => p.id === 'translate' && p.enabled))
-  const trTo = $derived(!trPlugin ? '' : trPlugin.values.to === 'page' ? prefs.lang.slice(0, 2) : trPlugin.values.to)
-  let trLangs = $state<string[]>([]), trNames = $state<Record<string, string>>({})
-  $effect(() => { if (trPlugin) attempt(async () => { const st = await api('/api/translate'); trLangs = st.languages; trNames = st.names }) })
-  $effect(() => {
-    if (!trPlugin?.values.auto || !trTo) return
-    for (const m of app.messages.slice(-40)) {
-      if (m.direction !== 'rx' || m.emoji || app.tr[m.id] !== undefined || (m.text || '').length < 6) continue
-      app.tr[m.id] = null
-      api('/api/translate', 'POST', { text: m.text, to: trTo }).then((r) => { app.tr[m.id] = r }, () => { /* left untranslated */ })
-    }
-  })
+  // plugins' notes under received messages (a translation, for example) and their tools beside the message box
+  $effect(() => { void slots.annotators.length; annotate(app.messages.slice(-40)) })
+  async function useTool(t: any, choice: string) {
+    if (!text.trim()) return
+    try { const out = await t.run(text, choice); if (out && out !== text) { text = out; say('Changed by ' + t.label + '. Check it before sending.') } }
+    catch (e: any) { say(e?.message || String(e)) }
+  }
   // quick responses can hold fields in braces that are filled in when the response is inserted:
   //   {node} {hops} {snr} {rssi}  from the message being replied to (or the last one received here)
   //   {town} {coords} {time} {date} {me}  from this server: nearest place, position, the clock, this radio's name
@@ -73,11 +68,6 @@
     const fix = app.location?.fix
     if (!fix) { say('This server has no position.'); return }
     text = (text ? text.replace(/\s+$/, '') + ' ' : '') + fix.lat.toFixed(5) + ', ' + fix.lon.toFixed(5)
-  }
-  async function translateDraft(to: string) {
-    if (!text.trim()) return
-    const r = await attempt(() => api('/api/translate', 'POST', { text, to, from: trTo && trTo !== to ? trTo : undefined }))
-    if (r?.text) { text = r.text; say(`Translated into ${trNames[to] || to}. Check it before sending.`) } else if (r) say('Nothing to translate: it already seems to be in that language.')
   }
   const radio = $derived(app.radios.find((r) => r.id === conv?.radio))
   const caps = $derived(new Set<string>(radio?.about?.capabilities || []))
@@ -137,7 +127,7 @@
           <div class="bubble" class:failed={m.ack?.startsWith('failed')}>
             {#if m.reply_to}<div class="quote small">{#if quoted(m)}{#if quoted(m).direction === 'tx'}You{:else}<NodeLink radio={m.radio_id} node={quoted(m).from_id} name={quoted(m).from_name} />{/if}: <span translate="no">{quoted(m).text}</span>{:else}Earlier message{/if}</div>{/if}
             <span translate="no">{m.text}</span>
-            {#if app.tr[m.id]?.text}<div class="tr" title={'Translated from ' + (app.tr[m.id].from_name || app.tr[m.id].from) + ' on this server. The original is above.'}>🌐 <span translate="no">{app.tr[m.id].text}</span> <span class="small soft">({app.tr[m.id].from_name || app.tr[m.id].from})</span></div>{/if}
+            {#each slots.notes[m.id] || [] as n (n.plugin)}<div class="tr" title={n.title || 'From the ' + n.plugin + ' plugin'}>{n.icon} <span translate="no">{n.text}</span></div>{/each}
             {#if m.direction === 'tx'}<span class="ack" title={mark(m.ack)[1]}>{mark(m.ack)[0]}</span>{/if}
           </div>
           {#if reactions[m.packet_id]}<div class="reacts small">{#each Object.entries(reactions[m.packet_id]) as [e, who]}<span title={who.join(', ')}>{e}{who.length > 1 ? ' ' + who.length : ''}</span>{/each}</div>{/if}
@@ -170,10 +160,10 @@
     {/if}
     <form class="row send" onsubmit={send}>
       <input class="grow" bind:value={text} placeholder={canSend ? 'Message' : radio?.status?.state !== 'connected' ? 'Radio not connected' : 'Read-only'} disabled={!canSend} maxlength="600" />
-      {#if trPlugin && canSend && trLangs.length > 1}
-        <select class="trsel" value="" onchange={(e) => { const to = e.currentTarget.value; e.currentTarget.value = ''; if (to) translateDraft(to) }} aria-label="Translate what you wrote" title="Translate what you wrote before sending">
-          <option value="">🌐</option>{#each trLangs.filter((l) => l !== trTo) as l}<option value={l}>Translate into {trNames[l] || l}</option>{/each}{#if trTo}<option value={trTo}>Translate into {trNames[trTo] || trTo}</option>{/if}</select>
-      {/if}
+      {#if canSend}{#each slots.chatTools as t (t.plugin + t.id)}
+        <select class="trsel" value="" onchange={(e) => { const c = e.currentTarget.value; e.currentTarget.value = ''; if (c) useTool(t, c) }} aria-label={t.label} title={t.label}>
+          <option value="">{t.icon || '🧩'}</option>{#each t.choices as [v, l]}<option value={v}>{l}</option>{/each}</select>
+      {/each}{/if}
       <span class="small" class:bad={used > limit} class:soft={used <= limit}>{used}/{limit}</span>
       <button type="button" onclick={addCoords} disabled={!canSend} title="Add this server's coordinates to the message" aria-label="Add coordinates">📍</button>
       {#if conv && !conv.peer && app.upkeep?.mecp?.buttons !== false}<button type="button" onclick={() => { app.mecpFor = conv.radio + '|' + conv.channel; app.tab = 'incident' }} disabled={!canSend} title="Send an emergency report (MECP) on this channel" aria-label="Emergency report">🚨</button>{/if}

@@ -14,7 +14,7 @@ import io, json, os, re, secrets, time, zipfile
 from urllib.parse import quote
 
 KEEP, MAX_TEXT, MAX_PAGE = 30, 6000, 40000
-ISSUES = "https://github.com/arugulax/meshfu/issues/new"
+ISSUES = "https://github.com/meshfu-hq/meshfu/issues/new"
 ID = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$")
 _SCRUBS = [
     (re.compile(r"(?i)\b(bearer|basic)\s+[^\s\",;]+"), r"\1 [removed]"),

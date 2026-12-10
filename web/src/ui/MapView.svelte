@@ -2,13 +2,14 @@
   import NodeLink from './NodeLink.svelte'
   import { onMount, onDestroy, untrack } from 'svelte'
   import maplibregl from 'maplibre-gl'
-  import { app, radioColor, radioLabel, nodeName, findNode, nodeColor, ago, clock, openConv, attempt, say, tagsOf, STANDARD_TAGS, listed } from '../lib/state.svelte'
+  import { app, radioColor, radioLabel, nodeName, findNode, nodeColor, ago, clock, openConv, attempt, say, tagsOf, STANDARD_TAGS, listed, groups as nodeGroups, isPersonal, isTeam, batteryKnown, batteryLow, batteryText } from '../lib/state.svelte'
   import { chooseEmoji } from '../lib/emoji'
   import { api } from '../lib/api'
-  import { prefs, coords, filteredOut, trackKey, toggleTrack, dist as inUnits, tempText, windText, precipText, showRadio, paneOpt } from '../lib/prefs.svelte'
+  import { prefs, coords, filteredOut, trackKey, toggleTrack, dist as inUnits, showRadio, paneOpt } from '../lib/prefs.svelte'
 
   let el: HTMLDivElement
   let map: maplibregl.Map | undefined
+  import { slots, mapAccess } from '../lib/pluginsdk.svelte'
   let markers = new Map<string, maplibregl.Marker>()
   let fitted = false
   let scaleBar: maplibregl.ScaleControl | undefined
@@ -43,7 +44,8 @@
   // the list beside the map draws this many rows at first: thousands of rows made the page slow
   let rows = $state(200)
   $effect(() => { void hours; void tagFilter; void chan; void JSON.stringify(hidden); void paneOpt('map', 'sort'); void paneOpt('map', 'only'); rows = 200 })
-  const hasTag = (n: any) => !tagFilter || (tagFilter === 'Team member' ? !!n.team : tagFilter === 'Personal node' ? !!n.owned : tagsOf(n).includes(tagFilter))
+  // the tag filter's values: "group:personal", "group:team" or "tag:<the tag>", so a tag named like a group stays apart
+  const hasTag = (n: any) => !tagFilter || (tagFilter === 'group:team' ? isTeam(n) : tagFilter === 'group:personal' ? isPersonal(n) : tagFilter.startsWith('tag:') ? tagsOf(n).includes(tagFilter.slice(4)) : true)
   const shown = $derived.by(() => {
     const since = hours ? Date.now() / 1000 - hours * 3600 : 0
     const out: any[] = []
@@ -62,12 +64,16 @@
       : (a, b) => (b.last_heard || 0) - (a.last_heard || 0))
   })
   let tagFilter = $state('')
-  const allTags = $derived([...new Set(Object.values(app.nodes).flat().flatMap((n) => [...tagsOf(n), ...(n.team ? ['Team member'] : []), ...(n.owned ? ['Personal node'] : [])]))].sort())
+  // the groups first (as values that can't be a tag), then the tags
+  const groupChoices = $derived([...(Object.values(app.nodes).flat().some(isPersonal) ? [['group:personal', nodeGroups().personal.name]] : []),
+    ...(Object.values(app.nodes).flat().some(isTeam) ? [['group:team', nodeGroups().team.name]] : [])])
+  const tagChoices = $derived([...new Set(Object.values(app.nodes).flat().flatMap((n) => tagsOf(n)))].sort())
+  const allTags = $derived([...groupChoices, ...tagChoices])
   const placed = $derived(shown.filter((n) => place(n)))
 
   const BG = '#dfe6ec'
   function style(): maplibregl.StyleSpecification {
-    return { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': BG } }] }
+    return { version: 8, glyphs: `${location.origin}/glyphs/{fontstack}/{range}.pbf`, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': BG } }] }
   }
 
   // ---- map layers: one base map, any number of overlays, all fetched through this server (see the Map layers plugin)
@@ -95,18 +101,22 @@
       if (l.type === 'live') {
         if (map.getSource(id)) continue
         map.addSource(id, { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, attribution: l.attribution || '' })
-        map.addLayer({ id: id + '-line', type: 'line', source: id, paint: { 'line-color': '#fff', 'line-width': 5, 'line-opacity': 0.7 } }, above)
-        map.addLayer({ id, type: 'line', source: id, paint: { 'line-color': ['get', 'color'], 'line-width': 2.5 } }, above)
-        drawn.push(id); windSoon(); continue
+        const lc: any = l.color_set ? l.color : ['coalesce', ['get', 'color'], l.color || '#1f6fd0'], wm = l.width || 1, op = l.opacity || 1
+        map.addLayer({ id: id + '-fill', type: 'fill', source: id, filter: ['in', ['geometry-type'], ['literal', ['Polygon', 'MultiPolygon']]], paint: { 'fill-color': lc, 'fill-opacity': 0.2 * op } }, above)
+        map.addLayer({ id: id + '-line', type: 'line', source: id, filter: ['!', ['in', ['geometry-type'], ['literal', ['Point', 'MultiPoint']]]], paint: { 'line-color': '#fff', 'line-width': 5 * wm, 'line-opacity': 0.7 * op } }, above)
+        map.addLayer({ id, type: 'line', source: id, filter: ['!', ['in', ['geometry-type'], ['literal', ['Point', 'MultiPoint']]]], paint: { 'line-color': lc, 'line-width': 2.5 * wm, 'line-opacity': op } }, above)
+        map.addLayer({ id: id + '-dot', type: 'circle', source: id, filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 5 * Math.sqrt(wm), 'circle-color': lc, 'circle-opacity': op, 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5, 'circle-stroke-opacity': op } }, above)
+        for (const part of [id + '-dot', id, id + '-fill']) featurePopup(part)
+        drawn.push(id); liveSoon(); continue
       }
       if (l.type === 'geojson' || l.type === 'kml' || l.type === 'gpx') {
         const data = await api(`/api/layers/${l.id}/shapes`).catch(() => null)
         if (!data || !map || map.getSource(id)) continue
         map.addSource(id, { type: 'geojson', data })
-        const col: any = ['coalesce', ['get', 'color'], ['get', 'stroke'], l.color || '#d0245a']
-        map.addLayer({ id: id + '-fill', type: 'fill', source: id, filter: ['in', ['geometry-type'], ['literal', ['Polygon', 'MultiPolygon']]], paint: { 'fill-color': col, 'fill-opacity': 0.2 * (l.opacity || 1) } }, above)
-        map.addLayer({ id: id + '-line', type: 'line', source: id, filter: ['!', ['in', ['geometry-type'], ['literal', ['Point', 'MultiPoint']]]], paint: { 'line-color': col, 'line-width': 2.5, 'line-opacity': l.opacity || 1 } }, above)
-        map.addLayer({ id: id + '-dot', type: 'circle', source: id, filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 5, 'circle-color': col, 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5 } }, above)
+        const col: any = l.color_set ? l.color : ['coalesce', ['get', 'color'], ['get', 'stroke'], l.color || '#d0245a'], wm = l.width || 1, op = l.opacity || 1
+        map.addLayer({ id: id + '-fill', type: 'fill', source: id, filter: ['in', ['geometry-type'], ['literal', ['Polygon', 'MultiPolygon']]], paint: { 'fill-color': col, 'fill-opacity': 0.2 * op } }, above)
+        map.addLayer({ id: id + '-line', type: 'line', source: id, filter: ['!', ['in', ['geometry-type'], ['literal', ['Point', 'MultiPoint']]]], paint: { 'line-color': col, 'line-width': 2.5 * wm, 'line-opacity': op } }, above)
+        map.addLayer({ id: id + '-dot', type: 'circle', source: id, filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 5 * Math.sqrt(wm), 'circle-color': col, 'circle-opacity': op, 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5, 'circle-stroke-opacity': op } }, above)
       } else if (l.type === 'style') {
         // a vector map style: its sources and layers are put under everything MeshFu draws; its fonts and icons come through this server
         const st = await api(`/api/layers/${l.id}/style`).catch(() => null)
@@ -137,10 +147,30 @@
         extra.sources.push(id)
         const o = l.role === 'base' ? 1 : l.opacity || 1
         for (const kind of ['fill', 'line', 'circle'] as const) for (const name of l.vector_layers as string[]) {
-          const lid = `${id}-${kind}-${name}`, c = tint(name)
+          const lid = `${id}-${kind}-${name}`, c = l.color_set ? l.color : tint(name)
+          if (name === 'contours') {
+            // contour lines (layer "contours", idx on every fifth line): thin and light, as on a topo map
+            if (kind !== 'line') continue
+            const wm = l.width || 1, w = (lo: number, hi: number) => ['case', ['to-boolean', ['get', 'idx']], hi * wm, lo * wm], cc = l.color || '#a0826a'
+            map.addLayer({ id: lid, source: id, 'source-layer': name, type: 'line', layout: { 'line-join': 'round' },
+              paint: { 'line-color': cc, 'line-width': ['interpolate', ['linear'], ['zoom'], 9, w(0.25, 0.45), 14, w(0.45, 0.9), 17, w(0.7, 1.3)], 'line-opacity': o } } as any, above)
+            extra.layers.push(lid)
+            if ((prefs.contourHeights || []).includes(l.id)) {
+              // the height on every fifth line, along it, from zoom 13
+              // in feet: the lines at a multiple of the step; in meters (the lines are every 20 ft): the first line past each multiple, its height rounded
+              const metric = prefs.units === 'metric', steps = l.contour_step || prefs.contourStep || {}, step = metric ? steps.m || 50 : steps.ft || 100
+              const filter = metric ? ['!=', ['floor', ['/', ['get', 'ele_m'], step]], ['floor', ['/', ['-', ['get', 'ele_m'], 6.096], step]]] : ['==', ['%', ['get', 'ele'], step], 0]
+              map.addLayer({ id: lid + '-heights', source: id, 'source-layer': name, type: 'symbol', minzoom: 13, filter,
+                layout: { 'symbol-placement': 'line', 'text-field': ['to-string', metric ? ['round', ['get', 'ele_m']] : ['get', 'ele']], 'text-font': ['Noto Sans Regular'], 'text-size': 10,
+                  'symbol-spacing': 400, 'text-max-angle': 30, 'text-padding': 4, 'text-keep-upright': true },
+                paint: { 'text-color': cc, 'text-halo-color': 'rgba(255,255,255,0.8)', 'text-halo-width': 1.2, 'text-opacity': Math.min(1, 0.4 + o) } } as any, above)
+              extra.layers.push(lid + '-heights')
+            }
+            continue
+          }
           map.addLayer({ id: lid, source: id, 'source-layer': name, type: kind,
             filter: ['==', ['geometry-type'], kind === 'fill' ? 'Polygon' : kind === 'line' ? 'LineString' : 'Point'],
-            paint: kind === 'fill' ? { 'fill-color': c, 'fill-opacity': 0.45 * o } : kind === 'line' ? { 'line-color': c, 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 0.6, 14, 2], 'line-opacity': o } : { 'circle-radius': 2.5, 'circle-color': c, 'circle-opacity': o } } as any, above)
+            paint: kind === 'fill' ? { 'fill-color': c, 'fill-opacity': 0.45 * o } : kind === 'line' ? { 'line-color': c, 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 0.6 * (l.width || 1), 14, 2 * (l.width || 1)], 'line-opacity': o } : { 'circle-radius': 2.5, 'circle-color': c, 'circle-opacity': o } } as any, above)
           extra.layers.push(lid)
         }
         continue
@@ -152,7 +182,7 @@
       drawn.push(id)
     }
   }
-  $effect(() => { void ready; void base?.id; void JSON.stringify(overs.map((l) => [l.id, l.opacity])); void prefs.overlays.join(); void prefs.darkMap; drawLayers() })
+  $effect(() => { void ready; void base?.id; void JSON.stringify(overs.map((l) => [l.id, l.opacity, l.contour_step, l.color, l.width])); void prefs.overlays.join(); void (prefs.contourHeights || []).join(); void prefs.units; void JSON.stringify(prefs.contourStep); void prefs.darkMap; drawLayers() })
   // a layer that changes (weather) is asked for again when its refresh time has passed
   onMount(() => {
     const tick = setInterval(() => {
@@ -172,6 +202,8 @@
     if (row.role === 'overlay') prefs.overlays = [...prefs.overlays.filter((x) => x !== row.id), row.id]; else prefs.baseLayer = row.id
     say(`Added "${row.name}".`)
   }
+  const flipHeights = (id: string, on: boolean) => { const h = (prefs.contourHeights || []).filter((x) => x !== id); prefs.contourHeights = on ? [...h, id] : h }
+  const isContours = (l: any) => (l.vector_layers || []).includes('contours')
   const flipOverlay = (id: string, on: boolean) => { prefs.overlays = on ? [...prefs.overlays.filter((x) => x !== id), id] : prefs.overlays.filter((x) => x !== id) }
 
   function popup(n: any): HTMLElement {
@@ -180,7 +212,7 @@
     if (n.picture) { const im = document.createElement('img'); im.src = '/api/pictures/' + n.picture; im.className = 'pop-pic'; im.alt = ''; d.append(im) }
     line((n.icon ? n.icon + ' ' : '') + nodeName(n.radio_id, n.node_id), 'pop-name')
     line(radioLabel(n.radio_id) + ' · heard ' + ago(n.last_heard))
-    if (n.battery != null) line('Battery ' + Math.round(n.battery) + ' %' + (n.battery <= 15 ? ' (low)' : ''))
+    if (batteryKnown(n.battery)) line('Battery ' + batteryText(n.battery) + (batteryLow(n.battery) ? ' (low)' : ''))
     if (n.hops != null) line(n.hops === 0 ? 'Heard directly' : n.hops + ' hop' + (n.hops > 1 ? 's' : '') + ' away')
     if (n.pin_lat != null) line('Position corrected manually')
     else if (n.precision != null && n.precision < 32 && n.precision > 0) line('Position is approximate')
@@ -225,10 +257,11 @@
       const custom = document.createElement('input'); custom.className = 'pop-in short'; custom.placeholder = '+ custom tag'; custom.maxLength = 24
       custom.onkeydown = (e) => { if (e.key === 'Enter' && custom.value.trim()) flip(custom.value.trim()) }
       tagRow.append(custom)
-      const marks = row('Mark as')
-      for (const [key, label] of [['team', 'Team member'], ['owned', 'Personal node']] as const) {
+      const g = nodeGroups(), on = ([['owned', g.personal], ['team', g.team]] as const).filter(([, x]) => x.on)
+      const marks = on.length ? row('Mark as') : null
+      for (const [key, label] of on.map(([k, x]) => [k, x.name] as const)) {
         const l = document.createElement('label'); l.className = 'pop-chk'; const c = document.createElement('input'); c.type = 'checkbox'; c.checked = !!n[key]
-        c.onchange = () => set({ [key]: c.checked ? 1 : 0 }); l.append(c, ' ' + label); marks.append(l)
+        c.onchange = () => set({ [key]: c.checked ? 1 : 0 }); l.append(c, ' ' + label); marks!.append(l)
       }
     }
     const more = document.createElement('button')
@@ -236,32 +269,13 @@
     more.style.marginLeft = '0.4em'
     more.onclick = () => { app.nodeBox = { radio: n.radio_id, node: n.node_id } }
     d.append(more)
-    if (app.plugins.some((p) => p.id === 'coverage' && p.enabled) && place(n) && n.role !== 'aircraft' && n.role !== 'ship') {
-      const cov = document.createElement('button')
-      cov.textContent = 'Coverage'
-      cov.style.marginLeft = '0.4em'
-      cov.title = 'Estimate where this node\'s signal reaches'
-      cov.onclick = () => { const k = trackKey(n.radio_id, n.node_id); reachOnly = reachOnly === k ? '' : k; layersOpen = true }
-      d.append(cov)
-      const hp = document.createElement('button')
-      hp.textContent = 'Hops from here'
-      hp.style.marginLeft = '0.4em'
-      hp.title = 'Estimate how many hops each place is from this node'
-      hp.onclick = () => { reachOnly = ''; hopsFrom = trackKey(n.radio_id, n.node_id); prefs.heat = 'hops'; layersOpen = true }
-      d.append(hp)
-    }
-    if (app.plugins.some((p) => p.id === 'plan' && p.enabled) && place(n)) {
-      const go = document.createElement('button')
-      go.textContent = 'Route to'
-      go.style.marginLeft = '0.4em'
-      go.onclick = () => { const at = place(n)!; app.navTarget = { lon: at[0], lat: at[1], name: nodeName(n.radio_id, n.node_id) }; app.tab = 'plugin:plan' }
-      d.append(go)
-      const two = document.createElement('button')
-      two.textContent = 'Route from here…'
-      two.style.marginLeft = '0.4em'
-      two.title = 'Then click a second node to plan the route between the two'
-      two.onclick = () => { const at = place(n)!; routeFrom = { lon: at[0], lat: at[1], name: nodeName(n.radio_id, n.node_id), key: n.radio_id + '|' + n.node_id } }
-      d.append(two)
+    for (const b of slots.popups) {                // buttons plugins add to a node's popup (lib/pluginsdk.svelte.ts)
+      if ((b.positioned && !place(n)) || b.rolesNot.includes(n.role)) continue
+      const x = document.createElement('button')
+      x.textContent = b.label; x.title = b.title || ''; x.style.marginLeft = '0.4em'
+      const at = place(n)
+      x.onclick = () => { try { b.run({ radio: n.radio_id, id: n.node_id, name: nodeName(n.radio_id, n.node_id), lat: at ? at[1] : null, lon: at ? at[0] : null, role: n.role || null }) } catch (e) { console.warn(e) } }
+      d.append(x)
     }
     return d
   }
@@ -280,10 +294,7 @@
         markers.set(key, m)
         dot.addEventListener('click', () => {
           const node = findNode(n.radio_id, n.node_id) || n, here = place(node)
-          if (routeFrom && routeFrom.key !== key && here) {       // the second end of a route between two nodes
-            app.navTarget = { lon: here[0], lat: here[1], name: nodeName(n.radio_id, n.node_id), from: { lon: routeFrom.lon, lat: routeFrom.lat, name: routeFrom.name } }
-            routeFrom = null; closePopups(); app.tab = 'plugin:plan'
-          } else if (!routeFrom) closePopups(key)
+          closePopups(key)
         })
       }
       const dot = m.getElement()
@@ -293,10 +304,10 @@
       dot.style.backgroundImage = n.picture ? `url(/api/pictures/${n.picture})` : ''
       dot.textContent = !n.picture && icon ? icon : ''
       dot.style.borderColor = n.picture || icon ? nodeColor(n) : ''
-      dot.style.background = n.picture ? '' : icon ? 'transparent' : n.battery != null && n.battery <= 15 ? '#c0392b' : nodeColor(n)
+      dot.style.background = n.picture ? '' : icon ? 'transparent' : batteryLow(n.battery) ? '#c0392b' : nodeColor(n)
       if (n.picture) dot.style.backgroundImage = `url(/api/pictures/${n.picture})`
       dot.title = nodeName(n.radio_id, n.node_id)
-      dot.classList.toggle('mine', !!n.owned || app.my[n.radio_id]?.id === n.node_id)
+      dot.classList.toggle('mine', isPersonal(n) || app.my[n.radio_id]?.id === n.node_id)
       m.setLngLat(at)
       // the popup stays open until it is closed by its × (or by clicking its marker again), and is left alone while open
       const pop = m.getPopup()
@@ -548,6 +559,49 @@
     // names are not drawn: a style without a font server cannot draw text; a plugin that wants labels uses open({ place })
   }
   $effect(() => { void ready; void JSON.stringify(app.overlays); drawOverlays() })
+  // ---- layers that plugins add through the page interface (lib/pluginsdk.svelte.ts): GeoJSON or a same-site image
+  const LAYER_TYPES = ['fill', 'line', 'circle', 'heatmap', 'fill-extrusion', 'raster', 'symbol']
+  let plugDrawn: Record<string, { n: number; layers: string[] }> = {}
+  function drawPluginLayers() {
+    if (!map || !ready) return
+    const want = slots.layers
+    for (const k of Object.keys(plugDrawn)) {
+      if (want[k] && want[k].n === plugDrawn[k].n) continue
+      for (const l of plugDrawn[k].layers) if (map.getLayer(l)) map.removeLayer(l)
+      if (!want[k] || want[k].data?.image || plugDrawn[k].layers.length === 0) { const sid = 'plg-' + k; if (map.getSource(sid)) map.removeSource(sid) }
+      if (!want[k]) delete plugDrawn[k]
+    }
+    for (const [k, l] of Object.entries(want)) {
+      if (plugDrawn[k]?.n === l.n) continue
+      const sid = 'plg-' + k
+      try {
+        const img = l.data?.image
+        if (img) {
+          if (typeof img !== 'string' || !(img.startsWith('/plugins/') || img.startsWith('/api/p/') || img.startsWith('/api/'))) continue
+          if (map.getSource(sid)) map.removeSource(sid)
+          map.addSource(sid, { type: 'image', url: img, coordinates: l.data.corners })
+        } else {
+          const data = l.data?.type === 'FeatureCollection' ? l.data : { type: 'FeatureCollection', features: [] }
+          const src = map.getSource(sid) as maplibregl.GeoJSONSource | undefined
+          if (src) src.setData(data); else map.addSource(sid, { type: 'geojson', data })
+        }
+        const ids: string[] = []
+        ;(Array.isArray(l.style) ? l.style : [l.style]).slice(0, 6).forEach((st: any, i: number) => {
+          if (!st || !LAYER_TYPES.includes(st.type) || (st.type === 'raster') !== !!img) return
+          const id = sid + '-' + i
+          if (map!.getLayer(id)) map!.removeLayer(id)
+          const spec: any = { id, type: st.type, source: sid, paint: st.paint || {}, layout: st.layout || {} }
+          if (st.filter) spec.filter = st.filter
+          if (st.minzoom != null) spec.minzoom = +st.minzoom
+          if (st.maxzoom != null) spec.maxzoom = +st.maxzoom
+          map!.addLayer(spec)
+          ids.push(id)
+        })
+        plugDrawn[k] = { n: l.n, layers: ids }
+      } catch (e) { console.warn('plugin layer', k, e) }
+    }
+  }
+  $effect(() => { void ready; void JSON.stringify(Object.keys(slots.layers).map((k) => [k, slots.layers[k].n])); drawPluginLayers() })
   let spotMark: maplibregl.Marker | undefined
   $effect(() => {
     const sp = app.spot
@@ -555,7 +609,7 @@
     spotMark?.remove()
     const box = document.createElement('div'), label = document.createElement('div'), rm = document.createElement('button')
     label.textContent = sp.name || 'Here'; label.className = 'pop-name'; rm.textContent = 'Remove this pin'
-    const clearSpot = () => { spotMark?.remove(); spotMark = undefined; app.spot = null; delete app.overlays['weather']; delete app.overlays['wardrive'] }
+    const clearSpot = () => { spotMark?.remove(); spotMark = undefined; app.spot = null }
     rm.onclick = clearSpot; box.append(label, rm)
     const pop = new maplibregl.Popup({ offset: 30, closeOnClick: false }).setDOMContent(box)
     pop.on('close', clearSpot)
@@ -564,16 +618,15 @@
     spotMark.togglePopup()
   })
   // ---- heatmaps: where the nodes are, or where packets were heard on wardrive sessions
-  const wardriveOn = $derived(app.plugins.some((p) => p.id === 'wardrive' && p.enabled))
-  async function drawHeat() {
-    if (!map || !ready) return
-    let data: any = { type: 'FeatureCollection', features: [] }
-    if (prefs.heat === 'nodes') data.features = placed.map((n) => ({ type: 'Feature', properties: { w: 1 }, geometry: { type: 'Point', coordinates: place(n) } }))
-    else if (prefs.heat === 'coverage' && wardriveOn) {
-      const pts = await api('/api/wardrive/points').catch(() => null)
-      // weight: a strong packet counts fully, one at the edge of reception only a little
-      if (pts) data.features = pts.features.map((f: any) => ({ ...f, properties: { ...f.properties, w: f.properties.snr == null ? 0.5 : Math.max(0.1, Math.min(1, (f.properties.snr + 20) / 30)) } }))
-    }
+  const plugHeat = $derived(prefs.heat.startsWith('p:') ? slots.heats[prefs.heat.slice(2)] : undefined)
+  // A heat map a plugin offers can be points (drawn as a heatmap here) or a picture for the stretch of map asked for
+  // (a coverage estimate, for example). One that follows the view is asked for half again as much as the view, and asked
+  // again only when the map moves well away or the zoom changes a lot, at most every 15 seconds.
+  let heatNote = $state(''), heatLegend = $state<{ label: string; color: string }[]>([]), heatButtons = $state<{ id: string; label: string }[]>([])
+  let heatHave: null | { key: string; w: number; s: number; e: number; n: number; zoom: number; t: number } = null, heatTimer: ReturnType<typeof setTimeout> | null = null, heatRun = 0
+  function heatSoon(ms = 2500) { if (heatTimer) clearTimeout(heatTimer); heatTimer = setTimeout(() => drawHeat(false), ms) }
+  function pictureClear() { if (map?.getLayer('plgheat')) map.removeLayer('plgheat'); if (map?.getSource('plgheat')) map.removeSource('plgheat') }
+  function setHeatPoints(data: any) {
     if (!map) return
     const src = map.getSource('heat') as maplibregl.GeoJSONSource | undefined
     if (src) src.setData(data)
@@ -585,48 +638,46 @@
         map.getLayer('trails-edge') ? 'trails-edge' : undefined)
     }
   }
-  $effect(() => { void ready; void prefs.heat; void wardriveOn; if (prefs.heat === 'nodes') void placed.length; drawHeat() })
-
-  // ---- estimated coverage (the Coverage estimate plugin): one cloud for the area in view, worked out on the server from
-  // terrain and hardware. Either the best signal any node gives, or the number of hops from the home base or a chosen node.
-  const reachOn = $derived(app.plugins.some((p) => p.id === 'coverage' && p.enabled))
-  let reachOnly = $state('')                       // one node chosen from its popup: only its own cloud is drawn
-  let hopsFrom = $state('')                        // hops counted from this node ('' = the home base)
-  let reachNote = $state(''), reachLegend = $state<{ label: string; color: string }[]>([]), reachTimer: ReturnType<typeof setTimeout> | null = null, reachRun = 0
-  // An estimate is asked for a stretch of map half again as large as the view, and kept while the view stays inside
-  // it at a similar zoom. Moving the map a little, or nodes reporting in, asks for nothing.
-  let reachHave: null | { key: string; w: number; s: number; e: number; n: number; zoom: number; t: number } = null
-  function reachSoon(ms = 2500) { if (reachTimer) clearTimeout(reachTimer); reachTimer = setTimeout(() => drawReach(false), ms) }
-  function reachClear() { if (map?.getLayer('reach')) map.removeLayer('reach'); if (map?.getSource('reach')) map.removeSource('reach'); reachHave = null }
-  async function drawReach(force: boolean) {
+  async function drawHeat(force = true) {
     if (!map || !ready) return
-    const mode = reachOnly ? 'signal' : prefs.heat === 'hops' ? 'hops' : prefs.heat === 'reach' ? 'signal' : ''
-    if (!reachOn || !mode) { reachClear(); reachNote = ''; reachLegend = []; return }
-    const b = map.getBounds(), zoom = map.getZoom(), key = mode + '|' + reachOnly + '|' + hopsFrom
-    if (!force && reachHave && reachHave.key === key && Math.abs(zoom - reachHave.zoom) < 1.2 && b.getWest() >= reachHave.w && b.getEast() <= reachHave.e && b.getSouth() >= reachHave.s && b.getNorth() <= reachHave.n) return
-    if (!force && reachHave && reachHave.key === key && Date.now() - reachHave.t < 15000) { reachSoon(15000 - (Date.now() - reachHave.t)); return }     // never more than one estimate in 15 seconds
-    const run = ++reachRun
-    const dw = (b.getEast() - b.getWest()) * 0.25, dh = (b.getNorth() - b.getSouth()) * 0.25
-    const w = b.getWest() - dw, e = b.getEast() + dw, s_ = Math.max(-85, b.getSouth() - dh), n = Math.min(85, b.getNorth() + dh)
-    reachNote = 'Estimating… (the rest of the page stays usable)'
-    const q = `w=${w.toFixed(4)}&s=${s_.toFixed(4)}&e=${e.toFixed(4)}&n=${n.toFixed(4)}&mode=${mode}` + (reachOnly ? '&only=' + encodeURIComponent(reachOnly) : '') + (mode === 'hops' && hopsFrom ? '&origin=' + encodeURIComponent(hopsFrom) : '')
-    let est: any
-    try { est = await api('/api/coverage/area?' + q) } catch (err) { if (run === reachRun) { reachNote = (err as Error).message; reachLegend = [] } return }
-    if (run !== reachRun || !map) return
-    if (est.busy) { reachNote = 'The server is still working on the last estimate; trying again shortly.'; reachSoon(6000); return }
-    const src = map.getSource('reach') as maplibregl.ImageSource | undefined
-    if (src) src.updateImage({ url: est.image, coordinates: est.corners })
-    else {
-      map.addSource('reach', { type: 'image', url: est.image, coordinates: est.corners })
-      map.addLayer({ id: 'reach', type: 'raster', source: 'reach', paint: { 'raster-opacity': 0.8, 'raster-fade-duration': 0 } }, map.getLayer('trails-edge') ? 'trails-edge' : undefined)
+    const empty = { type: 'FeatureCollection', features: [] as any[] }
+    const h = plugHeat
+    if (!h) {
+      pictureClear(); heatNote = ''; heatLegend = []; heatButtons = []; heatHave = null
+      setHeatPoints(prefs.heat === 'nodes' ? { ...empty, features: placed.map((n) => ({ type: 'Feature', properties: { w: 1 }, geometry: { type: 'Point', coordinates: place(n) } })) } : empty)
+      return
     }
-    reachHave = { key, w, s: s_, e, n, zoom, t: Date.now() }
-    reachLegend = est.legend || []
-    reachNote = !est.nodes ? 'No nodes with a position in or near this view.'
-      : `${est.nodes} node${est.nodes === 1 ? '' : 's'} included` + (est.unknown_hw ? `; ${est.unknown_hw} with unknown hardware (22 dBm, 2 dBi assumed)` : '') + (est.no_terrain ? `; ${est.no_terrain} without elevation data (flat land assumed)` : '') + '.'
-        + (mode === 'hops' ? ` Counted from ${hopsFrom ? nodeName(hopsFrom.split('|')[0], hopsFrom.slice(hopsFrom.indexOf('|') + 1)) : 'the home base'}; ${Object.keys(est.hops || {}).length} nodes reachable.` : '')
+    const b = map.getBounds(), zoom = map.getZoom(), key = prefs.heat + '|' + h.n
+    if (h.follow && !force && heatHave && heatHave.key === key && Math.abs(zoom - heatHave.zoom) < 1.2 && b.getWest() >= heatHave.w && b.getEast() <= heatHave.e && b.getSouth() >= heatHave.s && b.getNorth() <= heatHave.n) return
+    if (h.follow && heatHave && heatHave.key === key && Date.now() - heatHave.t < 15000) { heatSoon(15000 - (Date.now() - heatHave.t)); return }
+    const dw = (b.getEast() - b.getWest()) * 0.25, dh = (b.getNorth() - b.getSouth()) * 0.25
+    const view = { w: b.getWest() - dw, e: b.getEast() + dw, s: Math.max(-85, b.getSouth() - dh), n: Math.min(85, b.getNorth() + dh), zoom }
+    const run = ++heatRun
+    heatNote = 'Working… (the rest of the page stays usable)'
+    let out: any
+    try { out = await Promise.resolve(h.data(view)) } catch (err) { if (run === heatRun) { heatNote = (err as Error).message || String(err); heatLegend = [] } return }
+    if (run !== heatRun || !map) return
+    if (out?.busy) { heatNote = out.note || 'The server is still working on the last one; trying again shortly.'; heatSoon(6000); return }
+    heatHave = { key, ...view, t: Date.now() }
+    heatNote = String(out?.note || ''); heatLegend = (out?.legend || []).slice(0, 12); heatButtons = (out?.buttons || []).slice(0, 4)
+    const img = out?.image
+    if (typeof img === 'string' && (img.startsWith('data:image/png;base64,') || img.startsWith('/api/') || img.startsWith('/plugins/')) && Array.isArray(out.corners)) {
+      setHeatPoints(empty)
+      const src = map.getSource('plgheat') as maplibregl.ImageSource | undefined
+      if (src) src.updateImage({ url: img, coordinates: out.corners })
+      else {
+        map.addSource('plgheat', { type: 'image', url: img, coordinates: out.corners })
+        map.addLayer({ id: 'plgheat', type: 'raster', source: 'plgheat', paint: { 'raster-opacity': 0.8, 'raster-fade-duration': 0 } }, map.getLayer('trails-edge') ? 'trails-edge' : undefined)
+      }
+    } else {
+      pictureClear()
+      setHeatPoints(out?.type === 'FeatureCollection' ? { ...empty, features: (out.features || []).filter((f: any) => f?.geometry?.type === 'Point').slice(0, 100000)
+        .map((f: any) => ({ type: 'Feature', properties: { w: Math.max(0, Math.min(1, Number(f.properties?.w ?? 0.5))) }, geometry: f.geometry })) } : empty)
+    }
   }
-  $effect(() => { void ready; void prefs.heat; void reachOnly; void hopsFrom; void reachOn; reachSoon(300) })
+  $effect(() => { void ready; void prefs.heat; void plugHeat?.n; if (prefs.heat === 'nodes') void placed.length; drawHeat(true) })
+  $effect(() => { if (app.layersOpen) { layersOpen = true; app.layersOpen = false } })
+
 
   // ---- boundaries and marks drawn on the map by people (a flood, a fire line, a damage path): shown to everyone
   let drawing = $state<null | { shape: 'Polygon' | 'LineString' | 'Point'; kind: string; name: string; pts: [number, number][] }>(null)
@@ -678,7 +729,6 @@
   }
 
   // ---- node popups: one at a time, closed by a click elsewhere; while picking the two ends of a route they stay
-  let routeFrom = $state<null | { lon: number; lat: number; name: string; key: string }>(null)
   function closePopups(except = '') { for (const [k, m] of markers) if (k !== except && m.getPopup()?.isOpen()) m.togglePopup() }
 
   // ---- pins (kept on this device) and the map's right-click menu
@@ -715,35 +765,50 @@
   const copyCoords = (lat: number, lon: number) => { navigator.clipboard?.writeText(coords(lat, lon)).then(() => say('Coordinates copied.'), () => say(coords(lat, lon))) }
   async function homeHere(lat: number, lon: number) { if (!confirm('Set the home base to this spot?')) return; const v = await attempt(() => api('/api/location', 'PUT', { lat, lon, name: 'Set on the map' })); if (v) { app.location = v; say('Home base set here.') } }
 
-  const weatherOn = $derived(app.plugins.some((p) => p.id === 'weather' && p.enabled))
-  $effect(() => { if (weatherOn && !app.weather) attempt(async () => { app.weather = await api('/api/weather') }) })
-  // wind arrows follow the view: asked for again a moment after the map stops moving
-  let windTimer: ReturnType<typeof setTimeout> | null = null
-  function windSoon() {
-    if (windTimer) clearTimeout(windTimer)
-    windTimer = setTimeout(async () => {
-      if (!map || !prefs.overlays.includes('wx-wind') || !overs.some((l) => l.id === 'wx-wind')) return
+  // live layers (a plugin's, for example wind arrows) follow the view: asked for again a moment after the map stops moving
+  let liveTimer: ReturnType<typeof setTimeout> | null = null
+  // a feature of a plugin's overlay with a "title" (and "lines"): its details in a popup when clicked
+  function featurePopup(layer: string) {
+    if (!map) return
+    const popped: Set<string> = ((map as any)._mfPopped ||= new Set<string>())       // once per layer id and map
+    if (popped.has(layer)) return
+    popped.add(layer)
+    map.on('click', layer, (e: any) => {
+      const f = e.features?.find((x: any) => x.properties?.title)
+      if (!f || !map) return
+      let lines: string[] = []
+      try { lines = typeof f.properties.lines === 'string' ? JSON.parse(f.properties.lines) : f.properties.lines || [] } catch { lines = [] }
+      const el = document.createElement('div')
+      const t = document.createElement('strong'); t.textContent = String(f.properties.title); el.appendChild(t)
+      for (const l of lines) { const d = document.createElement('div'); d.className = 'small'; d.textContent = String(l); el.appendChild(d) }
+      new maplibregl.Popup({ offset: 8, maxWidth: '280px' }).setLngLat(e.lngLat).setDOMContent(el).addTo(map)
+    })
+    map.on('mouseenter', layer, () => { if (map) map.getCanvas().style.cursor = 'pointer' })
+    map.on('mouseleave', layer, () => { if (map) map.getCanvas().style.cursor = '' })
+  }
+  function liveSoon() {
+    if (liveTimer) clearTimeout(liveTimer)
+    liveTimer = setTimeout(async () => {
+      if (!map) return
       const b = map.getBounds()
-      const data = await api(`/api/weather/wind?w=${b.getWest().toFixed(3)}&s=${b.getSouth().toFixed(3)}&e=${b.getEast().toFixed(3)}&n=${b.getNorth().toFixed(3)}`).catch(() => null)
-      const src = map?.getSource('lyr-wx-wind') as maplibregl.GeoJSONSource | undefined
-      if (data && src) src.setData(data)
+      for (const l of overs.filter((x) => x.type === 'live' && prefs.overlays.includes(x.id))) {
+        const data = await api(`/api/layers/${encodeURIComponent(l.id)}/shapes?w=${b.getWest().toFixed(3)}&s=${b.getSouth().toFixed(3)}&e=${b.getEast().toFixed(3)}&n=${b.getNorth().toFixed(3)}`).catch(() => null)
+        const src = map?.getSource('lyr-' + l.id) as maplibregl.GeoJSONSource | undefined
+        if (data && src) src.setData(data)
+      }
     }, 900)
   }
-  let spotWx = $state<any>(null)
-  // the next 24 hours at a point chosen with a right-click (Weather plugin)
-  let hourWx = $state<any>(null)
-  async function hourlyAt(lat: number, lon: number, name = '') {
-    hourWx = { loading: true, name }
-    const got = await attempt(() => api(`/api/weather/hourly?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`))
-    hourWx = got ? { ...got, name } : null
+  // what a plugin's map panel may ask of the map (lib/pluginsdk.svelte.ts)
+  mapAccess.center = () => (map ? { lat: map.getCenter().lat, lon: map.getCenter().lng } : null)
+  mapAccess.bounds = () => { if (!map) return null; const b = map.getBounds(); return { w: b.getWest(), s: b.getSouth(), e: b.getEast(), n: b.getNorth() } }
+  mapAccess.zoom = () => (map ? map.getZoom() : null)
+  function plugPanel(node: HTMLElement, p: any) {
+    let done: any = null
+    try { done = p.mount(node, mapAccess) } catch (e) { console.warn('plugin panel', p.plugin, e) }
+    return { destroy() { try { if (typeof done === 'function') done() } catch { /* the plugin tidies up as it can */ } } }
   }
-  const hourOf = (iso: string) => { const h = Number(iso.slice(11, 13)), m = iso.slice(14, 16); return prefs.hour12 ? `${h % 12 || 12}${m === '00' ? '' : ':' + m} ${h < 12 ? 'AM' : 'PM'}` : `${iso.slice(11, 13)}${m}h` }
-  const POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
-  async function forecastHere() {
-    if (!map) return
-    const c = map.getCenter()
-    spotWx = await attempt(() => api(`/api/weather/point?lat=${c.lat.toFixed(2)}&lon=${c.lng.toFixed(2)}`))
-  }
+  // overlays offered by plugins are listed under the plugin's name
+  const groups = $derived([...new Set(overs.filter((l) => l.group).map((l) => l.group as string))])
 
   // a jump from elsewhere ("show on the map")
   $effect(() => {
@@ -762,13 +827,23 @@
   }
 
   onMount(() => {
-    map = new maplibregl.Map({ container: el, style: style(), center: [0, 20], zoom: 1.5, attributionControl: { compact: true } })
+    // back on the map after another pane: where it was left, not the home view again
+    const was = app.mapView?.center ? app.mapView : null
+    if (was) fitted = true
+    map = new maplibregl.Map({ container: el, style: style(), center: (was?.center as [number, number]) || [0, 20], zoom: was ? was.zoom : 1.5, bearing: was?.bearing || 0, pitch: was?.pitch || 0, attributionControl: { compact: true } })
     map.addControl(new maplibregl.NavigationControl(), 'top-right')
     scaleBar = new maplibregl.ScaleControl({ unit: prefs.units })
     map.addControl(scaleBar)
     map.on('load', () => { draw(); drawServer(); drawTak(); drawWaypoints(); drawIncidents(); trailsSoon(0); ready = true })
-    const seen = () => { if (map) { const b = map.getBounds(); app.mapView = { bounds: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], zoom: map.getZoom() } } }
-    map.on('moveend', () => { seen(); windSoon(); if (prefs.heat === 'reach' || prefs.heat === 'hops' || reachOnly) reachSoon() }); map.on('load', seen)
+    // the map's credits (the ⓘ button) start closed: MapLibre opens the box when the first credit arrives (once a map
+    // layer is drawn) and closes it only on the first drag, so it is closed here the moment it first opens
+    const attrib = el.querySelector('.maplibregl-ctrl-attrib')
+    if (attrib) {
+      const once = new MutationObserver(() => { if (attrib.classList.contains('maplibregl-compact-show')) { attrib.classList.remove('maplibregl-compact-show'); once.disconnect() } })
+      once.observe(attrib, { attributes: true, attributeFilter: ['class'] })
+    }
+    const seen = () => { if (map) { const b = map.getBounds(), c = map.getCenter(); app.mapView = { bounds: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], zoom: map.getZoom(), center: [c.lng, c.lat], bearing: map.getBearing(), pitch: map.getPitch() } } }
+    map.on('moveend', () => { seen(); liveSoon(); if (plugHeat?.follow) heatSoon() }); map.on('load', seen)
     map.on('dragstart', () => { prefs.follow = '' })           // moving the map by hand ends following
     map.on('click', (e) => { if (drawing) { drawing.pts = drawing.shape === 'Point' ? [[e.lngLat.lng, e.lngLat.lat]] : [...drawing.pts, [e.lngLat.lng, e.lngLat.lat]] } })
     map.on('dblclick', (e) => { if (drawing && drawing.shape !== 'Point') { e.preventDefault(); drawing.pts = drawing.pts.slice(0, -1); finishDrawing() } })
@@ -779,7 +854,7 @@
       if (v) { app.location = v; say('Home base set here.') }
     })
     map.on('contextmenu', (e) => { e.preventDefault(); ctx = { x: e.point.x, y: e.point.y, lat: e.lngLat.lat, lon: e.lngLat.lng } })
-    map.on('click', (e) => { ctx = null; if (!routeFrom && !(e.originalEvent.target as HTMLElement)?.closest?.('.maplibregl-marker, .maplibregl-popup')) closePopups() }); map.on('movestart', () => { ctx = null })
+    map.on('click', (e) => { ctx = null; if (!(e.originalEvent.target as HTMLElement)?.closest?.('.maplibregl-marker, .maplibregl-popup')) closePopups() }); map.on('movestart', () => { ctx = null })
   })
   onDestroy(() => { map?.remove(); map = undefined })       // work that was waiting for data sees there is no map any more and stops
   $effect(() => { void placed; void app.radios.length; void prefs.mapShow.nodes; draw() })
@@ -793,6 +868,9 @@
 <div class="wrap">
   <div class="mapbox">
     <div class="map" bind:this={el}></div>
+    {#if Object.keys(slots.controls).length}
+      <div class="plugctl">{#each Object.values(slots.controls) as c (c.plugin + c.id)}<div class="card small"><strong>{c.title}</strong>{#each c.rows as [a, b]}<div class="row"><span class="grow">{a}</span><span>{b}</span></div>{/each}</div>{/each}</div>
+    {/if}
     {#if ctx}
       {@const pin = pinOf(ctx.pin)}
       <div class="ctxmenu small" role="menu" style="left:{Math.min(ctx.x, (el?.clientWidth || 600) - 230)}px;top:{Math.min(ctx.y, (el?.clientHeight || 500) - 300)}px">
@@ -806,31 +884,13 @@
           <button role="menuitem" onclick={() => { addPin(ctx!.lat, ctx!.lon); ctx = null }}>Drop a pin here</button>
         {/if}
         <button role="menuitem" onclick={() => { copyCoords(ctx!.lat, ctx!.lon); ctx = null }}>Copy coordinates</button>
-        {#if app.plugins.some((p) => p.id === 'weather' && p.enabled)}<button role="menuitem" onclick={() => { hourlyAt(ctx!.lat, ctx!.lon, pin?.name || ''); ctx = null }}>Hourly forecast here (24 h)</button>{/if}
-        {#if app.plugins.some((p) => p.id === 'plan' && p.enabled)}<button role="menuitem" onclick={() => { app.navTarget = { lon: ctx!.lon, lat: ctx!.lat, name: pin?.name || 'Map point' }; app.tab = 'plugin:plan'; ctx = null }}>Route to here</button>{/if}
+        {#each Object.values(slots.menus) as m (m.plugin + m.id)}<button role="menuitem" onclick={() => { const at = { lat: ctx!.lat, lon: ctx!.lon, name: pin?.name || '' }; ctx = null; try { m.run(at) } catch (e) { console.warn('plugin menu', m.plugin, e) } }}>{m.label}</button>{/each}
         {#if app.me.role !== 'viewer' && wpRadios.length}<button role="menuitem" onclick={() => { wpAt = { lat: ctx!.lat, lon: ctx!.lon }; wpName = pin?.name || ''; ctx = null }}>Share as a waypoint…</button>{/if}
         {#if canDraw}<button role="menuitem" onclick={() => { drawing = { shape: 'Polygon', kind: 'hazard', name: '', pts: [[ctx!.lon, ctx!.lat]] }; ctx = null }}>Start a boundary here</button>{/if}
         {#if app.me.role === 'admin'}<button role="menuitem" onclick={() => { homeHere(ctx!.lat, ctx!.lon); ctx = null }}>Set the home base here</button>{/if}
         {#if prefs.pins.length > 1 && !pin}<button role="menuitem" class="danger" onclick={() => { if (confirm(`Remove all ${prefs.pins.length} pins from this device?`)) prefs.pins = []; ctx = null }}>Remove all pins</button>{/if}
       </div>
     {/if}
-    {#if hourWx}
-      <div class="hourly small" role="dialog" aria-label="Hourly forecast">
-        <div class="row"><strong class="grow">Next 24 hours{hourWx.name ? ' · ' : ''}<span translate="no">{hourWx.name || ''}</span></strong><button class="mini" onclick={() => (hourWx = null)} aria-label="Close">×</button></div>
-        {#if hourWx.loading}<p class="soft">Loading…</p>
-        {:else}
-          <div class="soft">Near {hourWx.lat}, {hourWx.lon} · {hourWx.source} · times in {hourWx.zone || 'local time there'}</div>
-          <div class="hscroll"><table>
-            <thead><tr><th>Time</th><th>Sky</th><th>Temp</th><th>Feels</th><th>Rain chance</th><th>Precip</th><th>Wind</th><th>Gusts</th><th>Humidity</th></tr></thead>
-            <tbody>{#each hourWx.hours as h, i}
-              <tr class:newday={i > 0 && h.time.slice(11, 13) === '00'}><td>{hourOf(h.time)}</td><td>{h.sky}</td><td><strong>{tempText(h.temp_c)}</strong></td><td>{tempText(h.feels_c)}</td>
-                <td>{h.chance == null ? '–' : Math.round(h.chance) + '%'}</td><td>{precipText(h.precip_mm)}</td>
-                <td>{windText(h.wind_ms)}{h.from == null ? '' : ' ' + POINTS[Math.round(h.from / 45) % 8]}</td><td>{windText(h.gust_ms)}</td><td>{h.humidity == null ? '–' : Math.round(h.humidity) + '%'}</td></tr>
-            {/each}</tbody></table></div>
-        {/if}
-      </div>
-    {/if}
-    {#if routeFrom}<div class="placing">Route from {routeFrom.name}: click the second node. <button onclick={() => (routeFrom = null)}>Cancel</button></div>{/if}
     {#if app.placing}<div class="placing">🚩 Click the map where the home base is. <button onclick={() => (app.placing = false)}>Cancel</button></div>{/if}
     <div class="mapctl">
       <button class="ctl" onclick={() => homeView()} title="Back to the default view" aria-label="Default view">🏠</button>
@@ -865,25 +925,22 @@
           <label class="row pick"><input type="checkbox" bind:checked={prefs.mapShow.tak} /> TAK units and drawings</label>
           <label class="row pick"><input type="checkbox" bind:checked={prefs.mapShow.home} /> Home base</label>
           <label class="row pick"><input type="checkbox" bind:checked={prefs.mapShow.drawings} /> Drawn boundaries and marks ({app.drawings.features?.length || 0})</label>
-          {#each overs.filter((l) => !l.weather) as l (l.id)}<label class="row pick"><input type="checkbox" checked={prefs.overlays.includes(l.id)} onchange={(e) => flipOverlay(l.id, e.currentTarget.checked)} /> {l.name}{l.refresh_s ? ' (live)' : ''}</label>{/each}
+          {#each overs.filter((l) => !l.group) as l (l.id)}<div class="pair"><label class="row pick"><input type="checkbox" checked={prefs.overlays.includes(l.id)} onchange={(e) => flipOverlay(l.id, e.currentTarget.checked)} /> {l.name}{l.refresh_s ? ' (live)' : ''}</label>{#if isContours(l)}<label class="pick sub" title="Heights on the contour lines"><input type="checkbox" disabled={!prefs.overlays.includes(l.id)} checked={(prefs.contourHeights || []).includes(l.id)} onchange={(e) => flipHeights(l.id, e.currentTarget.checked)} /> heights</label>{/if}</div>{/each}
 
-          <div class="head">Weather</div>
-          {#if weatherOn}
-            {#each overs.filter((l) => l.weather) as l (l.id)}<label class="row pick"><input type="checkbox" checked={prefs.overlays.includes(l.id)} onchange={(e) => flipOverlay(l.id, e.currentTarget.checked)} /> {l.name}</label>{/each}
-          {:else}<div class="soft">Enable the Weather plugin for radar, precipitation, temperature, wind and warnings.</div>{/if}
+          {#each groups as g (g)}
+            <div class="head">{g}</div>
+            {#each overs.filter((l) => l.group === g) as l (l.id)}<div class="pair"><label class="row pick"><input type="checkbox" checked={prefs.overlays.includes(l.id)} onchange={(e) => flipOverlay(l.id, e.currentTarget.checked)} /> {l.name}{l.refresh_s && l.type !== 'live' ? ' (live)' : ''}</label>{#if isContours(l)}<label class="pick sub" title="Heights on the contour lines"><input type="checkbox" disabled={!prefs.overlays.includes(l.id)} checked={(prefs.contourHeights || []).includes(l.id)} onchange={(e) => flipHeights(l.id, e.currentTarget.checked)} /> heights</label>{/if}</div>{/each}
+          {/each}
 
           <div class="head">Network</div>
           <label class="row pick"><input type="radio" name="heat" checked={prefs.heat === 'off'} onchange={() => (prefs.heat = 'off')} /> None</label>
-          {#if reachOn}<label class="row pick"><input type="radio" name="heat" checked={prefs.heat === 'reach'} onchange={() => { reachOnly = ''; prefs.heat = 'reach' }} /> Estimated coverage (signal strength)</label>
-            <label class="row pick"><input type="radio" name="heat" checked={prefs.heat === 'hops'} onchange={() => { reachOnly = ''; prefs.heat = 'hops' }} /> Estimated coverage by hops{hopsFrom ? '' : ' (from the home base)'}</label>{/if}
-          {#if wardriveOn}<label class="row pick"><input type="radio" name="heat" checked={prefs.heat === 'coverage'} onchange={() => (prefs.heat = 'coverage')} /> Measured coverage (wardrive)</label>{/if}
+          {#each Object.entries(slots.heats) as [k, h] (k)}<label class="row pick"><input type="radio" name="heat" checked={prefs.heat === 'p:' + k} onchange={() => (prefs.heat = 'p:' + k)} /> {h.label}</label>{/each}
           <label class="row pick"><input type="radio" name="heat" checked={prefs.heat === 'nodes'} onchange={() => (prefs.heat = 'nodes')} /> Node density</label>
-          {#if reachNote && (prefs.heat === 'reach' || prefs.heat === 'hops' || reachOnly)}
-            <div class="soft">{reachOnly ? 'One node only. ' : ''}{reachNote}
-              {#if reachOnly}<button class="mini" onclick={() => (reachOnly = '')}>Show all nodes</button>{/if}{#if hopsFrom && prefs.heat === 'hops'}<button class="mini" onclick={() => (hopsFrom = '')}>Count from the home base</button>{/if}</div>
-            <div class="legend">{#each reachLegend as l}<span style="background:{l.color}"></span>{l.label}{/each}</div>
-            <button class="mini" style="color:var(--accent);padding-left:0" onclick={() => drawReach(true)}>Estimate again now</button>
-            <div class="soft">An estimate from terrain and typical hardware figures, for up to 30 nodes nearest the middle of the view. It is worked out again only when the map moves well away or the zoom changes a lot. Trees, buildings and antenna placement are not known. Options are under Plugin manager, Coverage estimate.</div>
+          {#if plugHeat && (heatNote || heatLegend.length || plugHeat.about)}
+            <div class="soft">{heatNote}{#each heatButtons as x}<button class="mini" onclick={() => { try { plugHeat?.press?.(x.id) } catch {} }}>{x.label}</button>{/each}</div>
+            {#if heatLegend.length}<div class="legend">{#each heatLegend as l}<span style="background:{l.color}"></span>{l.label}{/each}</div>{/if}
+            {#if plugHeat.follow}<button class="mini" style="color:var(--accent);padding-left:0" onclick={() => drawHeat(true)}>Work it out again now</button>{/if}
+            {#if plugHeat.about}<div class="soft">{plugHeat.about}</div>{/if}
           {/if}
 
           <div class="head">Imported and online layers</div>
@@ -892,7 +949,7 @@
               <option value="">{adding ? 'Adding…' : 'Add a layer: lidar terrain, borders, maps…'}</option>
               {#each catalog.filter((c) => !app.layers.some((l) => l.key === c.key)) as c}<option value={c.key}>{c.name}</option>{/each}
             </select>
-            <button class="mini" style="color:var(--accent);padding-left:0" onclick={() => (app.tab = 'plugin:layers')}>Manage layers, files and offline copies…</button>
+            <button class="mini" style="color:var(--accent);padding-left:0" onclick={() => (app.tab = 'layers')}>Manage layers, files and offline copies…</button>
           {:else}<div class="soft">An administrator adds map files and online sources.</div>{/if}
         </div>
       {/if}
@@ -901,35 +958,20 @@
   <aside class:nolist={!paneOpt('map', 'list')}>
     <div class="row filters">
       <select bind:value={hours} aria-label="Nodes heard within">
-        <option value={0}>All nodes</option><option value={1}>Heard in the last hour</option><option value={12}>Last 12 hours</option>
+        <option value={0}>All nodes</option><option value={1}>Last hour</option><option value={12}>Last 12 hours</option>
         <option value={24}>Last 24 hours</option><option value={48}>Last 48 hours</option><option value={168}>Last 7 days</option><option value={720}>Last 30 days</option>
       </select>
     </div>
     {#if allTags.length}
-      <div class="filters"><select bind:value={tagFilter} aria-label="Tag shown on the map"><option value="">All tags</option>{#each allTags as t}<option value={t}>{t}</option>{/each}</select></div>
+      <div class="filters"><select bind:value={tagFilter} aria-label="Tag shown on the map"><option value="">All tags</option>{#if groupChoices.length}<optgroup label="Groups">{#each groupChoices as [v, name] (v)}<option value={v}>{name}</option>{/each}</optgroup>{/if}{#if tagChoices.length}<optgroup label="Tags">{#each tagChoices as t (t)}<option value={'tag:' + t}>{t}</option>{/each}</optgroup>{/if}</select></div>
     {/if}
     <div class="filters">
       <select bind:value={chan} aria-label="Channel shown on the map">
-        <option value="">All channels</option>{#each chanChoices as c}<option value={c.key}>{c.private ? '🔒' : '🌐'} {c.label}</option>{/each}
+        <option value="">All channels</option>{#each app.radios.filter((r) => r.channels.length) as r (r.id)}<optgroup label={r.label}>{#each r.channels as c (c.index)}<option value={r.id + '|' + c.index}>{c.private ? '🔒' : '🌐'} {c.name || c.title || 'Channel ' + c.index} · {r.label}</option>{/each}</optgroup>{/each}
       </select>
       {#if chan && chanPrivate}<div class="small soft">Shows only nodes heard on this channel, at the positions they reported on it.</div>{/if}
     </div>
-    {#if weatherOn}
-      <div class="filters row small">
-        <button class="mini" onclick={forecastHere} title="Weather now and ahead at the center of the map">🌡 Weather here</button>
-        {#if app.weather?.alerts?.length}<button class="mini bad" onclick={() => (app.tab = 'plugin:weather')}>⚠ {app.weather.alerts.length} warning{app.weather.alerts.length > 1 ? 's' : ''}</button>{/if}
-      </div>
-      {#if spotWx?.current}
-        <div class="filters small wx">
-          <div class="row"><strong class="grow">{tempText(spotWx.current.temperature_2m)}</strong><button class="mini" onclick={() => (spotWx = null)} aria-label="Close">×</button></div>
-          <div>Feels like {tempText(spotWx.current.apparent_temperature)} · humidity {spotWx.current.relative_humidity_2m}%</div>
-          <div>Wind {windText(spotWx.current.wind_speed_10m)} from {Math.round(spotWx.current.wind_direction_10m)}°, gusts {windText(spotWx.current.wind_gusts_10m)}</div>
-          <div>Precipitation {precipText(spotWx.current.precipitation)}</div>
-          {#each spotWx.daily?.time || [] as day, i}<div class="soft">{day}: {tempText(spotWx.daily.temperature_2m_min[i])} to {tempText(spotWx.daily.temperature_2m_max[i])}, {precipText(spotWx.daily.precipitation_sum[i])}, wind to {windText(spotWx.daily.wind_speed_10m_max[i])}</div>{/each}
-          <div class="soft">Near {spotWx.lat}, {spotWx.lon} · {spotWx.source}</div>
-        </div>
-      {/if}
-    {/if}
+    {#each Object.entries(slots.panels) as [k, p] (k + p.n)}<div class="filters small" use:plugPanel={p}></div>{/each}
     {#if chan && prefs.trails !== 'off'}<div class="filters small soft">Trails are not shown when a single channel is selected.</div>{/if}
     <div class="radios small">
       {#each app.radios as r}
@@ -940,7 +982,7 @@
         {/if}
       {/each}
     </div>
-    <div class="small soft count">{shown.length} nodes, {placed.length} with a position{#if app.tak?.units?.length} · {app.tak.units.length} TAK user{app.tak.units.length > 1 ? 's' : ''}{/if}{#if !base} · no map tiles are configured, so only nodes are shown{/if}</div>
+    <div class="small soft count">{shown.length} {shown.length === 1 ? 'node' : 'nodes'}, {placed.length} with a position{#if app.tak?.units?.length} · {app.tak.units.length} TAK user{app.tak.units.length > 1 ? 's' : ''}{/if}{#if !base} · no map tiles are configured, so only nodes are shown{/if}</div>
     {#if wpAt}
       <form class="filters small wp" onsubmit={addWaypoint}>
         <strong>New waypoint</strong> at {wpAt.lat.toFixed(5)}, {wpAt.lon.toFixed(5)}
@@ -957,8 +999,8 @@
         {@const tracked = prefs.tracked.includes(key)}
         <div class="noderow" class:tracked>
           <button class="node grow" onclick={() => (place(n) ? show(n) : (app.nodeBox = { radio: n.radio_id, node: n.node_id }))}>
-            <span class="row"><span class="dot" style="background:{nodeColor(n)}"></span><strong class="grow ellipsis">{n.icon ? n.icon + ' ' : ''}<NodeLink radio={n.radio_id} node={n.node_id} /></strong>{#if n.team}<span class="tag" title="Team member">Team</span>{/if}{#if n.owned}<span class="tag mine" title="Personal node">Personal</span>{/if}{#each tagsOf(n).slice(0, 2) as t}<span class="tag other">{t}</span>{/each}</span>
-            <span class="small soft">{ago(n.last_heard)}{#if !place(n)} · no position{/if}{#if n.battery != null} · {Math.round(n.battery)} %{/if}{#if tracked && trailInfo[key]} · trail {inUnits(trailInfo[key].km * 1000)}, {trailInfo[key].points} point{trailInfo[key].points === 1 ? '' : 's'}{/if}</span>
+            <span class="row"><span class="dot" style="background:{nodeColor(n)}"></span><strong class="grow ellipsis">{n.icon ? n.icon + ' ' : ''}<NodeLink radio={n.radio_id} node={n.node_id} /></strong>{#if isTeam(n)}<span class="tag">{nodeGroups().team.name}</span>{/if}{#if isPersonal(n)}<span class="tag mine">{nodeGroups().personal.name}</span>{/if}{#each tagsOf(n).slice(0, 2) as t}<span class="tag other">{t}</span>{/each}</span>
+            <span class="small soft">{ago(n.last_heard)}{#if !place(n)}{' · no position'}{/if}{#if batteryKnown(n.battery)}{' · ' + batteryText(n.battery)}{/if}{#if tracked && trailInfo[key]}{' · '}trail {inUnits(trailInfo[key].km * 1000)}, {trailInfo[key].points} point{trailInfo[key].points === 1 ? '' : 's'}{/if}</span>
           </button>
           {#if tracked}
             <button class="mini" class:on={prefs.follow === key} onclick={() => (prefs.follow = prefs.follow === key ? '' : key)} disabled={!place(n)} aria-pressed={prefs.follow === key}
@@ -968,7 +1010,7 @@
           <button class="mini" class:on={tracked} onclick={() => toggleTrack(key)} aria-pressed={tracked} title={tracked ? 'Stop tracking this node' : 'Track this node and show its trail'} aria-label="Track">{tracked ? '★' : '☆'}</button>
         </div>
       {/each}
-      {#if shown.length > rows}<button class="more" onclick={() => (rows += 500)}>Show {Math.min(500, shown.length - rows)} more of {shown.length - rows} not shown</button>{/if}
+      {#if shown.length > rows}<button class="more" onclick={() => (rows += 500)}>Show {Math.min(500, shown.length - rows)} more</button>{/if}
     </div>
   </aside>
 </div>
@@ -989,6 +1031,7 @@
   .wx { border-top: 1px solid var(--line); padding-top: 0.4em; }
   .legend { display: flex; align-items: center; gap: 0.3em; margin: 0.2em 0; } .legend span { width: 1em; height: 0.7em; border-radius: 2px; margin-left: 0.5em; opacity: 0.8; } .legend span:first-child { margin-left: 0; }
   .pick { margin: 0.15em 0; color: var(--ink); } .pick input { width: auto; }
+  .pair { display: flex; align-items: center; gap: 0.8em; } .pair .sub { font-size: 0.85em; color: var(--muted, var(--ink)); white-space: nowrap; }
   .mini { border: 0; background: none; padding: 0.3em 0.35em; font-size: 1.05em; } .mini.on { color: var(--accent); }
   :global(:root[data-side="left"]) .wrap { flex-direction: row-reverse; } :global(:root[data-side="left"]) aside { border-left: 0; border-right: 1px solid var(--line); }
   :global(.node-dot) { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); cursor: pointer; }
@@ -1031,6 +1074,12 @@
   .ctl.on { border-color: var(--accent); } .layers { width: 21em; order: 3; } .layers .head { font-weight: 600; margin: 0.6em 0 0.2em; color: var(--soft); text-transform: uppercase; font-size: 0.85em; letter-spacing: 0.04em; } .layers .head:first-child { margin-top: 0; }
   .layers select { padding: 0.25em 0.4em; } .layers .sub { width: auto; padding: 0.05em 0.3em; margin-left: 0.3em; }
   .ctl, .layers { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.3); }
-  .ctl { padding: 0.3em 0.5em; } .layers { padding: 0.6em 0.8em; max-height: 72vh; overflow-y: auto; }
+  /* the background is 1% see-through on purpose: Chrome takes a solid scrolling panel to hide the map down to the
+     full height of its content (not its own height), skips painting the map there, and leaves a dark block under the
+     panel until the map is clicked. A panel that is not quite solid makes Chrome paint the map behind it. */
+  .ctl { padding: 0.3em 0.5em; } .layers { padding: 0.6em 0.8em; max-height: 72vh; overflow-y: auto; background: color-mix(in srgb, var(--panel) 99%, transparent); }
+  .layers label.row:has(select) { flex-wrap: wrap; }   /* a row with its own choices (Movement paths) wraps instead of widening the panel */
   @media (max-width: 700px) { .wrap { flex-direction: column; } aside { width: 100%; height: 40%; border-left: 0; border-top: 1px solid var(--line); } }
+  .plugctl { position: absolute; left: 0.6em; bottom: 2.2em; display: flex; flex-direction: column; gap: 0.4em; z-index: 3; max-width: 16em; }
+  .plugctl .card { padding: 0.4em 0.6em; }
 </style>

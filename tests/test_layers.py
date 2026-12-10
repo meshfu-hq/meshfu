@@ -72,15 +72,6 @@ def test_file_layers(client):
     assert client.get("/api/layers/%s/1/1/1" % mb["id"], headers=H).status_code == 404
 
 
-def test_weather_layers_come_with_the_plugin(client):
-    assert not any(l.get("weather") for l in client.get("/api/layers", headers=H).json()["layers"])
-    assert client.get("/api/layers/wx-temp/3/1/2", headers=H).status_code == 404
-    client.put("/api/plugins/weather", json={"enabled": True}, headers=H)
-    ids = [l["id"] for l in client.get("/api/layers", headers=H).json()["layers"] if l.get("weather")]
-    assert ids == ["wx-radar", "wx-precip", "wx-temp", "wx-warnings", "wx-clouds", "wx-fronts", "wx-fire", "wx-wind"]
-    assert client.get("/api/layers/wx-temp/3/1/2", headers=H).content == PNG and "NDFD_temp" in client.calls[-1] and "bbox=-15028131" in client.calls[-1]
-
-
 def test_pmtiles_geotiff_geopackage_shapefile_and_vector_tiles(client, tmp_path):
     import gzip, io, zipfile
     np = pytest.importorskip("numpy"); rasterio = pytest.importorskip("rasterio"); fiona = pytest.importorskip("fiona"); pytest.importorskip("pmtiles"); pytest.importorskip("rio_tiler")
@@ -95,6 +86,11 @@ def test_pmtiles_geotiff_geopackage_shapefile_and_vector_tiles(client, tmp_path)
     tif = tmp_path / "h.tif"
     with rasterio.open(tif, "w", driver="GTiff", height=64, width=64, count=1, dtype="float32", crs="EPSG:4326", transform=from_bounds(8.0, 47.0, 8.5, 47.5, 64, 64)) as d:
         d.write(np.linspace(300, 900, 64 * 64, dtype="float32").reshape(64, 64), 1)
+    need = up("heights.tif", tif.read_bytes())
+    if need.status_code == 409 and need.json().get("code") == "plugin_needed":       # the Map files plugin reads it: switched on in one press
+        assert need.json()["plugin"] == "mapfiles" and "GeoTIFF" in need.json()["why"]
+        got = client.post("/api/plugins/v2-get", json={"id": "mapfiles"}, headers=H)
+        assert got.status_code == 200 and got.json()["enabled"], got.text
     row = up("heights.tif", tif.read_bytes()).json()
     assert row["type"] == "geotiff" and row["role"] == "overlay" and 7.9 < row["bounds"][0] < 8.1
     r = client.get("/api/layers/%s/8/133/89" % row["id"], headers=H)
@@ -177,3 +173,32 @@ def test_pmtiles_geotiff_geopackage_shapefile_and_vector_tiles(client, tmp_path)
     assert up("s.json", json.dumps(bad).encode()).status_code == 400
     only_local = dict(style, sources={"mine": style["sources"]["mine"]}, layers=style["layers"][2:], glyphs=None, sprite=None)
     assert up("local.json", json.dumps(only_local).encode()).json()["type"] == "style"
+
+
+def test_upgrade_turns_on_map_files_for_existing_geotiff_layers(tmp_path):
+    """A server from before 0.99 with a GeoTIFF layer keeps showing it: the Map files plugin is turned on, once."""
+    from meshfu.core.store import Store
+    st = Store(str(tmp_path / "meshfu.db"))
+    st.set_pref("layers", [{"id": "l1", "name": "Heights", "type": "geotiff", "role": "overlay", "file": "l1.tif", "enabled": True}])
+    with TestClient(create_app(Config(data_dir=str(tmp_path), demo=True, token="tok"))) as c:
+        plugins = {p["id"]: p for p in c.get("/api/plugins/v2", headers=H).json()["plugins"]}
+        if "mapfiles" not in plugins:
+            pytest.skip("the Map files plugin is not here")
+        assert plugins["mapfiles"]["enabled"] and "mapfiles" in c.app.state.phost.loaded
+
+
+def test_overlay_looks(client):
+    gj = json.dumps({"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {}, "geometry": {"type": "LineString", "coordinates": [[0, 0], [1, 1]]}}]})
+    row = client.post("/api/layers/file?name=trail.geojson&role=overlay", content=gj.encode(), headers=H).json()
+    lid = row["id"]
+    r = client.patch("/api/layers/" + lid, json={"color": "#00AA33", "width": 2, "opacity": 0.4}, headers=H)
+    assert r.status_code == 200, r.text
+    got = next(l for l in client.get("/api/layers", headers=H).json()["layers"] if l["id"] == lid)
+    assert got["color"] == "#00aa33" and got["color_set"] and got["width"] == 2 and got["opacity"] == 0.4
+    assert client.patch("/api/layers/" + lid, json={"color": "red"}, headers=H).status_code == 400
+    assert client.patch("/api/layers/" + lid, json={"width": 99}, headers=H).json()["width"] == 4          # held to its range
+    client.patch("/api/layers/" + lid, json={"look_reset": True}, headers=H)
+    got = next(l for l in client.get("/api/layers", headers=H).json()["layers"] if l["id"] == lid)
+    assert "look" not in got and not got.get("color_set")
+    assert client.patch("/api/layers/server", json={"color": "#112233"}, headers=H).status_code == 400   # a base map has no look
+    assert client.patch("/api/layers/nope", json={"opacity": 0.5}, headers=H).status_code in (400, 404)

@@ -1,0 +1,244 @@
+<script lang="ts">
+  import { askForPlugin } from '../lib/needplugin.svelte'
+  // Interface version 2 plugins in the Plugin manager: what each may do, its origin and warnings, update countdowns,
+  // adding with required and optional permissions, an operator's own choices, installing from a file, break glass.
+  import { onMount } from 'svelte'
+  import { app, attempt, say } from '../lib/state.svelte'
+  import { api } from '../lib/api'
+  import OptionsForm from './OptionsForm.svelte'
+  import { describe, TRUST, WARN_STANDARD, WARN_APPROVED, WARN_UNCHECKED, REMIND_UNCHECKED } from '../lib/scopes'
+
+  let { filter = '', show = 'all' }: { filter?: string; show?: string } = $props()
+  const admin = $derived(app.me.role === 'admin')
+  const operator = $derived(app.me.role === 'admin' || app.me.role === 'operator')
+  let data = $state<any>({ plugins: [], problems: [], mode: 'standard', first_start: false, break_glass: null })
+  let adding = $state<any>(null), picks = $state<Record<string, boolean>>({}), understood = $state(false)
+  let restart = $state(false), picker = $state<HTMLInputElement>(), busy = $state(false)
+  let glass = $state({ open: false, confirm: '', reason: '' })
+
+  const list = $derived(data.plugins.filter((p: any) => (show === 'all' || (show === 'on') === !!p.enabled) &&
+    (!filter.trim() || (p.name + ' ' + p.about).toLowerCase().includes(filter.trim().toLowerCase()))))
+  const reminders = $derived(admin ? data.plugins.filter((p: any) => p.enabled && p.status?.state === 'remind-unchecked') : [])
+
+  let parts = $state<any[]>([])
+  async function reload() {
+    data = (await attempt(() => api('/api/plugins/v2'))) || data
+    if (admin) parts = ((await api('/api/plugins/v2-components').catch(() => ({ components: [] }))).components || [])
+  }
+  // data packs: translation models and server images, for installs without internet or with a slow one
+  let packs = $state<any>(null), packFile = $state<HTMLInputElement>(), packBusy = $state(false), packError = $state('')
+  let packTimer: any = null
+  async function loadPacks() {
+    if (!admin) return
+    packs = await api('/api/datapacks').catch(() => null)
+    clearTimeout(packTimer)
+    if (packs?.job && ['downloading', 'checking', 'installing'].includes(packs.job.state)) packTimer = setTimeout(loadPacks, 2000)
+  }
+  onMount(() => { loadPacks(); return () => clearTimeout(packTimer) })
+  async function getPack(id: string) {
+    packError = ''
+    try { packs = await api('/api/datapacks/get', 'POST', { id }); loadPacks() } catch (e: any) { packError = e?.message || String(e) }
+  }
+  async function packFromFile() {
+    const f = packFile?.files?.[0]
+    if (!f) return
+    packBusy = true; packError = ''
+    const r = await fetch('/api/datapacks/file', { method: 'PUT', credentials: 'same-origin', body: f })
+    packBusy = false
+    if (r.ok) { packs = await r.json(); if (packFile) packFile.value = '' }
+    else packError = (await r.json().catch(() => ({}))).detail || r.statusText
+  }
+  const packState: Record<string, string> = { downloading: 'Downloading…', checking: 'Checking…', installing: 'Installing…', done: 'Installed', failed: 'Failed' }
+  const mb = (n?: number) => n ? (n / 1048576 >= 1024 ? (n / 1073741824).toFixed(1) + ' GB' : Math.round(n / 1048576) + ' MB') : ''
+
+  // a part a plugin needs that MeshFu may not ship: the same Get it dialog as when something needs it
+  async function getPart(c: any) {
+    const ok = await askForPlugin({ plugin: c.plugin, name: c.name, why: c.why, installed: false, available: true, about: '', kind: [], requires: [], optional: [], trust: '', source: '', mode: '',
+      component: { id: c.id, version: c.version, license: c.license, license_url: c.license_url || '', site: c.site, file_type: c.file_type || '', downloadable: c.downloadable, plugin_name: c.plugin_name } })
+    if (ok) reload()
+  }
+  onMount(reload)
+
+  function open(p: any) { adding = p; understood = p.trust === 'official'; picks = Object.fromEntries(p.optional.map((o: any) => [o.scope, false])) }
+  async function enable() {
+    const p = adding
+    const out = await attempt(() => api('/api/plugins/v2/' + p.id, 'PUT', { enabled: true, optional: Object.keys(picks).filter((k) => picks[k]) }))
+    if (out) { say(`${p.name} switched on.`); if (out.restart) restart = true }
+    adding = null
+    await reload()
+  }
+  async function disable(p: any) {
+    if (!confirm(`Switch "${p.name}" off? Its permissions are withdrawn and its key stops working.`)) return
+    if (await attempt(() => api('/api/plugins/v2/' + p.id, 'PUT', { enabled: false }))) say(`${p.name} switched off.`)
+    await reload()
+  }
+  async function mine(p: any, scope: string, used: boolean) {
+    if (await attempt(() => api(`/api/plugins/v2/${p.id}/mine`, 'PUT', { scope, used }))) say(used ? 'Allowed for you.' : 'Switched off for you.')
+    await reload()
+  }
+  async function install() {
+    const f = picker?.files?.[0]
+    if (!f) { say('Choose a plugin file (.mfp) first.'); return }
+    busy = true
+    const buf = new Uint8Array(await f.arrayBuffer())
+    let bin = ''
+    for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000))
+    const out = await attempt(() => api('/api/plugins/v2/file', 'POST', { name: f.name, data: btoa(bin) }))
+    busy = false
+    if (picker) picker.value = ''
+    if (out) { say(`Installed ${out.name} ${out.version}. It is off until you switch it on.`); await reload(); open(out) }
+  }
+  async function extend(p: any) {
+    const reason = prompt(`Keep "${p.name}" ${p.version} running longer without updating? Say why (recorded in the audit log):`)
+    if (!reason) return
+    if (await attempt(() => api(`/api/plugins/v2/${p.id}/extend`, 'POST', { days: 30, reason }))) say('Extended by 30 days.')
+    await reload()
+  }
+  async function remindDone(p: any) { await attempt(() => api(`/api/plugins/v2/${p.id}/reminded`, 'POST')); await reload() }
+  async function setGlass(on: boolean) {
+    const out = await attempt(() => api('/api/plugins/v2-glass', 'PUT', on ? { on, confirm: glass.confirm, reason: glass.reason } : { on: false }))
+    if (out) { say(on ? 'Break glass is on.' : 'Break glass is off: superseded plugins have a fresh 30 days.'); glass = { open: false, confirm: '', reason: '' } }
+    await reload()
+  }
+  async function doRestart() {
+    if (!confirm('Restart MeshFu now so the plugins start? The page reconnects by itself; radios keep running.')) return
+    await attempt(() => api('/api/plugins/v2-restart', 'POST'))
+    restart = false
+  }
+  const countdown = (s: any) => s?.state === 'superseded' ? (s.break_glass ? `Version ${s.newer} is out. Break glass keeps this one running.` : `Version ${s.newer} is out. This version stops working in ${s.days_left} day${s.days_left === 1 ? '' : 's'}: update it.`)
+    : s?.state === 'expired' ? `Switched off: version ${s.newer} is out and the grace period has ended. Update it.`
+    : s?.state === 'withdrawn' ? 'Switched off: this version was withdrawn because it is unsafe. Update it.' : ''
+</script>
+
+{#if data.break_glass}
+  <div class="card glass"><strong>Break glass is on.</strong> Superseded plugins keep running with no end date{data.break_glass.reason ? ` (${data.break_glass.reason})` : ''}.
+    {#if admin}<button onclick={() => setGlass(false)}>Switch it off</button>{/if}</div>
+{/if}
+{#if restart && admin}
+  <div class="card note"><span class="grow">Restart MeshFu to start the plugins just switched on.</span><button class="primary" onclick={doRestart}>Restart now</button></div>
+{/if}
+{#each reminders as p (p.id)}
+  <div class="card warn"><strong>{p.name}:</strong> {REMIND_UNCHECKED} {#if p.project}<a href={p.project} target="_blank" rel="noopener noreferrer">Project page</a>{/if}
+    <button onclick={() => remindDone(p)}>I understand</button></div>
+{/each}
+
+{#if admin && packs}
+  <div class="card">
+    <h3>Data packs</h3>
+    <p class="small soft">Translation models and server images, signed by the MeshFu project. Useful when this server has no internet or a slow one.</p>
+    {#each packs.available as p (p.id)}
+      <div class="row small"><span class="grow"><strong>{p.name}</strong> {p.version} <span class="soft">{packs.kinds[p.kind] || p.kind}{p.bytes ? ', ' + mb(p.bytes) : ''}</span>{#if p.about}<br /><span class="soft">{p.about}</span>{/if}</span>
+        {#if packs.job?.id === p.id && packState[packs.job.state] && packs.job.state !== 'done'}<span class={packs.job.state === 'failed' ? 'bad' : ''}>{packState[packs.job.state]}</span>{/if}
+        {#if p.installed}<span class="ok">Installed</span>{:else}<button onclick={() => getPack(p.id)} disabled={!!packs.job && ['downloading', 'checking', 'installing'].includes(packs.job.state)}>Get it</button>{/if}</div>
+    {:else}
+      <p class="small soft">{packs.dark ? 'MeshFu is dark, so the project’s list isn’t checked. ' : ''}No data packs are available here. You can install one from a file.</p>
+    {/each}
+    {#if packs.job?.state === 'failed'}<p class="bad small">{packs.job.error}</p>{/if}
+    {#if packs.installed.length}<p class="small">Installed: {packs.installed.map((p: any) => `${p.name} ${p.version}`).join(', ')}</p>{/if}
+    <div class="row"><input type="file" accept=".mfdata" bind:this={packFile} /><button onclick={packFromFile} disabled={packBusy}>{packBusy ? 'Installing…' : 'Install from file'}</button></div>
+    {#if packError}<p class="bad small">{packError}</p>{/if}
+  </div>
+{/if}
+
+{#if admin && parts.length}
+  <div class="card">
+    <h3>Parts to get</h3>
+    <p class="small soft">Some plugins need parts that MeshFu can't include because of their licenses. Get them from their own projects here.</p>
+    {#each parts as c (c.plugin + c.id)}
+      <div class="row small"><span class="grow"><strong>{c.name} {c.version}</strong> for {c.plugin_name}: to {c.why}. <span class="soft">{c.license}</span></span>
+        {#if c.installed}<span class="ok">Installed</span>{:else}<button onclick={() => getPart(c)}>Get it</button>{/if}</div>
+    {/each}
+  </div>
+{/if}
+
+{#if admin}
+  <div class="card">
+    <h3>Install a plugin file</h3>
+    <div class="row"><input type="file" accept=".mfp" bind:this={picker} aria-label="Plugin file (.mfp)" style="width:auto" />
+      <button class="primary" onclick={install} disabled={busy}>{busy ? 'Installing…' : 'Install'}</button></div>
+    <div class="row small"><span>Plugins run:</span>
+      <select value={data.mode} onchange={async (e) => { if (await attempt(() => api('/api/plugins/v2/mode', 'PUT', { mode: e.currentTarget.value }))) { restart = true; await reload() } }} style="width:auto" aria-label="Where plugins run">
+        <option value="standard">Standard: official plugins inside MeshFu</option><option value="high">High security: every plugin in its own process</option></select></div>
+    <p class="small soft">A plugin file (.mfp) holds a plugin written for interface version 2, for any machine or for this one. Only administrators add plugins; each starts switched off, and you see what it may do before switching it on. Plugins run {data.mode === 'high' ? 'each in its own process (high security)' : 'official ones inside MeshFu, others in their own process'}.</p>
+  </div>
+{/if}
+
+{#if list.length}
+  <h3 class="group">Plugins <span class="small soft">({list.length})</span></h3>
+  <div class="grid">
+    {#each list as p (p.id)}
+      <div class="card plug" class:off={!p.enabled}>
+        <div class="row"><span class="icon" aria-hidden="true">{p.icon || '🧩'}</span><strong class="grow ellipsis">{p.name}</strong>
+          <span class="chip" style="background:{TRUST[p.trust]?.color}">{TRUST[p.trust]?.label}</span>
+          <span class="chip" style="background:{p.reason ? 'var(--bad)' : p.enabled ? 'var(--ok)' : 'var(--soft)'}">{p.reason ? 'Cannot run' : p.enabled ? 'On' : 'Off'}</span></div>
+        <p class="small about">{p.about || 'No description.'}</p>
+        {#if countdown(p.status)}<p class="small bad">{countdown(p.status)}</p>{/if}
+        {#if p.reason}<p class="small bad">{p.reason}</p>{/if}
+        <details class="small"><summary>Permissions</summary>
+          <p><strong>Needs to work:</strong> {p.requires.length ? p.requires.map(describe).join('; ') : 'nothing'}.</p>
+          {#if p.optional.length}<p><strong>Optional:</strong></p>
+            <ul>{#each p.optional as o}<li>{describe(o.scope)}{o.why ? ` (for ${o.why})` : ''}
+              {#if p.enabled && !admin && operator && p.granted.includes(o.scope)}
+                <label class="mine"><input type="checkbox" checked={p.mine.includes(o.scope)} onchange={(e) => mine(p, o.scope, e.currentTarget.checked)} /> use it for me</label>
+              {/if}</li>{/each}</ul>{/if}
+        </details>
+        {#if p.options?.length}<details class="small"><summary>Options ({p.options.length})</summary><OptionsForm plugin={p} />{#if !admin}<p class="soft">Only administrators can change options.</p>{/if}</details>{/if}
+        <div class="row small soft"><span class="grow">{p.version} · {p.author} · {p.license}{p.machine !== 'any' ? ' · ' + p.machine : ''}</span>
+          {#if p.project}<a href={p.project} target="_blank" rel="noopener noreferrer">Project page</a>{/if}</div>
+        <div class="row actions">
+          {#if p.enabled && p.kind.includes('page')}<button onclick={() => (app.tab = 'plugin:' + p.id)}>Open</button>{/if}
+          {#if admin}
+            {#if p.enabled}<button onclick={() => disable(p)}>Switch off</button>
+            {:else}<button class="primary" onclick={() => open(p)} disabled={!!p.reason}>Switch on…</button>{/if}
+            {#if p.status?.state === 'superseded' && !p.status.break_glass}<button onclick={() => extend(p)}>Extend…</button>{/if}
+          {/if}
+        </div>
+      </div>
+    {/each}
+  </div>
+{/if}
+
+{#if admin}
+  <details class="card small"><summary>Break glass</summary>
+    <p>For a widespread emergency, when plugins cannot be updated: every superseded plugin keeps running with no end date. Versions withdrawn because they are unsafe stay off. This is recorded in the audit log and shown to administrators while it is on.</p>
+    {#if !data.break_glass}
+      <div class="row"><input bind:value={glass.reason} placeholder="Why (recorded)" /><input bind:value={glass.confirm} placeholder="Type BREAK GLASS" />
+        <button class="danger" disabled={glass.confirm !== 'BREAK GLASS' || !glass.reason.trim()} onclick={() => setGlass(true)}>Break glass</button></div>
+    {/if}
+  </details>
+{/if}
+
+{#if adding}
+  <div class="veil" role="presentation" onclick={() => (adding = null)}></div>
+  <div class="dialog card" role="dialog" aria-modal="true" aria-labelledby="addh">
+    <h3 id="addh">Switch on {adding.name}?</h3>
+    <p class="small">{adding.version} · {adding.author} · {adding.license}{#if adding.project} · <a href={adding.project} target="_blank" rel="noopener noreferrer">official project page</a>{/if}</p>
+    {#if adding.trust === 'approved'}<p class="warnbox">{WARN_APPROVED} {WARN_STANDARD}</p>{/if}
+    {#if adding.trust === 'unchecked'}<p class="warnbox strong"><strong>Unchecked third-party plugin.</strong> {WARN_UNCHECKED} {WARN_STANDARD}</p>{/if}
+    <p><strong>It will have access to:</strong></p>
+    <ul>{#each adding.requires as s}<li>{describe(s)} <span class="soft">(needed for it to work)</span></li>{/each}
+      {#if !adding.requires.length}<li class="soft">nothing beyond its own screen</li>{/if}</ul>
+    {#if adding.optional.length}
+      <p><strong>Optional</strong> <span class="small soft">(off unless you tick them; it works without them, minus what each is for)</span></p>
+      {#each adding.optional as o}<label class="opt"><input type="checkbox" bind:checked={picks[o.scope]} /> {describe(o.scope)}{o.why ? `, to ${o.why}` : ''}</label>{/each}
+    {/if}
+    {#if adding.trust !== 'official'}<label class="opt"><input type="checkbox" bind:checked={understood} /> I understand this plugin comes from a third party.</label>{/if}
+    <div class="row"><span class="grow"></span><button onclick={() => (adding = null)}>Cancel</button><button class="primary" disabled={!understood} onclick={enable}>Switch on</button></div>
+  </div>
+{/if}
+
+<style>
+  .group { margin: 0.6em 0 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(19em, 1fr)); gap: 0.8em; }
+  .plug { display: flex; flex-direction: column; gap: 0.4em; } .plug.off { opacity: 0.8; } .plug p { margin: 0; }
+  .about { flex: 1; } .icon { font-size: 1.4em; } .actions { margin-top: 0.3em; flex-wrap: wrap; }
+  summary { cursor: pointer; } ul { margin: 0.3em 0; padding-left: 1.2em; }
+  .mine { display: inline-flex; gap: 0.3em; margin-left: 0.5em; }
+  .note, .glass, .warn { display: flex; gap: 0.6em; align-items: center; flex-wrap: wrap; }
+  .glass { border-color: var(--bad); } .warn { border-color: var(--bad); }
+  .veil { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); z-index: 50; }
+  .dialog { position: fixed; z-index: 51; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(34em, 94vw); max-height: 90vh; overflow-y: auto; }
+  .warnbox { border-left: 4px solid var(--accent); padding: 0.4em 0.6em; background: var(--panel); }
+  .warnbox.strong { border-left-color: var(--bad); }
+  .opt { display: flex; gap: 0.4em; align-items: flex-start; margin: 0.3em 0; }
+</style>

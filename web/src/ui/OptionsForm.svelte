@@ -8,7 +8,7 @@
   const admin = $derived(app.me.role === 'admin')
   const shown = $derived((plugin.options || []).filter((o: any) => !quick || o.quick))
   async function save(key: string, value: unknown) {
-    if (await attempt(() => api(`/api/plugins/${plugin.id}/options`, 'PUT', { [key]: value }))) { if (!quick) say('Saved.'); app.plugins = (await attempt(() => api('/api/plugins'))) || app.plugins }
+    if (await attempt(() => api(plugin.api === 2 ? `/api/plugins/v2/${plugin.id}/options` : `/api/plugins/${plugin.id}/options`, 'PUT', { [key]: value }))) { if (!quick) say('Saved.'); app.plugins = (await attempt(() => api('/api/plugins'))) || app.plugins }
   }
 </script>
 

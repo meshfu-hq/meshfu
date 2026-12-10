@@ -46,8 +46,10 @@ def a(tmp_path):
     assert wait(lambda: c.get("/api/radios/dm1/nodes", headers=H).json())
     node = c.get("/api/radios/dm1/nodes", headers=H).json()[0]["node_id"]
     assert c.patch("/api/radios/dm1/nodes/%s" % node, json={"nickname": "Uncle Bob", "team": True}, headers=H).status_code == 200
-    c.put("/api/plugins/handhelds", json={"enabled": True}, headers=H)
-    c.post("/api/handhelds/lists", json={"name": "Plan", "csv": "Location,Frequency,Name\n0,146.52,CALL\n"}, headers=H)
+    lists = os.path.join(c.app.state.store_dir, "plugin-data", "handhelds", "lists")       # the Handheld radios plugin's lists
+    os.makedirs(lists, exist_ok=True)
+    open(os.path.join(lists, "index.json"), "w").write('{"abc123def456": {"name": "Plan"}}')
+    open(os.path.join(lists, "abc123def456.csv"), "w").write("Location,Frequency,Name\n0,146.52,CALL\n")
     c.node = node
     yield c
     c.__exit__(None, None, None)
@@ -88,7 +90,7 @@ def test_export_with_passphrase_and_import_into_a_fresh_server(a, tmp_path):
         assert os.path.isfile(os.path.join(str(tmp_path / "b"), "plugins", "hello.html"))
         note = st.store._one("SELECT nickname, team, tags FROM nodes WHERE node_id=?", (a.node,))
         assert note == a.app.state.store._one("SELECT nickname, team, tags FROM nodes WHERE node_id=?", (a.node,)) and note["nickname"] == "Uncle Bob"
-        assert os.path.isfile(os.path.join(str(tmp_path / "b"), "handhelds", "lists", "index.json"))
+        assert os.path.isfile(os.path.join(str(tmp_path / "b"), "plugin-data", "handhelds", "lists", "index.json"))
         # the imported account signs in with its old password on the new server
         assert b.post("/api/login", json={"name": "vic", "password": "vic password 1"}).status_code == 200
     finally:
@@ -117,3 +119,26 @@ def test_export_without_passphrase_has_no_secrets(a, tmp_path):
 def test_not_an_instance_file(a):
     for bad in ("just: some yaml\n", "{{{ not yaml", "format: meshfu-instance\nversion: 99\n"):
         assert a.post("/api/instance/preview", json={"yaml": bad}, headers=H).status_code == 400
+
+
+def test_plugin_settings_travel_with_their_secrets(tmp_path):
+    """A plugin's settings (its manifest's "instance" tables) are in the file, its secrets encrypted with the passphrase;
+    imported into a server that has never run the plugin, they wait for it and are applied when it starts."""
+    import time as T
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    with TestClient(create_app(Config(data_dir=str(src), demo=True, token="tok"))) as c:
+        if c.put("/api/plugins/v2/feed", json={"enabled": True, "optional": []}, headers=H).status_code != 200:
+            pytest.skip("the Data feed plugin is not here (meshfu-plugins beside this repository)")
+    with TestClient(create_app(Config(data_dir=str(src), demo=True, token="tok"))) as c:
+        c.put("/api/feed", json={"mqtt": {"host": "broker.test", "user": "u", "password": "pw-in-the-file"}}, headers=H)
+        text = c.post("/api/instance/export", json={"passphrase": PHRASE}, headers=H).text
+        bare = c.post("/api/instance/export", json={}, headers=H).text
+    assert "broker.test" in text and "pw-in-the-file" not in text and "pw-in-the-file" not in bare
+    with TestClient(create_app(Config(data_dir=str(dst), demo=True, token="tok"))) as b:
+        assert b.post("/api/instance/import", json={"yaml": text, "passphrase": PHRASE, "confirm": "IMPORT"}, headers=H).status_code == 200
+    with TestClient(create_app(Config(data_dir=str(dst), demo=True, token="tok"))) as b:
+        b.put("/api/plugins/v2/feed", json={"enabled": True, "optional": []}, headers=H)
+    with TestClient(create_app(Config(data_dir=str(dst), demo=True, token="tok"))) as b:
+        f = b.app.state.phost.ctxs["feed"].feed
+        m = f.conf()["mqtt"]
+        assert m["host"] == "broker.test" and f.ctx.unseal(m["password"]) == "pw-in-the-file"

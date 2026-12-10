@@ -119,8 +119,8 @@
     </div>
   {/if}
 
-  <h2>People</h2>
-  <p class="small soft">Link a person's nodes across several radios. The dot shows whether any of their nodes was heard in the last 15 minutes. “Message” sends the best way (the one they prefer, else the one heard last) and says which it used; “Message all” sends to each of their nodes.</p>
+  <h2>Contacts</h2>
+  <p class="small soft">Link a contact's nodes across several radios. The dot shows whether any of their nodes was heard in the last 15 minutes. “Message” sends the best way (the one they prefer, else the one heard last) and says which it used; “Message all” sends to each of their nodes.</p>
   {#each app.people as p (p.id)}
     <div class="card">
       <div class="row"><span class="dot" style="background:{present(p) ? 'var(--ok)' : '#8a94a0'}" title={present(p) ? 'Heard in the last 15 minutes' : 'Not heard recently'}></span><strong class="grow">{p.name}</strong>
@@ -138,9 +138,9 @@
         </div>
       {/if}
     </div>
-  {:else}<p class="soft">No people.</p>{/each}
+  {:else}<p class="soft">No contacts.</p>{/each}
   {#if can}
-    <form class="card row" onsubmit={addPerson}><input class="grow" bind:value={person} placeholder="Person's name" required maxlength="40" /><button class="primary">Add</button></form>
+    <form class="card row" onsubmit={addPerson}><input class="grow" bind:value={person} placeholder="Contact name" required maxlength="40" /><button class="primary">Add</button></form>
   {/if}
 </div>
 
