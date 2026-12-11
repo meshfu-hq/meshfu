@@ -11,7 +11,6 @@ time or airtime. MeshFu stays as small as each group needs it to be.
 The tool stays itself, under its own license and with credit to its authors, and MeshFu gives it a page, accounts,
 the map and the rest of MeshFu, as the Handheld radios plugin does with CHIRP. MeshFu builds its own only where
 nothing suitable exists.
-What already exists for each planned feature, with a pick for each: [docs/ROADMAP-CANDIDATES.md](docs/ROADMAP-CANDIDATES.md).
 
 **Guiding principle: nothing written by others gets the keys to the kingdom.** Every integrated app and plugin gets
 only the parts of MeshFu and Loom an administrator has granted it, nothing more (see "Permissions for each app"
