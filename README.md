@@ -33,7 +33,7 @@ can open. It works with no internet connection.
 - [Plugin guide](docs/PLUGINS.md): write your own plugin in one HTML file.
 - [API guide](docs/API.md) and [API reference](docs/API-REFERENCE.md): talk to MeshFu from scripts and other programs.
 - [Running in a container](docs/CONTAINER.md) and the [design](docs/DESIGN.md).
-- [Roadmap](ROADMAP.md): what comes next.
+- [Roadmap](https://meshfu.com/roadmap.html): what comes next.
 
 Ideas and faults: **💡 Suggest a feature** and **🐞 Report a bug** in MeshFu, or the
 [issues](https://github.com/meshfu-hq/meshfu/issues/new/choose) here.
