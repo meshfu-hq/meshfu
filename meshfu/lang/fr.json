@@ -4408,5 +4408,13 @@
  "✕ Remove demo": "✕ Supprimer la démo",
  "🐞 Report a bug": "🐞 Signaler un bogue",
  "💡 Suggest a feature": "💡 Suggérer une fonctionnalité",
- "📞 Call": "📞 Appeler"
+ "📞 Call": "📞 Appeler",
+ "The radio's firmware does not support this.": "Le micrologiciel de la radio ne prend pas cela en charge.",
+ "The radio's list is full.": "La liste de la radio est pleine.",
+ "The radio was not ready. Try again.": "La radio n'était pas prête. Réessayez.",
+ "The radio could not read or write its storage.": "La radio n'a pas pu lire ou écrire sa mémoire.",
+ "The radio did not accept these values.": "La radio n'a pas accepté ces valeurs.",
+ "This radio has no channel {0}. Add one under Radios, Channels, for example the Public channel.": "Cette radio n'a pas de canal {0}. Ajoutez-en un sous Radios, Canaux, par exemple le canal Public.",
+ "This contact is no longer in the radio's contact list, which holds a limited number. It returns when the radio next hears from them.": "Ce contact n'est plus dans la liste de contacts de la radio, qui en garde un nombre limité. Il y revient dès que la radio a de nouveau de ses nouvelles.",
+ "The radio had no channels, so the Public channel was added in slot 0.": "La radio n'avait aucun canal : le canal Public a été ajouté à l'emplacement 0."
 }
