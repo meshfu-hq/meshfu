@@ -368,6 +368,11 @@ def create_app(cfg, host_options=None):
             return {"how": "MQTT broker", "note": "Connected means the broker answers. No radio is involved on this side."}
         if protocol == "aprs":
             return {"how": "APRS internet service" if c.startswith("aprs:is:") else "radio modem over the network", "note": "" if not c.startswith("aprs:is:") else "Connected means the internet service answers. No radio is involved on this side."}
+        if protocol in ("adsb", "ais") and ":online:" in c:
+            svc = next((s for s in kind_spec(protocol).get("services") or [] if s["id"] == c.split(":online:", 1)[1]), None)
+            if svc:
+                return {"how": "online service: " + svc["name"], "note": (svc.get("credit", "") + " Connected means the service answers. Nothing is "
+                        "received over the air here; the service is told the home base's area (rounded), not its exact position.").strip()}
         if protocol in ("meshcom", "lora-sdr", "adsb", "ais"):
             return {"how": "feed from a receiver or decoder", "note": "Connected means MeshFu is listening for the feed. It does not mean anything is arriving."}
         if protocol == "sms":
@@ -1092,6 +1097,8 @@ def create_app(cfg, host_options=None):
         out = [{"key": "conn", "section": "Connection", "label": "Address", "kind": "text", "value": r["conn"], "max": 300,
                 "hint": "Where MeshFu connects to this radio, for example tcp:192.168.1.50:4403. Saving restarts the radio."}]
         for f in spec.get("settings") or []:
+            if f.get("conn") and not str(r["conn"]).startswith(f["conn"]):
+                continue                                 # a setting of another source of this kind (one online service, not another)
             k, kind = f["key"], f.get("kind", "text")
             row = {"key": "opt." + k, "section": f.get("section") or "Connection", "label": f["label"], "hint": f.get("hint", "")}
             v = have.get(k, f.get("default"))
@@ -1099,6 +1106,9 @@ def create_app(cfg, host_options=None):
                 row.update(kind="text", secret=True, value="", kept=bool(have.get(k)), max=200)
             elif kind == "bool":
                 row.update(kind="bool", value=bool(v))
+            elif kind == "choice":
+                ch = [list(c) for c in f["choices"]]
+                row.update(kind="choice", value=v if v is not None else ch[0][0], choices=ch, strings=any(isinstance(c[0], str) for c in ch))
             elif kind == "number":
                 row.update(kind="number", value=v, min=f.get("min", 0), max=f.get("max", 10 ** 9), step=f.get("step", 1))
             elif kind == "list":
@@ -1116,6 +1126,11 @@ def create_app(cfg, host_options=None):
         kind = f.get("_spec", f["kind"])
         if kind == "bool":
             return bool(v)
+        if kind == "choice":
+            for c in f["choices"]:
+                if str(c[0]) == str(v):
+                    return c[0]
+            raise HTTPException(400, "Choose one of the offered values for %s." % f["label"])
         if kind == "number":
             try:
                 v = float(v)
@@ -1803,8 +1818,14 @@ def create_app(cfg, host_options=None):
         store.audit(who["name"], "server settings saved", ", ".join(sorted(k for k in body if k in upkeep.conf))[:200])
         return upkeep_get(who)
 
+    def kind_spec(kind):
+        return next((e.manifest["protocols"].get(kind) for e in phost.entries.values() if kind in e.manifest["protocols"]), None) or {}
+
     def kinds_view():
-        return upkeep.kinds({k: v for k, v in kinds().items() if k != "demo" or cfg.demo})
+        rows = upkeep.kinds({k: v for k, v in kinds().items() if k != "demo" or cfg.demo})
+        for row in rows:
+            row["services"] = kind_spec(row["id"]).get("services") or []
+        return rows
 
     async def kinds_apply(on, off):
         for r in store.radios():

@@ -60,5 +60,8 @@
 
 <style>
   .page { padding: 1em; } .mod { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
+  /* a plugin's page brings its own .page element (Svelte's scoped .page above never reaches it): laid out like MeshFu's
+     own pages */
+  .mod :global(.page) { flex: 1; overflow-y: auto; padding: 1em; display: flex; flex-direction: column; gap: 0.8em; max-width: 56em; min-width: 0; }
   .frame { flex: 1; border: 0; width: 100%; height: 100%; }
 </style>

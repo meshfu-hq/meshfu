@@ -30,8 +30,8 @@
     aprs: 'Amateur radio positions and messages, from the APRS internet service or from a radio modem (Direwolf). Receive only until you give your call sign.',
     sms: 'Text messages through a cellular modem in this server. Each phone number becomes a conversation.',
     iridium: 'Short texts by satellite through a RockBLOCK or similar modem. Works anywhere with open sky. Carrier data rates apply: every exchange uses a credit.',
-    adsb: 'Aircraft from an ADS-B decoder (dump1090, readsb or tar1090) on this server or another one. Receive only.',
-    ais: 'Ships from an AIS decoder (AIS-catcher, rtl_ais and others) on this server or another one. Receive only.',
+    adsb: 'Aircraft from an ADS-B decoder (dump1090, readsb or tar1090) on this server or another one, or from a free online service. Receive only.',
+    ais: 'Ships from an AIS decoder (AIS-catcher, rtl_ais and others) on this server or another one, or from a free online service. Receive only.',
   }
   // how the radio is reached; the connection string is built from these choices
   let via = $state<'serial' | 'tcp' | 'ble'>('serial'), port = $state(''), host = $state(''), tcpPort = $state(''), bleAddr = $state(''), advanced = $state(false)
@@ -67,6 +67,16 @@
   }
   let feed = $state('local'), feedUrl = $state('')
   $effect(() => { void protocol; feed = 'local'; feedUrl = '' })
+  // online services (from the plugin's manifest, through /api/kinds): each with its own key, limits and credit
+  const svcs = $derived((kindsList.find((k: any) => k.id === protocol)?.services || []) as any[])
+  const svc = $derived(feed.startsWith('svc:') ? svcs.find((x) => 'svc:' + x.id === feed) : null)
+  let online = $state({ key: '', tier: 'none', every: 0, radius: 100 })
+  $effect(() => { void feed; online = { key: '', tier: 'none', every: 0, radius: 100 } })
+  const svcTier = $derived(svc ? ((online.key.trim() && svc.tiers.find((t: any) => t.id === online.tier)) || svc.tiers.find((t: any) => t.id === 'none') || svc.tiers[0]) : null)
+  const EVERY: [number, string][] = [[10, '10 seconds'], [15, '15 seconds'], [30, '30 seconds'], [60, '1 minute'], [90, '1½ minutes'], [180, '3 minutes'], [300, '5 minutes'], [600, '10 minutes']]
+  const everyChoices = $derived(svcTier ? EVERY.filter(([v]) => v >= svcTier.min_every_s) : [])
+  const radiusChoices = $derived(svc ? [25, 50, 100, 250, 460].map((r) => Math.min(r, Math.floor(svc.max_radius_km || 460))).filter((r, i, a) => a.indexOf(r) === i) : [])
+  $effect(() => { if (svcTier && (!online.every || online.every < svcTier.min_every_s)) online.every = Math.max(svcTier.min_every_s, svc?.id === 'adsb.lol' ? 180 : 60) })
   const built = $derived.by(() => {
     if (protocol === 'meshcom') return 'meshcom:udp:' + (tcpPort || 1799)
     if (protocol === 'aprs') return gw.kind === 'is' ? `aprs:is:${host || 'rotate.aprs2.net'}:${tcpPort || 14580}` : host ? `aprs:kiss:${host}:${tcpPort || 8001}` : ''
@@ -74,6 +84,7 @@
     if (protocol === 'iridium') return port ? 'iridium:serial:' + port : ''
     if (protocol === 'lora-sdr') return sdrKind === 'udp' ? 'sdr:udp:' + (tcpPort || 20000) : host ? `sdr:${sdrKind === 'zmq' ? 'zmq:tcp://' : 'tcp:'}${host}:${tcpPort || 20000}` : ''
     if (protocol === 'adsb' || protocol === 'ais') {
+      if (svc) return `${protocol}:online:${svc.id}`
       const f = FEEDS[protocol].find((x) => x[0] === feed)!
       if (f[2]) return f[2]
       if (feed === 'url') return feedUrl.trim() ? protocol + ':' + feedUrl.trim() : ''
@@ -106,6 +117,16 @@
     if (protocol === 'reticulum' && rnsHow === 'loom') options = { token: loomToken.trim() || undefined }
     if (protocol === 'sms') options = { allow: gw.allow.split(/[,\n]+/).map((n) => n.trim()).filter(Boolean), delete_read: gw.del, group: gw.group }
     if (protocol === 'iridium') options = { check_min: Number(gw.checkMin) || 0 }
+    if (svc) {
+      if (!app.location?.fix) { say('Set the home base first (Settings, Location): an online source shows the area around it.'); busy = false; return }
+      options = { key: online.key.trim() || undefined, tier: online.key.trim() ? online.tier : 'none', every_s: online.every, radius_km: online.radius }
+      const made: any = await attempt(() => api('/api/radios', 'POST', { protocol, conn, label: label || undefined, options }))
+      // it follows the home base, given to the service rounded to about 5 km
+      if (made?.id) await attempt(() => api(`/api/radios/${made.id}/position`, 'POST', { mode: 'follow', blur_m: 5000 }))
+      if (made) { say('Added. It asks ' + svc.name + ' for the area around the home base.'); label = '' }
+      busy = false
+      return
+    }
     if (protocol === 'meshtastic-mqtt') {
       const names = [...PRESETS.filter((n) => mqChan[n]), ...mq.other.split(',').map((n) => n.trim()).filter(Boolean)]
       options = { root: 'msh/' + mq.region + (mq.sub.trim() ? '/' + mq.sub.trim().replace(/^\/+|\/+$/g, '') : ''), user: mq.user || undefined, password: mq.password || undefined, listen_only: mq.listen,
@@ -276,13 +297,29 @@
         <p class="small soft">Entering a call sign switches sending on. Enter only a call sign whose license you hold.</p>
       {:else if protocol === 'adsb' || protocol === 'ais'}
         <span class="lbl">2. Source</span>
-        <select bind:value={feed} aria-label="Source">{#each FEEDS[protocol] as [id, title]}<option value={id}>{title}</option>{/each}</select>
+        <select bind:value={feed} aria-label="Source">{#each FEEDS[protocol] as [id, title]}<option value={id}>{title}</option>{/each}
+          {#if svcs.length}<optgroup label="Online services (over the internet)">{#each svcs as x (x.id)}<option value={'svc:' + x.id}>{x.name}{x.key === 'optional' ? ': no key needed' : x.key === 'required' ? ': key needed' : ''}{x.personal_only ? ', personal use' : ''}</option>{/each}</optgroup>{/if}</select>
+        {#if svc}
+          {#if svc.key !== 'none'}
+            <label for="sk">{svc.key === 'required' ? 'Key' : 'Key (optional)'}</label><input id="sk" type="password" bind:value={online.key} autocomplete="off" placeholder={svc.key === 'required' ? '' : 'Leave empty to use it without a key'} />
+            {#if online.key.trim() && svc.tiers.length > 1}<label for="st">Key type</label>
+              <select id="st" bind:value={online.tier}>{#each svc.tiers.filter((t: any) => t.id !== 'none') as t (t.id)}<option value={t.id}>{t.name}</option>{/each}</select>{/if}
+          {/if}
+          <div class="row">
+            <div class="grow"><label for="se">Ask every</label><select id="se" bind:value={online.every}>{#each everyChoices as [v, w] (v)}<option value={v}>{w}</option>{/each}</select></div>
+            <div class="grow"><label for="sr">Area around the home base</label><select id="sr" bind:value={online.radius}>{#each radiusChoices as r (r)}<option value={r}>{r} km</option>{/each}</select></div>
+          </div>
+          <p class="small soft">{svcTier?.name}. MeshFu never asks more often, or for a larger area, than this allows{svcTier?.max_area_sq_deg ? ' (a larger area is narrowed to fit)' : ''}. {svc.credit}</p>
+          <p class="small soft">The area around the home base, rounded to about 5 km, is sent to {svc.name}; the source follows the home base when it moves. Like everything online, it stops while MeshFu is dark.{#if svc.terms} <a href={svc.terms} target="_blank" rel="noopener">Its terms</a>.{/if}</p>
+          {#if !app.location?.fix}<p class="small bad">The home base has no position yet. Set it under Settings, Location, first.</p>{/if}
+        {:else}
         {#if feed === 'url'}<label for="fu">Address</label><input id="fu" bind:value={feedUrl} placeholder={protocol === 'adsb' ? 'http://192.168.1.60:8080/data/aircraft.json' : 'http://192.168.1.60:8100/api/ships.json'} />
         {:else if feed === 'sbs' || feed === 'tcp'}
           <div class="row"><div class="grow"><label for="ah">Address</label><input id="ah" bind:value={host} placeholder="192.168.1.60" /></div>
             <div style="width:8em"><label for="ap">Port</label><input id="ap" bind:value={tcpPort} inputmode="numeric" placeholder={feed === 'sbs' ? '30003' : '10110'} /></div></div>
         {:else if feed === 'udp'}<label for="ap">Port to listen on</label><input id="ap" bind:value={tcpPort} inputmode="numeric" placeholder="10110" style="max-width:10em" />{/if}
         <p class="small soft">MeshFu reads what the decoder already produces; the receiver (an RTL-SDR, for example) belongs to the decoder. {protocol === 'adsb' ? 'Aircraft' : 'Ships'} appear on the map as their own radio, which can be hidden like any other. Sightings older than a day are removed.</p>
+        {/if}
       {:else if protocol === 'reticulum'}
         <span class="lbl">2. Where the Reticulum node runs</span>
         <div class="choices">

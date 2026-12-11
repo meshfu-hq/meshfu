@@ -31,6 +31,7 @@ button.danger { color: var(--bad); }
 button:disabled { opacity: 0.5; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 input, select, textarea { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 0.45em 0.6em; width: 100%; }
+input[type="checkbox"], input[type="radio"] { width: auto; flex: none; }   /* tick boxes keep their own size, at the start of their line */
 label { display: block; font-size: 0.9em; color: var(--soft); margin: 0.7em 0 0.2em; }
 a { color: var(--accent); }
 h1, h2, h3 { margin: 0 0 0.5em; font-weight: 600; }
@@ -42,3 +43,11 @@ h2 { font-size: 1.15em; } h3 { font-size: 1em; }
 .badge { background: var(--accent); color: #fff; border-radius: 999px; padding: 0 0.45em; font-size: 0.8em; min-width: 1.4em; text-align: center; }
 .dot { width: 0.65em; height: 0.65em; border-radius: 50%; display: inline-block; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* every map's popups follow the theme (MapLibre's own sheet makes them white): the map, the planner, plugins' maps */
+.maplibregl-map .maplibregl-popup-content { background: var(--panel); color: var(--ink); font-size: 13px; border: 1px solid var(--line); }
+.maplibregl-map .maplibregl-popup-content button { background: var(--bg); color: var(--ink); border: 1px solid var(--line); margin-top: 0.4em; }
+.maplibregl-map .maplibregl-popup-close-button { color: var(--ink); font-size: 16px; }
+.maplibregl-map .maplibregl-popup-anchor-bottom .maplibregl-popup-tip, .maplibregl-map .maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip, .maplibregl-map .maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip { border-top-color: var(--panel); }
+.maplibregl-map .maplibregl-popup-anchor-top .maplibregl-popup-tip, .maplibregl-map .maplibregl-popup-anchor-top-left .maplibregl-popup-tip, .maplibregl-map .maplibregl-popup-anchor-top-right .maplibregl-popup-tip { border-bottom-color: var(--panel); }
+.maplibregl-map .maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: var(--panel); }
+.maplibregl-map .maplibregl-popup-anchor-right .maplibregl-popup-tip { border-left-color: var(--panel); }

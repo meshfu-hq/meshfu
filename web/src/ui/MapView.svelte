@@ -308,7 +308,7 @@
       if (n.picture) dot.style.backgroundImage = `url(/api/pictures/${n.picture})`
       dot.title = nodeName(n.radio_id, n.node_id)
       dot.classList.toggle('mine', isPersonal(n) || app.my[n.radio_id]?.id === n.node_id)
-      m.setLngLat(at)
+      ;(m as any)._at = at                         // its own position; fan() places it (there, or fanned out of a pile)
       // the popup stays open until it is closed by its × (or by clicking its marker again), and is left alone while open
       const pop = m.getPopup()
       const sig = [n.nickname, n.long_name, n.color, n.icon, n.picture, n.owned, n.team, n.tags, n.battery, n.hops, Math.round((n.last_heard || 0) / 60)].join('|')
@@ -321,7 +321,80 @@
       ;(dot as any)._sig = sig
     }
     for (const [key, m] of markers) if (!want.has(key)) { m.remove(); markers.delete(key) }
+    fan()
     if (!fitted && homeView(0)) fitted = true
+  }
+
+  // Nodes that lie on top of each other on the screen fan out around a small central point (their shared spot), each
+  // on a thin leg from it: a ring for up to 8, a spiral for more. Worked out again after every zoom and every update.
+  let hubs: maplibregl.Marker[] = []
+  const POP = 14
+  function popOffset(x: number, y: number): any {
+    const d = POP * 0.7
+    return { center: [x, y], top: [x, y + POP], bottom: [x, y - POP], left: [x + POP, y], right: [x - POP, y],
+      'top-left': [x + d, y + d], 'top-right': [x - d, y + d], 'bottom-left': [x + d, y - d], 'bottom-right': [x - d, y - d] }
+  }
+  function fanSpots(n: number, gap: number): [number, number][] {
+    if (n <= 8) {
+      const r = Math.max(gap * 1.15, (gap * (2 + n)) / (2 * Math.PI))
+      return Array.from({ length: n }, (_, i) => { const a = -Math.PI / 2 + (2 * Math.PI * i) / n; return [r * Math.cos(a), r * Math.sin(a)] as [number, number] })
+    }
+    const out: [number, number][] = [], b = gap / (2 * Math.PI)        // turns of the spiral a dot's width apart
+    let a = 0, r = gap * 1.6
+    for (let i = 0; i < n; i++) { out.push([r * Math.cos(a), r * Math.sin(a)]); a += gap / r; r = gap * 1.6 + b * a }
+    return out
+  }
+  function fan() {
+    if (!map) return
+    for (const h of hubs) h.remove()
+    hubs = []
+    const items = [...markers.values()].filter((m) => (m as any)._at).map((m) => {
+      const at = (m as any)._at as [number, number], p = map!.project(at), el = m.getElement()
+      return { m, at, x: p.x, y: p.y, size: Math.min(40, Math.max(14, el.offsetWidth || 14)), group: -1 }
+    })
+    // piles: dots closer than most of their size, found through a grid of the screen (so it stays quick with many nodes)
+    const CELL = 40, grid = new Map<string, number[]>()
+    items.forEach((it, i) => { const k = Math.floor(it.x / CELL) + ',' + Math.floor(it.y / CELL); (grid.get(k) || grid.set(k, []).get(k)!).push(i) })
+    const parent = items.map((_, i) => i)
+    const root = (i: number): number => (parent[i] === i ? i : (parent[i] = root(parent[i])))
+    items.forEach((it, i) => {
+      const cx = Math.floor(it.x / CELL), cy = Math.floor(it.y / CELL)
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const j of grid.get(cx + dx + ',' + (cy + dy)) || []) {
+        if (j <= i) continue
+        const o = items[j]
+        if (Math.hypot(it.x - o.x, it.y - o.y) < ((it.size + o.size) / 2) * 0.8) parent[root(j)] = root(i)
+      }
+    })
+    const piles = new Map<number, typeof items>()
+    items.forEach((it, i) => { const r = root(i); (piles.get(r) || piles.set(r, []).get(r)!).push(it) })
+    for (const pile of piles.values()) {
+      if (pile.length < 2) {
+        const { m, at } = pile[0]
+        m.setLngLat(at)
+        if ((m as any)._fan) { m.setOffset([0, 0]); m.getPopup()?.setOffset(POP); (m as any)._fan = '' }
+        continue
+      }
+      // the same order every time, so a dot keeps its place in the ring from one update to the next
+      pile.sort((a, b) => ((a.m.getElement().title || '') < (b.m.getElement().title || '') ? -1 : 1))
+      const cx = pile.reduce((t, it) => t + it.x, 0) / pile.length, cy = pile.reduce((t, it) => t + it.y, 0) / pile.length
+      const centre = map.unproject([cx, cy]), spots = fanSpots(pile.length, Math.max(...pile.map((it) => it.size)) + 6)
+      pile.forEach((it, i) => {
+        const [x, y] = spots[i], sig = x.toFixed(1) + ',' + y.toFixed(1)
+        it.m.setLngLat(centre)
+        if ((it.m as any)._fan !== sig) { it.m.setOffset([x, y]); it.m.getPopup()?.setOffset(popOffset(x, y)); (it.m as any)._fan = sig }
+      })
+      // the central point and the legs, under every marker and popup
+      const hub = document.createElement('div')
+      hub.className = 'fan-hub'
+      const reach = Math.ceil(Math.max(...spots.map(([x, y]) => Math.hypot(x, y)))) + 2
+      hub.innerHTML = `<svg width="${reach * 2}" height="${reach * 2}" viewBox="${-reach} ${-reach} ${reach * 2} ${reach * 2}">` +
+        spots.map(([x, y]) => `<line x1="0" y1="0" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" class="leg-edge"/><line x1="0" y1="0" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" class="leg"/>`).join('') +
+        `<circle r="3.5" class="hub-dot"/></svg>`
+      const h = new maplibregl.Marker({ element: hub }).setLngLat(centre).addTo(map)
+      const box = map.getCanvasContainer()
+      box.insertBefore(hub, map.getCanvas().nextSibling)
+      hubs.push(h)
+    }
   }
 
   /** Go to the default view: the chosen span around the home base (or this server's own radio), or every node. */
@@ -844,6 +917,7 @@
     }
     const seen = () => { if (map) { const b = map.getBounds(), c = map.getCenter(); app.mapView = { bounds: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], zoom: map.getZoom(), center: [c.lng, c.lat], bearing: map.getBearing(), pitch: map.getPitch() } } }
     map.on('moveend', () => { seen(); liveSoon(); if (plugHeat?.follow) heatSoon() }); map.on('load', seen)
+    map.on('zoomend', fan); map.on('rotateend', fan); map.on('pitchend', fan)     // what lies on top of what changes with the view
     map.on('dragstart', () => { prefs.follow = '' })           // moving the map by hand ends following
     map.on('click', (e) => { if (drawing) { drawing.pts = drawing.shape === 'Point' ? [[e.lngLat.lng, e.lngLat.lat]] : [...drawing.pts, [e.lngLat.lng, e.lngLat.lat]] } })
     map.on('dblclick', (e) => { if (drawing && drawing.shape !== 'Point') { e.preventDefault(); drawing.pts = drawing.pts.slice(0, -1); finishDrawing() } })
@@ -1036,6 +1110,12 @@
   :global(:root[data-side="left"]) .wrap { flex-direction: row-reverse; } :global(:root[data-side="left"]) aside { border-left: 0; border-right: 1px solid var(--line); }
   :global(.node-dot) { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); cursor: pointer; }
   :global(.node-dot.mine) { width: 18px; height: 18px; border-color: #111; }
+  /* nodes fanned out of a pile: their legs and the central point (their shared spot) */
+  :global(.fan-hub) { width: 0; height: 0; pointer-events: none; }
+  :global(.fan-hub svg) { position: absolute; transform: translate(-50%, -50%); overflow: visible; }
+  :global(.fan-hub .leg-edge) { stroke: #fff; stroke-width: 3.5; stroke-opacity: 0.8; stroke-linecap: round; }
+  :global(.fan-hub .leg) { stroke: #333; stroke-width: 1.5; stroke-linecap: round; }
+  :global(.fan-hub .hub-dot) { fill: #333; stroke: #fff; stroke-width: 1.5; }
   :global(.server-dot) { width: 16px; height: 16px; background: #111; border: 3px solid #fff; box-shadow: 0 0 0 2px #111; transform: rotate(45deg); }
   :global(.tak-dot) { width: 0; height: 0; border-left: 9px solid transparent; border-right: 9px solid transparent; border-bottom: 16px solid #0b61d8; filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #000); cursor: pointer; }
   :global(.inc-dot) { width: 26px; height: 26px; border-radius: 50%; color: #fff; font: 700 16px/26px system-ui; text-align: center; border: 2px solid #fff; box-shadow: 0 0 0 2px #000; cursor: pointer; background: #5d6b7a; }
@@ -1043,12 +1123,6 @@
   :global(.wp-dot) { font-size: 22px; line-height: 1; cursor: pointer; filter: drop-shadow(0 0 2px #fff); }
   .wp { display: flex; flex-direction: column; gap: 0.3em; border-top: 1px solid var(--line); padding-top: 0.5em; }
   :global(.pop-name) { font-weight: 600; }
-  :global(.maplibregl-popup-content) { background: var(--panel); color: var(--ink); font-size: 13px; border: 1px solid var(--line); }
-  :global(.maplibregl-popup-content button) { background: var(--bg); color: var(--ink); border: 1px solid var(--line); margin-top: 0.4em; }
-  :global(.maplibregl-popup-close-button) { color: var(--ink); font-size: 16px; }
-  :global(.maplibregl-popup-anchor-bottom .maplibregl-popup-tip), :global(.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip), :global(.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip) { border-top-color: var(--panel); }
-  :global(.maplibregl-popup-anchor-top .maplibregl-popup-tip), :global(.maplibregl-popup-anchor-top-left .maplibregl-popup-tip), :global(.maplibregl-popup-anchor-top-right .maplibregl-popup-tip) { border-bottom-color: var(--panel); }
-  :global(.maplibregl-popup-anchor-left .maplibregl-popup-tip) { border-right-color: var(--panel); } :global(.maplibregl-popup-anchor-right .maplibregl-popup-tip) { border-left-color: var(--panel); }
   :global(.pop-row) { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; margin-top: 0.35em; } :global(.pop-lbl) { width: 4.2em; color: var(--soft); font-size: 12px; }
   :global(.maplibregl-popup-content .pop-sw) { width: 20px; height: 20px; padding: 0; margin: 0; border-radius: 50%; font-size: 11px; line-height: 1; }
   :global(.maplibregl-popup-content .pop-ic) { padding: 0 3px; margin: 0; font-size: 15px; border-color: transparent; background: none; }

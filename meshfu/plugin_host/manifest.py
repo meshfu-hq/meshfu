@@ -8,7 +8,7 @@ VERSION = re.compile(r"^\d+(\.\d+){0,3}([-+][0-9A-Za-z.]+)?$")
 MACHINES = ("any", "x86_64", "arm64")
 KINDS = ("server", "page", "driver", "frame")
 RESERVED = ("api", "assets", "plugins", "ws", "p", "public-key", "sw.js", "index.html")    # top-level paths MeshFu itself uses
-SETTING_KINDS = ("text", "secret", "number", "bool", "list", "channels")
+SETTING_KINDS = ("text", "secret", "number", "bool", "list", "channels", "choice")
 OPTION_TYPES = ("text", "number", "bool", "select", "list")
 
 
@@ -105,6 +105,19 @@ def check(m):
         if not isinstance(sets, list) or any(not isinstance(f, dict) or not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", str(f.get("key", "")))
                                              or not f.get("label") or f.get("kind", "text") not in SETTING_KINDS for f in sets):
             raise ManifestError("Radio kind %s: settings lists {key, label, kind} with kind one of %s." % (kind, ", ".join(SETTING_KINDS)))
+        for f in sets:
+            if f.get("kind") == "choice" and (not isinstance(f.get("choices"), list) or not f["choices"]
+                                              or any(not isinstance(c, list) or len(c) != 2 for c in f["choices"])):
+                raise ManifestError("Radio kind %s: the choice %s lists its choices as [value, label]." % (kind, f["key"]))
+            if "conn" in f and not isinstance(f["conn"], str):
+                raise ManifestError("Radio kind %s: a setting's conn is the start of the addresses it is shown for." % kind)
+        # online services a kind can read from instead of a device (aircraft and ships): who they are, whether they take a
+        # key, their limits and the credit their data needs. The page offers them; the driver keeps to their limits.
+        svcs = d.setdefault("services", [])
+        if not isinstance(svcs, list) or any(not isinstance(s, dict) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,31}", str(s.get("id", "")))
+                                             or not s.get("name") or s.get("key", "none") not in ("none", "optional", "required")
+                                             or not isinstance(s.get("tiers", []), list) for s in svcs):
+            raise ManifestError("Radio kind %s: services lists {id, name, key: none|optional|required, tiers, ...}." % kind)
         protos[kind] = d
     rep = m.setdefault("replaces", [])
     if not isinstance(rep, list) or any(not isinstance(t, str) or not ID.match(t) for t in rep):

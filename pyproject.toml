@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "meshfu"
 description = "Web-native client for Meshtastic and MeshCore radios "
-version = "0.99.0"
+version = "0.99.1"
 requires-python = ">=3.11"
 license = "GPL-3.0-only"
 license-files = ["LICENSE", "LICENSE-EXCEPTION"]

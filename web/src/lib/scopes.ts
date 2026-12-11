@@ -28,7 +28,6 @@ const WHAT: Record<string, string> = {
   'web:public': 'show pages to visitors who are not signed in',
   'containers:manage': 'run containers on this machine (full control of the machine)',
   'devices:print': "print on this machine's printers",
-  'places:read': 'search place names',
   'stats:read': 'read statistics',
   'logs:read': 'read logs',
   'devices:serial': 'use serial devices on the server (programming cables)',

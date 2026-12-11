@@ -292,6 +292,12 @@ in Loom, gets the same, made finer:
 - **Changing a private channel's key** over the mesh, with a time for everyone to switch.
 - **Signed announcements:** broadcasts that others can check really came from the person or group named. Today
   anyone can pretend to send one.
+- **Voice radio to text, by keyword:** a handheld or other voice radio heard through a receiver on this server (an SDR
+  or a radio's audio into the computer), its speech turned into text on this server, with no internet. A
+  transmission that starts with a recognized keyword is passed as a text message to a chosen private channel on
+  Meshtastic, MeshCore or Reticulum; anything else is ignored. One way only: speech to text, nothing is spoken back
+  (no text-to-speech). Off until switched on, with the keywords, the channel and who may use it set by an
+  administrator.
 
 **Reticulum**
 
