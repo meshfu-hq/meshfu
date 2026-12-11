@@ -19,6 +19,7 @@ from ..drivers.base import RadioError
 from ..drivers.host import DriverHost
 from ..services.bridges import Bridges
 from ..services.hooks import Hooks
+from ..services import netcheck
 from ..services.library import Library, key_of
 from ..services.location import Location
 from ..services.tak import Tak
@@ -44,6 +45,7 @@ PROTOCOLS = {"demo": "Demo"}      # the only radio kind built in; every other co
 
 def create_app(cfg, host_options=None):
     store = Store(cfg.db_path)
+    services = netcheck.Services(cfg, store)    # map tiles, route engine, print service: start-up values, or set in the page
     auth = Auth(store, cfg.token)
     hub = Hub()
 
@@ -155,6 +157,19 @@ def create_app(cfg, host_options=None):
         if not cfg.tiles or not 0 <= z <= 19:
             raise RuntimeError("No map tiles are set up on this server.")
         return await layers.tile("server", z, x, y)
+
+    async def plugin_layer_tile(layer_id, z, x, y):
+        """A tile of one of MeshFu's own map layers (Map layers), through its store of tiles so what was viewed or
+        downloaded before also works offline, for a plugin (maps:use). A layer a plugin offers is drawn by that plugin."""
+        if not 0 <= int(z) <= 20:
+            raise RuntimeError("No such zoom level.")
+        lid = str(layer_id)
+        if "." in lid:
+            o = phost.overlay(lid)
+            if o["tile"] is None:
+                raise RuntimeError("That layer has no tiles.")
+            return await asyncio.get_running_loop().run_in_executor(None, o["tile"], int(z), int(x), int(y))
+        return await layers.tile(lid, int(z), int(x), int(y))
 
     phost = plugin_web.make_host(store, __version__, cfg)          # interface version 2 (plugin_host/)
     phost.activate_paths()
@@ -613,6 +628,12 @@ def create_app(cfg, host_options=None):
     def channel_positions(radio_id: str, slot: int, who=viewer):
         return store.channel_positions(radio_id, slot)
 
+    @app.get("/api/radios/{radio_id}/nodes/{node_id}/positions/by-channel")
+    def node_channel_positions(radio_id: str, node_id: str, who=viewer):
+        """A node's latest position on each channel it gave one, newest first, each with the precision it was given
+        at (bits: 32 exact, fewer is rounded to a grid cell; none when not said), so the map can say where each came from."""
+        return store.node_channel_positions(radio_id, node_id)
+
     # ---- the key library
     @app.get("/api/library")
     def library_list(who=admin):
@@ -656,41 +677,84 @@ def create_app(cfg, host_options=None):
         bridges.remove(bridge_id)
         return {"ok": True}
 
+    from ..services import contacts as C
+
+    def people_view():
+        """Contacts with the networks each is on (from linked nodes and the details kept)."""
+        titles = kinds()
+        out = store.people()
+        for p in out:
+            p["networks"] = C.networks(p, titles)
+        return out
+
+    def details_of(body):
+        try:
+            d = C.details(body)
+            if "prefer" in body:
+                pr = C.prefer_of(body["prefer"])
+                d["prefer"] = json.dumps(pr) if pr else None
+            if "pending" in body:                          # nodes not heard yet: only ones already kept may stay (removing one)
+                d["pending"] = [r for r in body["pending"] or [] if isinstance(r, dict) and C.NODE.match("%s:%s" % (r.get("protocol"), r.get("node_id")))]
+            return d
+        except C.ContactError as e:
+            raise HTTPException(400, str(e))
+
     @app.get("/api/people")
     def people(who=viewer):
-        return store.people()
+        return people_view()
 
     @app.post("/api/people")
     def person_add(body: dict = Body(...), who=operator):
         if not (body.get("name") or "").strip():
             raise HTTPException(400, "Enter a name for the person.")
-        store.add_person(body["name"].strip(), body.get("nodes") or ())
+        extra = details_of(body)
+        notes = (body.get("notes") or "").strip()[:2000]
+        store.add_person(body["name"].strip()[:60], body.get("nodes") or (), **extra, **({"notes": notes} if notes else {}))
         hub.publish(None, "people", None)
-        return store.people()
+        return people_view()
 
     def ways_to(person_id):
-        """A person's nodes on every radio, best way first: the one they prefer if its radio is connected, then the
-        ones on connected radios heard most recently, then the rest."""
+        """A person's ways on every radio, best first: the one they prefer if it can be used now, then the ones on
+        connected radios heard most recently, then the rest. Besides linked nodes, a phone number is a way through an SMS
+        modem, a call sign through an APRS radio that may send, and a Reticulum address through a Reticulum radio."""
         person = store.person(person_id)
         if not person:
             raise HTTPException(404, "No such person.")
         prefer = json.loads(person.get("prefer") or "null") or {}
         out = []
-        for w in store.ways(person_id):
-            p = host.get(w["radio_id"])
+
+        def add(radio_id, node_id, name, kind, last_heard=None, hops=None):
+            p = host.get(radio_id)
+            r = store.radio(radio_id)
             connected = bool(p and p.status.get("state") == "connected")
             direct = bool(p and "direct" in (p.about.get("capabilities") or ()))
-            out.append({"radio": w["radio_id"], "radio_label": w["label"] or w["radio_id"], "protocol": w["protocol"], "node_id": w["node_id"],
-                        "name": w["nickname"] or w["long_name"], "last_heard": w["last_heard"], "hops": w["hops"], "connected": connected,
-                        "can_send": connected and direct,
-                        "preferred": prefer.get("radio") == w["radio_id"] and prefer.get("node_id") == w["node_id"]})
+            out.append({"radio": radio_id, "radio_label": (r or {}).get("label") or radio_id, "protocol": (r or {}).get("protocol") or (p.about.get("protocol") if p else ""),
+                        "node_id": node_id, "name": name, "kind": kind, "last_heard": last_heard, "hops": hops, "connected": connected, "can_send": connected and direct,
+                        "preferred": (prefer.get("radio") == radio_id and prefer.get("node_id") == node_id)
+                        or any(prefer.get(k) == node_id and kind == w for k, w in (("phone", "phone"), ("call", "callsign"), ("lxmf", "reticulum")))})
+        for w in store.ways(person_id):
+            add(w["radio_id"], w["node_id"], w["nickname"] or w["long_name"], "node", w["last_heard"], w["hops"])
+        by_kind = {}
+        for r in store.radios():
+            by_kind.setdefault(r["protocol"], []).append(r["id"])
+        for ph in person["phones"]:
+            for rid in by_kind.get("sms", []):
+                add(rid, ph["number"], "%s (%s)" % (ph["number"], ph["label"]), "phone")
+        for call in person["calls"]:
+            for rid in by_kind.get("aprs", []):
+                add(rid, call, call, "callsign")
+        for a in person["lxmf"]:
+            for rid in by_kind.get("reticulum", []):
+                add(rid, a, a[:8] + "…", "reticulum")
         out.sort(key=lambda w: (not w["can_send"], not w["preferred"], -(w["last_heard"] or 0)))
         return person, out
 
     @app.get("/api/people/{person_id}/ways")
     def person_ways(person_id: int, who=viewer):
-        """How a person can be reached, best first (see "reach a person")."""
-        return {"ways": ways_to(person_id)[1]}
+        """How a person can be reached, best first (see "reach a person"), and the ways this server cannot use itself
+        (email, a phone number with no SMS modem here) to show."""
+        person, ways = ways_to(person_id)
+        return {"ways": ways, "emails": person["emails"], "phones": person["phones"], "prefer": json.loads(person.get("prefer") or "null")}
 
     @app.post("/api/people/{person_id}/send")
     async def person_send(person_id: int, body: dict = Body(...), who=operator):
@@ -705,7 +769,7 @@ def create_app(cfg, host_options=None):
                 raise HTTPException(400, "That is not one of %s's ways." % person["name"])
         way = next((w for w in ways if w["can_send"]), None)
         if not way:
-            raise HTTPException(409, "%s cannot be reached now: none of their radios here is connected." % person["name"])
+            raise HTTPException(409, "%s cannot be reached now: none of their ways goes through a radio connected here." % person["name"])
         try:
             msg = await radios.send_text(way["radio"], text, peer=way["node_id"])
         except RadioError as e:
@@ -714,20 +778,88 @@ def create_app(cfg, host_options=None):
 
     @app.patch("/api/people/{person_id}")
     def person_edit(person_id: int, body: dict = Body(...), who=operator):
+        if not store.person(person_id):
+            raise HTTPException(404, "No such person.")
         fields = {k: body[k] for k in ("name", "color", "notes") if k in body}
-        if "prefer" in body:
-            pr = body["prefer"]
-            fields["prefer"] = json.dumps({"radio": str(pr["radio"]), "node_id": str(pr["node_id"])}) if pr else None
+        if "name" in fields and not str(fields["name"] or "").strip():
+            raise HTTPException(400, "Enter a name for the person.")
+        fields.update(details_of(body))
         store.edit_person(person_id, **fields)
         store.link_person(person_id, body.get("add"), body.get("remove"))
         hub.publish(None, "people", None)
-        return store.people()
+        return people_view()
 
     @app.delete("/api/people/{person_id}")
     def person_remove(person_id: int, who=operator):
         store.remove_person(person_id)
         hub.publish(None, "people", None)
         return {"ok": True}
+
+    # ---- contacts in and out (services/contacts.py): vCard and CSV, the CSV template, an import previewed first
+    @app.post("/api/people/import")
+    def people_import(body: dict = Body(...), who=operator):
+        """{format: "vcf" | "csv", text, apply, skip: [row, ...]}. Without apply: what would happen, row by row (new,
+        update with what it adds, skip with the reason). With apply: done, except the rows in skip; only adds."""
+        try:
+            rows = C.parse(str(body.get("format") or ""), str(body.get("text") or ""))
+        except C.ContactError as e:
+            raise HTTPException(400, str(e))
+        planned = C.plan(rows, store.people())
+        if not body.get("apply"):
+            return {"rows": [C.view(x) for x in planned]}
+        skip = {int(x) for x in body.get("skip") or [] if str(x).lstrip("-").isdigit()}
+        done = {"new": 0, "update": 0, "skip": 0}
+        for item in planned:
+            if item["action"] == "skip" or item["row"] in skip:
+                done["skip"] += 1
+                continue
+            d = item["data"]
+            if item["action"] == "new":
+                pid = store.add_person(d["name"])
+                cur = {"phones": [], "emails": [], "calls": [], "lxmf": [], "pending": [], "notes": ""}
+            else:
+                pid = item["id"]
+                cur = store.person(pid)
+            add = item["adds"]
+            fields = {k: (cur.get(k) or []) + add[k] for k in ("phones", "emails", "calls", "lxmf") if add.get(k)}
+            if add.get("notes"):
+                fields["notes"] = ((cur.get("notes") or "") + "\n" + add["notes"]).strip()
+            pending = list(cur.get("pending") or [])
+            for ref in add.get("nodes") or []:
+                if ref not in pending:
+                    pending.append(ref)
+            if pending != (cur.get("pending") or []):
+                fields["pending"] = pending[:C.LIMITS["pending"]]
+            pr = (d.get("preferred") or "").strip()
+            if pr and item["action"] == "new":           # a new contact's preferred email or phone; a node is chosen once it is linked
+                if C.clean_email(pr):
+                    fields["prefer"] = json.dumps({"email": C.clean_email(pr)})
+                elif C.clean_lxmf(pr):
+                    fields["prefer"] = json.dumps({"lxmf": C.clean_lxmf(pr)})
+                elif C.clean_call(pr):
+                    fields["prefer"] = json.dumps({"call": C.clean_call(pr)})
+                elif ":" not in pr and C.clean_phone(pr):
+                    fields["prefer"] = json.dumps({"phone": C.clean_phone(pr)})
+            store.edit_person(pid, **fields)
+            done[item["action"]] += 1
+        store.link_pending()
+        store.audit(who["name"], "contacts imported", "%d new, %d updated, %d skipped" % (done["new"], done["update"], done["skip"]))
+        hub.publish(None, "people", None)
+        return {"done": done, "people": people_view()}
+
+    @app.get("/api/people/export")
+    def people_export(format: str = "vcf", ids: str = "", who=operator):
+        """All contacts, or those in ids (1,2,3), as vCards (.vcf) or CSV in MeshFu's columns."""
+        want = {int(x) for x in ids.split(",") if x.strip().isdigit()}
+        rows = [p for p in store.people() if not want or p["id"] in want]
+        if format == "csv":
+            return Response(C.to_csv(rows), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="meshfu-contacts.csv"'})
+        return Response(C.to_vcards(rows), media_type="text/vcard; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="meshfu-contacts.vcf"'})
+
+    @app.get("/api/people/template")
+    def people_template(who=viewer):
+        """The CSV columns MeshFu reads, with one example row: a starting point for a list made in a spreadsheet."""
+        return Response(C.template_csv(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="meshfu-contacts-template.csv"'})
 
     # ---- where the server is
     @app.get("/api/location")
@@ -1797,6 +1929,63 @@ def create_app(cfg, host_options=None):
                 "pages_open": len(hub.clients), "radios": rad, "tables": tables, "database_bytes": db_bytes, "disk_free_bytes": disk.free, "disk_total_bytes": disk.total,
                 "tile_cache": layers.cache_size(), "dark": dark["on"], "position": {"source": fix.get("source"), "age_s": int(now - (fix.get("t") or now))} if fix else None,
                 "plugins_enabled": sum(1 for p in plugins.list() if p["enabled"]), "schema": store.version(), "checks": checks}
+
+    # ---- the other services MeshFu uses, and a check of this server's network (services/netcheck.py)
+    def services_changed(who_name, what, before):
+        after = services.view()
+        if before.get("tiles", {}).get("value") != after["tiles"]["value"]:
+            layers.clear_cache("server")                    # tiles kept from the tile server used before
+            hub.publish(None, "layers", None)
+        hub.publish(None, "services", None)
+        store.audit(who_name, "service settings", what)
+        return after
+
+    @app.get("/api/services")
+    def services_get(who=admin):
+        """The map tiles, route engine and map print service in use: each with its start-up value and where the one in
+        force comes from (startup, here, none)."""
+        return services.view()
+
+    @app.put("/api/services/{name}")
+    def services_put(name: str, body: dict = Body(...), who=admin):
+        """Set a service's address here, in force at once: {value, attribution?}. An empty value means none."""
+        before = services.view()
+        try:
+            services.set(name, body.get("value"), body.get("attribution"))
+        except netcheck.ServiceError as e:
+            raise HTTPException(400 if name in netcheck.NAMES else 404, str(e))
+        return services_changed(who["name"], "%s set to %s" % (name, services.view()[name]["value"] or "none"), before)
+
+    @app.delete("/api/services/{name}")
+    def services_reset(name: str, who=admin):
+        """Back to the start-up value (or none) for one service."""
+        before = services.view()
+        try:
+            services.reset(name)
+        except netcheck.ServiceError as e:
+            raise HTTPException(404, str(e))
+        return services_changed(who["name"], "%s back to the default" % name, before)
+
+    @app.delete("/api/services")
+    def services_reset_all(who=admin):
+        """Every service back to its start-up value (or none)."""
+        before = services.view()
+        services.reset()
+        return services_changed(who["name"], "all back to the defaults", before)
+
+    @app.post("/api/services/{name}/test")
+    async def services_test(name: str, body: dict = Body(default={}), who=admin):
+        """Whether a service answers, at the address given ({value}) or the one in force: {ok, ms, status, why}."""
+        try:
+            return await asyncio.to_thread(services.test, name, body.get("value"), 5.0, dark["on"])
+        except netcheck.ServiceError as e:
+            raise HTTPException(400 if name in netcheck.NAMES else 404, str(e))
+
+    @app.get("/api/network-check")
+    async def network_check(who=admin):
+        """This server's addresses and way out, and whether each radio with a network address and each service
+        answers, from which address, and why not."""
+        return await asyncio.to_thread(netcheck.network_check, store.radios(), services.view())
 
     # ---- the server's own settings and upkeep (services/upkeep.py)
     app.state.upkeep = upkeep
@@ -2891,7 +3080,7 @@ def create_app(cfg, host_options=None):
         send=lambda radio, text, **kw: radios.send_text(radio, text, **kw), location=lambda: location.best,
         link_kind=plugin_web.link_kind_of(store), options=phost.options,
         dark=lambda: dark["on"], call=plugin_call, radio_state=radio_state, channels=radios.channels, ports=lambda: ports(),
-        seal=vault.seal, unseal=vault.open, tile=plugin_tile,
+        seal=vault.seal, unseal=vault.open, tile=plugin_tile, layer_tile=plugin_layer_tile,
         check_password=lambda name, pw, how: auth.check(name, pw, how, exact=False), listen_host=lambda: cfg.host,
         raise_alert=lambda *a: upkeep.alert(*a),
         places=lambda q, limit: places.search(q, limit=limit), place_near=lambda lat, lon: (places.near(lat, lon, limit=1) or [None])[0],

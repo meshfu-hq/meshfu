@@ -254,8 +254,11 @@ class Installer:
             tool = self.takadmin._d("version", "--format", "{{.Server.Version}}", timeout=15).strip() or "present"
         except TakAdminError as e:
             tool_error = str(e)
+        # in a container without the machine's Docker socket (the Standard setup) the reason is plain, not an error
+        boxed = os.path.exists("/.dockerenv") or os.path.exists("/run/.containerenv")
         return {"cores": os.cpu_count() or 1, "memory_gb": total, "memory_free_gb": free, "disk_free_gb": disk, "machine": platform.machine(), "tool": self.takadmin.conf()["tool"],
-                "tool_version": tool, "tool_error": tool_error, "data_inside": bool(self.data_host)}
+                "tool_version": tool, "tool_error": tool_error, "data_inside": bool(self.data_host), "in_container": boxed,
+                "no_socket": boxed and not tool and not any(os.path.exists(p) for p in ("/var/run/docker.sock", "/run/podman/podman.sock"))}
 
     def assess(self):
         f = self.facts()
@@ -281,6 +284,8 @@ class Installer:
             out.append(row)
         if f["machine"] not in ("x86_64", "amd64") and best in ("opentakserver", "official"):
             best = "freetakserver"                  # the heavier two are published for PC processors
+        if not f["tool_version"]:
+            best = "existing"                       # nothing can be installed without the container tool: point at one
         return {"facts": f, "choices": out, "suggested": best, "job": self.job, "offered": bool(self.store.pref("installer_offered")), "dark": bool(self.is_dark()), "fts": self.store.pref("installer_fts"), "fts_missing": self.fts_missing(),
                 "official": self.store.pref("installer_official"), "official_missing": self.official_missing(), "official_file": self.official_file(), "official_site": OFFICIAL["site"],
                 "official_ports": {k: self._free_from(v) for k, v in OFFICIAL["ports"].items()},

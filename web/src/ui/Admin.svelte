@@ -2,6 +2,9 @@
   import { onMount } from 'svelte'
   import { app, attempt, clock, say } from '../lib/state.svelte'
   import { api } from '../lib/api'
+  import { sorter } from '../lib/sorting.svelte'
+  import SortPick from './SortPick.svelte'
+  import SortTh from './SortTh.svelte'
 
   let accounts = $state<any[]>([]), audit = $state<any[]>([])
   let name = $state(''), role = $state('operator'), password = $state('')
@@ -12,6 +15,18 @@
     audit = (await attempt(() => api('/api/audit'))) || []
   }
   onMount(load)
+  // both lists sort by any of what they show
+  const ROLE: Record<string, number> = { viewer: 0, operator: 1, admin: 2 }
+  const acctSort = sorter<any>('admin-accounts', {
+    name: { label: 'Name', get: (a) => a.name },
+    role: { label: 'Role', get: (a) => ROLE[a.role] ?? 9, kind: 'number' },
+    disabled: { label: 'Disabled', get: (a) => !!a.disabled, kind: 'flag' },
+  }, 'name')
+  const auditSort = sorter<any>('admin-audit', {
+    t: { label: 'Time', get: (a) => a.t, kind: 'time' },
+    who: { label: 'Who', get: (a) => a.who },
+    what: { label: 'What', get: (a) => a.what + (a.detail ? ': ' + a.detail : '') },
+  }, 't')
 
   async function add(e: Event) {
     e.preventDefault()
@@ -29,9 +44,9 @@
 </script>
 
 <div class="page">
-  <h2>Accounts</h2>
+  <div class="row"><h2 class="grow" style="margin:0">Accounts</h2><SortPick s={acctSort} /></div>
   <div class="card">
-    {#each accounts as a (a.id)}
+    {#each acctSort.sort(accounts) as a (a.id)}
       <div class="row acct">
         <strong class="grow" class:soft={a.disabled}>{a.name}{a.disabled ? ' (disabled)' : ''}</strong>
         <select value={a.role} onchange={(e) => change(a, { role: e.currentTarget.value })} style="width:auto">
@@ -70,11 +85,12 @@
   </div>
 
   <h2>Audit log</h2>
-  <p class="small soft">Changes to radios, accounts and keys, and every use of emergency access. Newest first.</p>
+  <p class="small soft">Changes to radios, accounts and keys, and every use of emergency access.</p>
   <div class="card audit small">
-    {#each audit as a (a.id)}
-      <div class="row" class:glass={a.what.includes('BREAK GLASS')}><span class="soft when">{clock(a.t)}</span><span class="who">{a.who}</span><span class="grow">{a.what}{a.detail ? ': ' + a.detail : ''}</span></div>
-    {:else}<span class="soft">No entries yet.</span>{/each}
+    <table class="audit-t"><thead><tr><SortTh s={auditSort} key="t" /><SortTh s={auditSort} key="who" /><SortTh s={auditSort} key="what" /></tr></thead>
+      <tbody>{#each auditSort.sort(audit) as a (a.id)}
+        <tr class:glass={a.what.includes('BREAK GLASS')}><td class="soft when">{clock(a.t)}</td><td class="who">{a.who}</td><td>{a.what}{a.detail ? ': ' + a.detail : ''}</td></tr>
+      {:else}<tr><td colspan="3" class="soft">No entries yet.</td></tr>{/each}</tbody></table>
   </div>
 </div>
 
@@ -82,8 +98,8 @@
   .page { flex: 1; overflow-y: auto; padding: 1em; display: flex; flex-direction: column; gap: 0.8em; max-width: 52em; }
   .acct { padding: 0.3em 0; border-bottom: 1px solid var(--line); }
   .acct:last-child { border: 0; }
-  .audit .row { padding: 0.2em 0; align-items: baseline; }
-  .when { width: 8.5em; flex: none; } .who { width: 9em; flex: none; overflow: hidden; text-overflow: ellipsis; }
+  .audit-t { width: 100%; border-collapse: collapse; } .audit-t td, .audit-t :global(th) { text-align: left; padding: 0.2em 0.5em 0.2em 0; vertical-align: baseline; }
+  .when { width: 8.5em; white-space: nowrap; } .who { width: 9em; max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .glass { color: var(--bad); font-weight: 600; }
   .button { display: inline-block; border: 1px solid var(--line); border-radius: 6px; padding: 0.4em 0.8em; text-decoration: none; color: var(--ink); background: var(--panel); }
 </style>

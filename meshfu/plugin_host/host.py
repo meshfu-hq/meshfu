@@ -179,6 +179,24 @@ class Host:
         self.store.audit(who, "plugin enabled", "%s %s (%s; granted: %s)" % (pid, e.version, e.trust, ", ".join(e.manifest["requires"] + sorted(allowed)) or "nothing"))
         return self.new_key(pid)
 
+    def set_optional(self, pid, optional_allowed=(), who="admin"):
+        """Change which optional permissions a plugin that is switched on may use. Its required ones, its key and its
+        on/off state stay as they are; the change is in force at once."""
+        e = self.entries.get(pid)
+        if e is None:
+            raise KeyError(pid)
+        if not self.enabled(pid):
+            raise ValueError("Switch the plugin on first.")
+        opt = {o["scope"] for o in e.manifest["optional"]}
+        allowed = set(optional_allowed) & opt
+        before = {r["scope"] for r in self.store.grants(pid) if r["allowed"] and not r["required"]}
+        rows = [(s, True, True) for s in e.manifest["requires"]] + [(s, False, s in allowed) for s in sorted(opt)]
+        self.store.set_grants(pid, rows)
+        added, removed = sorted(allowed - before), sorted((before & opt) - allowed)
+        if added or removed:
+            self.store.audit(who, "plugin permissions changed", "%s %s (allowed: %s; withdrawn: %s)" % (pid, e.version, ", ".join(added) or "nothing", ", ".join(removed) or "nothing"))
+        return {"added": added, "removed": removed}
+
     def disable(self, pid, who="admin"):
         self.store.plugin_set(pid, False, "[]")
         self.store.revoke_app_keys(pid, self.clock())
@@ -945,6 +963,12 @@ class Ctx:
         """A map tile from the tile server MeshFu is set up with (maps:use): (bytes, media type)."""
         self._check("maps:use")
         return await self._host.providers["tile"](int(z), int(x), int(y))
+
+    async def layer_tile(self, layer_id, z, x, y):
+        """A tile of one of MeshFu's map layers, as ctx.layers() lists them (maps:use): (bytes, media type). It comes
+        through MeshFu's store of tiles, so a tile viewed or downloaded before works offline."""
+        self._check("maps:use")
+        return await self._host.providers["layer_tile"](str(layer_id), int(z), int(x), int(y))
 
     # ---- reading
     def radios(self):

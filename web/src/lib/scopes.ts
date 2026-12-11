@@ -3,6 +3,7 @@
 const WHAT: Record<string, string> = {
   'radios:read': 'see the radios and whether they are connected',
   'radios:configure': "change radios' settings",
+  'radios:control': "use the radios' own tools (such as sending waypoints)",
   'nodes:read': 'read the list of nodes',
   'positions:read': "see where nodes are now",
   'positions:request': 'ask a node over the mesh where it is',
@@ -56,10 +57,11 @@ export function describe(scope: string): string {
   return s
 }
 
-export const TRUST: Record<string, { label: string; color: string }> = {
-  official: { label: 'Official', color: 'var(--ok)' },
-  approved: { label: 'Approved, third party', color: 'var(--accent)' },
-  unchecked: { label: 'Unchecked, third party', color: 'var(--bad)' },
+// where a plugin comes from: a colour of its own (never the green of "On"), a short label and a line for its card
+export const TRUST: Record<string, { label: string; color: string; icon: string; line: string }> = {
+  official: { label: 'Official', color: '#2f6db5', icon: '🛡️', line: 'Official: made by the MeshFu project' },
+  approved: { label: 'Third party', color: '#b7791f', icon: '⚠️', line: 'Third party: made by others, checked by the MeshFu project' },
+  unchecked: { label: 'Third party, unchecked', color: 'var(--bad)', icon: '⛔', line: 'Third party: made by others, not checked by the MeshFu project' },
 }
 
 export const WARN_STANDARD = 'A plugin runs code on this server. Grant only what it needs, keep it up to date, and switch it off if it behaves unexpectedly.'

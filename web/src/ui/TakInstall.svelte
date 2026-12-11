@@ -3,6 +3,8 @@
   import { onDestroy } from 'svelte'
   import { app, attempt, say } from '../lib/state.svelte'
   import { api } from '../lib/api'
+  import { sorter } from '../lib/sorting.svelte'
+  import SortPick from './SortPick.svelte'
 
   let v: any = $state(null), pick = $state(''), host = $state(location.hostname), ports: any = $state(null), oports: any = $state(null), tports: any = $state(null), sending = $state(0), sendNote = $state(''), showPorts = $state(false), withData = $state(false)
   const admin = $derived(app.me.role === 'admin')
@@ -66,6 +68,11 @@
     if (!confirm(withData ? 'Remove FreeTAKServer and everything it stored (users, data packages)?' : 'Remove the FreeTAKServer container? What it stored is kept for a later install.')) return
     if (await attempt(() => api('/api/installer/freetakserver' + (withData ? '?data=true' : ''), 'DELETE'))) { say('Removed.'); load() }
   }
+  // the steps of an install, as they happen (oldest first) or sorted by their words
+  const stepSort = sorter<any>('takinstall-steps', {
+    t: { label: 'Time', get: (x) => x.t, kind: 'time' },
+    text: { label: 'Step', get: (x) => x.text },
+  }, 't', 'asc')
 </script>
 
 <div class="page">
@@ -76,9 +83,13 @@
     <p class="small soft">MeshFu works without a TAK server. If your users use ATAK, iTAK or WinTAK, MeshFu can put a TAK server beside itself, or be pointed at one you already have. Nothing here is required, and you can come back to it at any time.</p>
     <div class="card">
       <h3>This machine</h3>
-      <p>{f.cores} processor cores · {f.memory_gb ?? '?'} GB of memory ({f.memory_free_gb ?? '?'} GB free) · {f.disk_free_gb ?? '?'} GB of disk free · <span translate="no">{f.machine}</span></p>
+      <p><span>{`${f.cores} processor cores · ${f.memory_gb ?? '?'} GB of memory (${f.memory_free_gb ?? '?'} GB free) · ${f.disk_free_gb ?? '?'} GB of disk free`}</span> · <span translate="no">{f.machine}</span></p>
       {#if f.tool_version}<p class="small soft">Container tool: <span translate="no">{f.tool} {f.tool_version}</span>.</p>
-      {:else}<p class="small bad">The container tool ({f.tool}) does not answer: {f.tool_error} A TAK server is installed as containers, so Docker or Podman is needed on this machine, and MeshFu must be allowed to use it. The tool is chosen under any TAK management plugin.</p>{/if}
+      {:else if f.no_socket}
+        <p class="small"><strong>MeshFu can't install a TAK server from here.</strong> It runs in a container that has no access to Docker on this machine (the Standard setup, the safer one). You can still connect MeshFu to a TAK server you already have.</p>
+        <p class="small soft">To let MeshFu install one, give its container the machine's Docker socket (the Full setup in the container guide). Whoever can use that socket controls the machine, so do it only where MeshFu's administrators are people you would trust with that.</p>
+        <p class="small"><a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/CONTAINER.md" target="_blank" rel="noopener noreferrer">Container guide</a></p>
+      {:else}<p class="small bad">Docker (or Podman) does not answer, and a TAK server is installed as containers. Check that it is installed and running, and that MeshFu may use it. <span class="soft" translate="no">({f.tool}: {f.tool_error})</span></p>{/if}
     </div>
     <div class="card">
       <h3>Which TAK server</h3>
@@ -102,16 +113,17 @@
               <p><strong>FreeTAKServer was installed with this MeshFu, but its container is not on this machine.</strong> That is what happens when the install is carried to another machine. Its data came along with the data folder.</p>
               <label for="im">Address devices will use to reach this machine</label>
               <input id="im" bind:value={host} translate="no" style="max-width:22em" />
-              <p class="small soft">It was <span translate="no">{v.fts?.host}</span> before. Devices that were given the old address need the new one.</p>
+              <p class="small soft"><span>{`It was ${v.fts?.host || ''} before.`}</span> Devices that were given the old address need the new one.</p>
               <div class="row wrap"><button class="primary" disabled={v.dark || !f.tool_version} onclick={async () => { const job = await attempt(() => api('/api/installer/freetakserver/reinstate', 'POST', { host })); if (job) { v = { ...v, job, fts_missing: false }; say('Starting it again.') } }}>Start FreeTAKServer again here</button></div>
               <div class="row wrap small" style="margin-top:0.8em"><label class="row pick"><input type="checkbox" bind:checked={withData} /> also delete what it stored</label><button class="danger" onclick={remove}>Forget this install</button></div>
             {:else if v.job?.state === 'working'}
               <p><strong>Installing…</strong> This takes a few minutes the first time. You can leave this page.</p>
-              {#each v.job.steps as s (s.t)}<div class="small">✓ {s.text}</div>{/each}
+              {#if v.job.steps.length}<div class="row"><span class="grow"></span><SortPick s={stepSort} /></div>{/if}
+              {#each stepSort.sort(v.job.steps) as s (s.t)}<div class="small">✓ {s.text}</div>{/each}
             {:else}
               <p><strong>FreeTAKServer is installed and running.</strong></p>
-              {#if !v.job?.server && v.fts}<p class="small">Devices connect to <strong translate="no">{v.fts.host}</strong>, port <strong>{v.fts.ports.cot}</strong> (plain) or <strong>{v.fts.ports.cot_tls}</strong> (encrypted). Data packages: port {v.fts.ports.packages}.</p>{/if}
-              {#if v.job?.server}<p class="small">Devices connect to <strong translate="no">{v.job.server.host}</strong>, port <strong>{v.job.server.ports.cot}</strong> (plain) or <strong>{v.job.server.ports.cot_tls}</strong> (encrypted). Data packages: port {v.job.server.ports.packages}.</p>{/if}
+              {#if !v.job?.server && v.fts}<p class="small">{`Devices connect to ${v.fts.host}, port ${v.fts.ports.cot} (plain) or ${v.fts.ports.cot_tls} (encrypted). Data packages: port ${v.fts.ports.packages}.`}</p>{/if}
+              {#if v.job?.server}<p class="small">{`Devices connect to ${v.job.server.host}, port ${v.job.server.ports.cot} (plain) or ${v.job.server.ports.cot_tls} (encrypted). Data packages: port ${v.job.server.ports.packages}.`}</p>{/if}
               <div class="row wrap"><button class="primary" onclick={() => (app.tab = 'plugin:ftsadmin')}>Open FreeTAKServer management</button><button onclick={() => (app.tab = 'plugin:takserver')}>Connect MeshFu to it</button></div>
               <p class="small soft">Under management you add the users and devices and hand out their connection packages. To have MeshFu's nodes appear in TAK, connect MeshFu to the server under TAK Server (address 127.0.0.1, the plain port).</p>
               <div class="row wrap small" style="margin-top:0.8em"><label class="row pick"><input type="checkbox" bind:checked={withData} /> also delete what it stored</label><button class="danger" onclick={remove}>Remove FreeTAKServer</button></div>
@@ -121,7 +133,7 @@
             <label for="ih">Address devices will use to reach this machine</label>
             <input id="ih" bind:value={host} placeholder="192.168.1.20 or tak.example.org" translate="no" style="max-width:22em" />
             <p class="small soft">Phones and tablets are given this address. Use the machine's address on the network they will be on.</p>
-            <button class="link" onclick={() => (showPorts = !showPorts)}>{showPorts ? 'Hide' : 'Show'} the ports</button>
+            <button class="link" onclick={() => (showPorts = !showPorts)}>{showPorts ? 'Hide the ports' : 'Show the ports'}</button>
             {#if showPorts}<div class="grid">{#each Object.keys(ports) as k (k)}<label for={'ip' + k}>{LABEL[k]}</label><input id={'ip' + k} type="number" min="1" max="65535" bind:value={ports[k]} />{/each}</div>
               <p class="small soft">Filled in with ports that are free on this machine. The usual ones are 8087, 8089, 8080, 8443 and 19023.</p>{/if}
             <div class="row" style="margin-top:0.6em"><button class="primary" disabled={!f.tool_version || v.dark || chosen.fit === 'too small' || !host.trim()} onclick={install}>Install FreeTAKServer</button></div>
@@ -131,11 +143,12 @@
         {:else if chosen.id === 'opentakserver'}
           {#if v.job?.kind === 'opentakserver' && v.job.state === 'working'}
             <p><strong>Installing…</strong> The build is the long step: ten minutes or more the first time. You can leave this page.</p>
-            {#each v.job.steps as s (s.t)}<div class="small">✓ {s.text}</div>{/each}
+            {#if v.job.steps.length}<div class="row"><span class="grow"></span><SortPick s={stepSort} /></div>{/if}
+            {#each stepSort.sort(v.job.steps) as s (s.t)}<div class="small">✓ {s.text}</div>{/each}
           {:else if v.ots_missing}
             <p><strong>OpenTAKServer was installed with this MeshFu, but its containers are not on this machine.</strong> That is what happens when the install is carried to another machine. Its data came along with the data folder.</p>
             <label for="om">Address devices will use to reach this machine</label><input id="om" bind:value={host} translate="no" style="max-width:22em" />
-            <p class="small soft">It was <span translate="no">{v.ots?.host}</span> before.</p>
+            <p class="small soft">{`It was ${v.ots?.host || ''} before.`}</p>
             <div class="row wrap"><button class="primary" disabled={v.dark || !f.tool_version} onclick={() => installOts(true)}>Start OpenTAKServer again here</button></div>
             <div class="row wrap small" style="margin-top:0.8em"><label class="row pick"><input type="checkbox" bind:checked={withData} /> also delete what it stored</label><button class="danger" onclick={removeOts}>Forget this install</button></div>
           {:else if chosen.installed}
@@ -146,14 +159,14 @@
                 <button onclick={async () => { await attempt(() => api('/api/installer/noted', 'POST')); load() }}>I have written it down</button></div>
               <p class="small soft">MeshFu keeps its own sealed copy for managing the server. The password a new server comes with was replaced by this one.</p>
             {/if}
-            {#if v.ots}<p class="small">Its web page: <a href={'https://' + v.ots.host + ':' + v.ots.ports.web + '/'} target="_blank" rel="noopener" translate="no">https://{v.ots.host}:{v.ots.ports.web}/</a>. Devices connect to <strong translate="no">{v.ots.host}</strong>, port <strong>{v.ots.ports.cot_tls}</strong> (encrypted) or <strong>{v.ots.ports.cot}</strong> (plain); certificate enrollment on port {v.ots.ports.enroll}.</p>{/if}
+            {#if v.ots}<p class="small">Its web page: <a href={'https://' + v.ots.host + ':' + v.ots.ports.web + '/'} target="_blank" rel="noopener" translate="no">https://{v.ots.host}:{v.ots.ports.web}/</a>. <span>{`Devices connect to ${v.ots.host}, port ${v.ots.ports.cot_tls} (encrypted) or ${v.ots.ports.cot} (plain); certificate enrollment on port ${v.ots.ports.enroll}.`}</span></p>{/if}
             <div class="row wrap"><button class="primary" onclick={() => (app.tab = 'plugin:otsadmin')}>Open OpenTAKServer management</button><button onclick={() => (app.tab = 'plugin:takserver')}>Connect MeshFu to it</button></div>
             <div class="row wrap small" style="margin-top:0.8em"><label class="row pick"><input type="checkbox" bind:checked={withData} /> also delete what it stored</label><button class="danger" onclick={removeOts}>Remove OpenTAKServer</button></div>
           {:else}
             {#if v.job?.kind === 'opentakserver' && v.job.state === 'failed'}<p class="bad"><strong>The install did not finish.</strong> {v.job.error}</p>{/if}
             <label for="oh">Address devices will use to reach this machine</label>
             <input id="oh" bind:value={host} placeholder="192.168.1.20 or tak.example.org" translate="no" style="max-width:22em" />
-            <button class="link" onclick={() => (showPorts = !showPorts)}>{showPorts ? 'Hide' : 'Show'} the ports</button>
+            <button class="link" onclick={() => (showPorts = !showPorts)}>{showPorts ? 'Hide the ports' : 'Show the ports'}</button>
             {#if showPorts}<div class="grid">{#each Object.keys(oports) as k (k)}<label for={'op' + k}>{OLABEL[k]}</label><input id={'op' + k} type="number" min="1" max="65535" bind:value={oports[k]} />{/each}</div>
               <p class="small soft">Filled in with ports that are free on this machine. The usual ones are 443, 8080, 8443, 8446, 8088, 8089, 8883 and 8081.</p>{/if}
             <div class="row" style="margin-top:0.6em"><button class="primary" disabled={!f.tool_version || !f.data_inside || v.dark || chosen.fit === 'too small' || !host.trim()} onclick={() => installOts()}>Install OpenTAKServer {v.ots_version}</button></div>
@@ -167,38 +180,39 @@
         {:else if chosen.id === 'official'}
           {#if v.job?.kind === 'official' && v.job.state === 'working'}
             <p><strong>Building…</strong> Ten minutes or more the first time. You can leave this page.</p>
-            {#each v.job.steps as st (st.t)}<div class="small">✓ {st.text}</div>{/each}
+            {#if v.job.steps.length}<div class="row"><span class="grow"></span><SortPick s={stepSort} /></div>{/if}
+            {#each stepSort.sort(v.job.steps) as st (st.t)}<div class="small">✓ {st.text}</div>{/each}
           {:else if v.official_missing}
             <p><strong>The TAK Server was installed with this MeshFu, but its containers are not on this machine.</strong> That is what happens when the install is carried to another machine. Its data, certificates included, came along with the data folder.</p>
             <label for="tm">Address devices will use to reach this machine</label><input id="tm" bind:value={host} translate="no" style="max-width:22em" />
-            <p class="small soft">It was <span translate="no">{v.official?.host}</span> before.</p>
+            <p class="small soft">{`It was ${v.official?.host || ''} before.`}</p>
             <div class="row wrap"><button class="primary" disabled={v.dark || !f.tool_version} onclick={() => installTak(true)}>Start the TAK Server again here</button></div>
             <div class="row wrap small" style="margin-top:0.8em"><label class="row pick"><input type="checkbox" bind:checked={withData} /> also delete what it stored</label><button class="danger" onclick={removeTak}>Forget this install</button></div>
           {:else if chosen.installed}
             <p><strong>The TAK Server is installed and running.</strong></p>
             {#if v.job?.once}
-              <div class="once"><strong>Write this down now.</strong> It is the password of the certificate files this server makes, the administrator's <code>admin.p12</code> first of all. Shown once:
+              <div class="once"><strong>Write this down now.</strong> It is the password of the certificate files this server makes, the administrator's admin.p12 first of all. Shown once:
                 <div translate="no">Password: <code>{v.job.once.password}</code></div>
                 <button onclick={async () => { await attempt(() => api('/api/installer/noted', 'POST')); load() }}>I have written it down</button></div>
               <p class="small soft">It replaces the password every TAK Server ships with. MeshFu keeps its own sealed copy for making further certificates.</p>
             {/if}
-            {#if v.official}<p class="small">Its own web page: <span translate="no">https://{v.official.host}:{v.official.ports.api}/</span> (your browser needs the administrator certificate, from TAK Server management). Devices connect to <strong translate="no">{v.official.host}</strong>, port <strong>{v.official.ports.stream}</strong>; certificate enrollment on port {v.official.ports.enroll}.</p>{/if}
+            {#if v.official}<p class="small">Its own web page: <span translate="no">https://{v.official.host}:{v.official.ports.api}/</span>. <span>Your browser needs the administrator certificate, from TAK Server management.</span> <span>{`Devices connect to ${v.official.host}, port ${v.official.ports.stream}; certificate enrollment on port ${v.official.ports.enroll}.`}</span></p>{/if}
             <div class="row wrap"><button class="primary" onclick={() => (app.tab = 'plugin:takadmin')}>Open TAK Server management</button><button onclick={() => (app.tab = 'plugin:takserver')}>Connect MeshFu to it</button></div>
             <div class="row wrap small" style="margin-top:0.8em"><label class="row pick"><input type="checkbox" bind:checked={withData} /> also delete what it stored</label><button class="danger" onclick={removeTak}>Remove the TAK Server</button></div>
           {:else}
             {#if v.job?.kind === 'official' && v.job.state === 'failed'}<p class="bad"><strong>The build did not finish.</strong> {v.job.error}</p>{/if}
             <p><strong>1. Get the release file from tak.gov.</strong></p>
-            <p class="small">The TAK Product Center gives the server only to users with a tak.gov account. MeshFu never asks for that account: sign in there in your own browser and download the <strong>Docker</strong> release of TAK Server, a file named like <code>takserver-docker-5.7-RELEASE-14.zip</code>.</p>
+            <p class="small">The TAK Product Center gives the server only to users with a tak.gov account. MeshFu never asks for that account: sign in there in your own browser and download the Docker release of TAK Server, a file named like takserver-docker-5.7-RELEASE-14.zip.</p>
             <a class="button" href={v.official_site} target="_blank" rel="noopener noreferrer">Open tak.gov in a new tab</a>
             <p style="margin-top:0.9em"><strong>2. Give the file to MeshFu.</strong></p>
-            {#if v.official_file}<p class="small">Received: <strong translate="no">{v.official_file.name}</strong> ({Math.round(v.official_file.bytes / 1e6)} MB).</p>{/if}
+            {#if v.official_file}<p class="small">{`Received: ${v.official_file.name} (${Math.round(v.official_file.bytes / 1e6)} MB).`}</p>{/if}
             {#if sending}<p class="small">Sending… {Math.round(sending * 100)}%</p><progress max="1" value={sending} style="width:100%"></progress>
             {:else}<label class="button filebtn">{v.official_file ? 'Choose another file…' : 'Choose the downloaded file…'}<input type="file" accept=".zip,application/zip" hidden onchange={handOver} /></label>{/if}
             {#if sendNote}<p class="small bad">{sendNote}</p>{/if}
             <p style="margin-top:0.9em"><strong>3. Build and start.</strong></p>
             <label for="th">Address devices will use to reach this machine</label>
             <input id="th" bind:value={host} placeholder="192.168.1.20 or tak.example.org" translate="no" style="max-width:22em" />
-            <button class="link" onclick={() => (showPorts = !showPorts)}>{showPorts ? 'Hide' : 'Show'} the ports</button>
+            <button class="link" onclick={() => (showPorts = !showPorts)}>{showPorts ? 'Hide the ports' : 'Show the ports'}</button>
             {#if showPorts}<div class="grid">{#each Object.keys(tports) as k (k)}<label for={'tp' + k}>{TLABEL[k]}</label><input id={'tp' + k} type="number" min="1" max="65535" bind:value={tports[k]} />{/each}</div>
               <p class="small soft">Filled in with ports that are free on this machine. The usual ones are 8089, 8443, 8444 and 8446.</p>{/if}
             <div class="row" style="margin-top:0.6em"><button class="primary" disabled={!v.official_file || !f.tool_version || !f.data_inside || v.dark || chosen.fit === 'too small' || !host.trim()} onclick={() => installTak()}>Build and start the TAK Server</button></div>

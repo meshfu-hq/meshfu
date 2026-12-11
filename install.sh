@@ -7,6 +7,7 @@
 #   ./install.sh --yes           ask nothing (for a script)
 #   ./install.sh --super         MeshFu Super: every official plugin (Lite, the default, is the Meshtastic and MeshCore radios)
 #   ./install.sh --full          the Full setup: also the TAK installer and the TAK, voice and video server management
+#   ./install.sh --old-docker    go on with a Docker Engine older than 28 (not supported: see docs/CONTAINER.md)
 #                                (a privileged container with the Docker socket: full control of this machine)
 #
 # Run it from a copy of the MeshFu source (this folder), or from an offline bundle. From the source it builds the
@@ -19,7 +20,7 @@
 # What it needs: Docker (or Docker Desktop on Windows, with its WSL integration on). On Debian, Ubuntu and Fedora it
 # offers to install Docker from the system's own packages. It changes nothing else on the machine.
 
-DIR="$HOME/meshfu"; PORT=8200; YES=0; LISTEN=0.0.0.0; VARIANT=lite; FULL=0
+DIR="$HOME/meshfu"; PORT=8200; YES=0; LISTEN=0.0.0.0; VARIANT=lite; FULL=0; OLD_DOCKER=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir) DIR="$2"; shift 2 ;;
@@ -28,6 +29,7 @@ while [ $# -gt 0 ]; do
     --yes|-y) YES=1; shift ;;
     --super) VARIANT=super; shift ;;
     --full) FULL=1; shift ;;
+    --old-docker) OLD_DOCKER=1; shift ;;
     -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $1 (see --help)"; exit 2 ;;
   esac
@@ -62,11 +64,13 @@ if ! command -v docker >/dev/null 2>&1; then
   fi
   [ -n "$IMAGE_FILE" ] && echo "Docker is needed first. With no internet, install it from this system's own packages on a USB stick or DVD."
   say "Docker is not installed."
-  if command -v apt-get >/dev/null 2>&1; then PKG="sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 || sudo apt-get install -y docker.io docker-compose-plugin"
-  elif command -v dnf >/dev/null 2>&1; then PKG="sudo dnf install -y moby-engine docker-compose || sudo dnf install -y docker docker-compose"
-  else fail "install Docker with this system's package manager, then run this again."; fi
-  echo "It can be installed from this system's own packages with:"; echo "  $PKG"
-  ask "Install Docker now?" || fail "Docker is needed."
+  # MeshFu needs Docker Engine 28 or newer. Systems' own packages are often older (Debian 13's docker.io is 26), so the
+  # offer is Docker's own installer, which adds Docker's package source and installs Engine and Compose from it.
+  command -v curl >/dev/null 2>&1 || fail "curl is needed to fetch Docker's installer. Install curl, or install Docker Engine 28 or newer yourself (https://docs.docker.com/engine/install/), then run this again."
+  PKG="curl -fsSL https://get.docker.com -o /tmp/get-docker.sh && sudo sh /tmp/get-docker.sh"
+  echo "MeshFu needs Docker Engine 28 or newer. Docker's own installer sets it up from Docker's package source:"; echo "  $PKG"
+  echo "(Or install it yourself following https://docs.docker.com/engine/install/ and run this again.)"
+  ask "Install Docker now with Docker's installer?" || fail "Docker is needed."
   sh -c "$PKG" || fail "Docker could not be installed."
   sudo systemctl enable --now docker 2>/dev/null
 fi
@@ -75,7 +79,18 @@ if ! docker info >/dev/null 2>&1; then
   if sudo -n docker info >/dev/null 2>&1 || { [ "$YES" = 0 ] && sudo docker info >/dev/null 2>&1; }; then D="sudo docker"
   else fail "Docker is installed but does not answer. Start it (sudo systemctl start docker; on Windows, start Docker Desktop), or add this account to the docker group."; fi
 fi
-$D compose version >/dev/null 2>&1 || fail "Docker Compose is missing. Install the package docker-compose-v2 (or docker-compose-plugin), then run this again."
+$D compose version >/dev/null 2>&1 || fail "Docker Compose is missing. Install the package docker-compose-plugin (or docker-compose-v2), then run this again."
+# Docker Engine 28 or newer: from 28 a container's default route can be chosen when it is on more than one network,
+# which MeshFu relies on to reach other services without losing its radios
+DV="$($D version --format '{{.Server.Version}}' 2>/dev/null)"; DMAJ="${DV%%.*}"
+case "$DMAJ" in ''|*[!0-9]*) DMAJ=0 ;; esac
+if [ "$DMAJ" -lt 28 ]; then
+  echo "This Docker Engine is ${DV:-of an unknown version}. MeshFu needs Docker Engine 28 or newer (29 is current)."
+  echo "A system's own packages are often older (Debian 13's docker.io is 26). Docker's own packages are newer:"
+  echo "  https://docs.docker.com/engine/install/"
+  [ "$OLD_DOCKER" = 1 ] || fail "upgrade Docker Engine, then run this again (or run with --old-docker to go on anyway, unsupported)."
+  echo "Going on anyway (--old-docker)."
+fi
 DESKTOP=0
 $D info --format '{{.OperatingSystem}}' 2>/dev/null | grep -qi 'docker desktop' && DESKTOP=1
 

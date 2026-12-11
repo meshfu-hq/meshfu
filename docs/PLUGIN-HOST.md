@@ -161,6 +161,8 @@ high-security mode), where they travel by messages:
 | `bar(...)` | a strip above the main views (a call bar, a countdown) |
 | `settings(...)` | a section in Settings |
 | `on(event, fn)`, `get(...)` | live events and the state it was granted (nodes, positions blurred to its grant, ...) |
+| `on('granted', fn)` | a page part loaded as a module is told when an administrator changes what it may do (fn gets its permissions now); in a frame, `granted()` always answers with what it may do now. No reload needed |
+| `open({permissions: true})` | for an administrator: the Plugin manager, at this plugin's permissions (to ask for an optional one) |
 | `api(path, ...)` | its own server routes only |
 
 Each plugin's page part is built by the plugin with its own copy of Svelte (or none), so it never depends on MeshFu's

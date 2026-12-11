@@ -7,7 +7,10 @@ import { join } from 'node:path'
 const out = new Set()
 const squash = (s) => s.replace(/\s+/g, ' ')
 const wordy = (s) => /[A-Za-z]{2}/.test(s.replace(/\{\d+\}/g, ''))
-const sentence = (s) => wordy(s) && (/[A-Za-z] [A-Za-z(]/.test(s) || /^[A-Z][a-z]{2,}[a-z…:.!?]*$/.test(s.trim()))
+// a value put in, or a number, counts as a word: "{0} hops" and "1 hop" are sentences too
+const sentence = (s) => { const w = s.replace(/\{\d+\}|\d+/g, 'X'); return wordy(s) && (/[A-Za-z] [A-Za-z(]/.test(w) || /^[A-Z][a-z]{2,}[a-z…:.!?]*$/.test(s.trim())) }
+// what a person reads even when short: a column's or a choice's label and title ({ label: 'SNR' }, { title: 'To' })
+const LABELS = new Set(['label', 'title', 'placeholder', 'why', 'about'])
 const add = (s) => { s = squash(s).trim(); if (s.length > 1 && s.length < 700 && wordy(s)) out.add(s) }
 
 function template(q) {            // `a ${x} b` -> "a {0} b"
@@ -18,6 +21,7 @@ function template(q) {            // `a ${x} b` -> "a {0} b"
 function js(node) {               // every sentence-like string inside a piece of script
   if (!node || typeof node !== 'object') return
   if (Array.isArray(node)) { node.forEach(js); return }
+  if (node.type === 'Property' && LABELS.has(node.key?.name ?? node.key?.value) && node.value?.type === 'Literal' && typeof node.value.value === 'string' && /[A-Za-z]{2}/.test(node.value.value)) add(node.value.value)
   if (node.type === 'Literal' && typeof node.value === 'string') { if (sentence(node.value)) add(node.value) }
   else if (node.type === 'TemplateLiteral') { const s = template(node); if (sentence(s)) add(s) }
   else if (node.type === 'BinaryExpression' && node.operator === '+') {      // 'Show ' + name + ' in the sidebar' -> "Show {0} in the sidebar"
@@ -47,7 +51,7 @@ function walk(node) {
   if (Array.isArray(node)) { node.forEach(walk); return }
   if (node.type === 'Fragment') { run(node.nodes); return }
   if (node.type === 'Attribute') {
-    if (Array.isArray(node.value)) { if (node.value.some((v) => v.type === 'Text') && !/^(class|style|id|for|type|name|value|role|href|src|accept|autocomplete|inputmode|pattern|d|viewBox|fill|stroke|points|transform|rel|target|sandbox|referrerpolicy|lang|bind:.*|on.*)$/.test(node.name)) run(node.value); else node.value.forEach((v) => v.type === 'ExpressionTag' && js(v.expression)) }
+    if (Array.isArray(node.value)) { if (node.value.some((v) => v.type === 'Text') && !/^(class|style|id|for|type|name|value|role|href|src|accept|autocomplete|inputmode|pattern|d|viewBox|fill|stroke|points|transform|rel|target|sandbox|referrerpolicy|lang|key|bind:.*|on.*)$/.test(node.name)) run(node.value); else node.value.forEach((v) => v.type === 'ExpressionTag' && js(v.expression)) }
     else if (node.value && node.value.type === 'ExpressionTag') js(node.value.expression)
     return
   }
@@ -55,8 +59,11 @@ function walk(node) {
   for (const k of ['expression', 'test', 'key', 'context']) if (node[k] && node[k].type && !['Fragment', 'Text'].includes(node[k].type) && k !== 'context') js(node[k])
   for (const k in node) if (!['loc', 'expression', 'test', 'key', 'context', 'parent'].includes(k) && typeof node[k] === 'object') walk(node[k])
 }
-function files(dir) { return readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)])) }
-for (const f of files('src')) {
+// web/src by default; folders given on the command line instead (with src, the plugins repository: its plugins' page-src)
+const roots = process.argv.length > 2 ? process.argv.slice(2) : ['src']
+const skip = (name) => name === 'node_modules' || name === 'page' || name === 'tests' || name.startsWith('.')
+function files(dir) { return readdirSync(dir, { withFileTypes: true }).flatMap((e) => (skip(e.name) ? [] : e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)])) }
+for (const f of roots.flatMap(files).filter((f) => /\.(svelte|ts)$/.test(f))) {
   const text = readFileSync(f, 'utf8')
   if (f.endsWith('.svelte')) {
     const ast = parse(text, { modern: true, filename: f })

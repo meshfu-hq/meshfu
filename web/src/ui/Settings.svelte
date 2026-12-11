@@ -11,6 +11,9 @@
   import Server from './Server.svelte'
   import About from './About.svelte'
   import IconPicker from './IconPicker.svelte'
+  import { sorter } from '../lib/sorting.svelte'
+  import SortPick from './SortPick.svelte'
+  import SortTh from './SortTh.svelte'
 
   let { items }: { items: [string, string, string][] } = $props()
   const BASE: [string, string][] = [['general', 'Appearance and units'], ['location', 'Location'], ['sharing', 'Position sharing'], ['quick', 'Quick responses'], ['radios', 'Radios'], ['alerts', 'Notifications']]
@@ -23,6 +26,29 @@
   const saveMine = async (list: string[]) => { const out = await attempt(() => api('/api/macros/mine', 'PUT', { macros: list })); if (out) app.myMacros = out }
   const saveShared = async (list: string[]) => { const out = await attempt(() => api('/api/macros', 'PUT', { macros: list })); if (out) app.macros = out }
   function move(list: string[], i: number, by: number) { const out = [...list], j = i + by; if (j < 0 || j >= out.length) return out; [out[i], out[j]] = [out[j], out[i]]; return out }
+  // every list here sorts by what it shows; a quick response list's own order is the order shown in chat, the only one the arrows change
+  type Macro = { m: string; i: number }
+  const macroCols = { order: { label: 'Order', get: (x: Macro) => x.i, kind: 'order' as const }, text: { label: 'Text', get: (x: Macro) => x.m } }
+  const mineSort = sorter<Macro>('settings-quick-mine', macroCols, 'order')
+  const sharedSort = sorter<Macro>('settings-quick-shared', macroCols, 'order')
+  const indexed = (list: string[]): Macro[] => list.map((m, i) => ({ m, i }))
+  // a color's place around the color wheel, so colors sort as a rainbow (grays first)
+  const hue = (c: string) => { const x = /^#?([0-9a-f]{6})$/i.exec(c || ''); if (!x) return null; const n = parseInt(x[1], 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255, hi = Math.max(r, g, b), d = hi - Math.min(r, g, b); return !d ? -1 : (((hi === r ? (g - b) / d : hi === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60) + 360) % 360 }
+  const radioSort = sorter<any>('settings-radios', {
+    order: { label: 'Usual order', get: (r) => app.radios.indexOf(r), kind: 'order' },
+    shown: { label: 'Shown', get: (r) => !prefs.hiddenRadios.includes(r.id), kind: 'flag' },
+    color: { label: 'Color', get: (r) => hue(radioColor(r.id)), kind: 'number' },
+    name: { label: 'Name', get: (r) => r.label },
+    state: { label: 'State', get: (r) => r.status?.state || 'disconnected' },
+  }, 'order')
+  const tone = (id: string) => { const s = soundOf(id); return s.tone === 'file' ? s.name || 'Your file' : [...TONES, ...LIBRARY.flatMap((g) => g[1])].find((x) => x[0] === s.tone)?.[1] || s.tone }
+  // events sort in their usual order (messages, then emergency reports by urgency, ...), not by the letters of their names
+  const soundSort = sorter<[string, string]>('settings-sounds', {
+    event: { label: 'Event', get: (e) => EVENTS.indexOf(e), kind: 'order' },
+    tone: { label: 'Tone', get: (e) => tone(e[0]) },
+    repeat: { label: 'Repeats', get: (e) => !!soundOf(e[0]).repeat, kind: 'flag' },
+    volume: { label: 'Volume', get: (e) => soundOf(e[0]).volume, kind: 'number' },
+  }, 'event')
   // ---- location: where the home base (this server) is
   const admin = $derived(app.me.role === 'admin')
   const fix = $derived(app.location?.fix)
@@ -60,15 +86,16 @@
       <h2>Quick responses</h2>
       <p class="small soft">Ready-made messages shown above the message box in every chat. Yours are saved to your account and follow you to any device. Shared ones are shown to every user.</p>
       <div class="card">
-        <h3>My quick responses ({app.myMacros.length} of 30)</h3>
-        {#each app.myMacros as m, i (i + m)}
+        <div class="row" style="margin-bottom:0.5em"><h3 class="grow" style="margin:0">My quick responses ({app.myMacros.length} of 30)</h3><SortPick s={mineSort} /></div>
+        {#if !mineSort.natural() && app.myMacros.length > 1}<p class="small soft">Sort by order to move items.</p>{/if}
+        {#each mineSort.sort(indexed(app.myMacros)) as { m, i } (i + m)}
           <div class="row line">
             {#if editing === i}
               <input bind:value={editText} maxlength="200" aria-label="Quick response" onkeydown={(e) => { if (e.key === 'Enter') { saveMine(app.myMacros.map((x, k) => (k === i ? editText.trim() || x : x))); editing = -1 } }} />
               <button class="primary" onclick={() => { saveMine(app.myMacros.map((x, k) => (k === i ? editText.trim() || x : x))); editing = -1 }}>Save</button><button onclick={() => (editing = -1)}>Cancel</button>
             {:else}
               <span class="grow">{m}</span>
-              <button onclick={() => saveMine(move(app.myMacros, i, -1))} disabled={i === 0} aria-label="Move up">↑</button><button onclick={() => saveMine(move(app.myMacros, i, 1))} disabled={i === app.myMacros.length - 1} aria-label="Move down">↓</button>
+              {#if mineSort.natural()}<button onclick={() => saveMine(move(app.myMacros, i, -1))} disabled={i === 0} aria-label="Move up">↑</button><button onclick={() => saveMine(move(app.myMacros, i, 1))} disabled={i === app.myMacros.length - 1} aria-label="Move down">↓</button>{/if}
               <button onclick={() => { editing = i; editText = m }}>Edit</button>
               {#if can && !app.macros.includes(m)}<button onclick={() => saveShared([...app.macros, m])} title="Also show this to everyone">Share</button>{/if}
               <button class="danger" onclick={() => saveMine(app.myMacros.filter((_, k) => k !== i))}>Delete</button>
@@ -78,13 +105,14 @@
         <form class="row" onsubmit={(e) => { e.preventDefault(); if (draft.trim()) { saveMine([...app.myMacros, draft.trim()]); draft = '' } }}>
           <input bind:value={draft} placeholder="New quick response" maxlength="200" aria-label="New quick response" /><button class="primary">Add</button></form>
         <p class="small soft">Keep them short: one mesh packet holds about 200 characters.</p>
-        <p class="small soft"><strong>Fields:</strong> text in braces is filled in when you insert the response. From the message you are replying to (or the last one received): <code>{'{node}'}</code>, <code>{'{hops}'}</code>, <code>{'{snr}'}</code>, <code>{'{rssi}'}</code>. From this server: <code>{'{town}'}</code> (nearest place), <code>{'{coords}'}</code>, <code>{'{time}'}</code>, <code>{'{date}'}</code>, <code>{'{me}'}</code>. Example: <code>{'{node} received, {hops}, in {town}'}</code>. Angle brackets work too.</p>
+        <p class="small soft">{'Fields: text in braces is filled in when you insert the response. From the message you are replying to (or the last one received): {node}, {hops}, {snr}, {rssi}. From this server: {town} (nearest place), {coords}, {time}, {date}, {me}. Example: {node} received, {hops}, in {town}. Angle brackets work too.'}</p>
       </div>
       <div class="card">
-        <h3>Shared with every user ({app.macros.length} of 12)</h3>
-        {#each app.macros as m, i (i + m)}
+        <div class="row" style="margin-bottom:0.5em"><h3 class="grow" style="margin:0">Shared with every user ({app.macros.length} of 12)</h3><SortPick s={sharedSort} /></div>
+        {#if can && !sharedSort.natural() && app.macros.length > 1}<p class="small soft">Sort by order to move items.</p>{/if}
+        {#each sharedSort.sort(indexed(app.macros)) as { m, i } (i + m)}
           <div class="row line"><span class="grow">{m}</span>
-            {#if can}<button onclick={() => saveShared(move(app.macros, i, -1))} disabled={i === 0} aria-label="Move up">↑</button><button onclick={() => saveShared(move(app.macros, i, 1))} disabled={i === app.macros.length - 1} aria-label="Move down">↓</button>
+            {#if can}{#if sharedSort.natural()}<button onclick={() => saveShared(move(app.macros, i, -1))} disabled={i === 0} aria-label="Move up">↑</button><button onclick={() => saveShared(move(app.macros, i, 1))} disabled={i === app.macros.length - 1} aria-label="Move down">↓</button>{/if}
               <button class="danger" onclick={() => saveShared(app.macros.filter((_, k) => k !== i))}>Delete</button>{/if}</div>
         {:else}<p class="soft">None yet.</p>{/each}
         {#if !can}<p class="small soft">Operators and administrators can change the shared list.</p>{/if}
@@ -146,10 +174,10 @@
     <Server part={app.settingsTab} />
   {:else if app.settingsTab === 'radios'}
     <div class="page">
-      <h2>Radios on this device</h2>
+      <div class="row"><h2 class="grow" style="margin:0">Radios on this device</h2>{#if app.radios.length}<SortPick s={radioSort} />{/if}</div>
       <p class="small soft">Hide a radio to remove its nodes, chats and packets from this device's view. It stays connected and keeps receiving, and other users still see it.</p>
       <div class="card">
-        {#each app.radios as r (r.id)}
+        {#each radioSort.sort(app.radios) as r (r.id)}
           <label class="row line pick"><input type="checkbox" checked={!prefs.hiddenRadios.includes(r.id)} onchange={(e) => showRadio(r.id, e.currentTarget.checked)} />
             <span class="dot" style="background:{radioColor(r.id)}"></span><span class="grow">{r.label}</span><span class="small soft">{r.status?.state || 'disconnected'}</span></label>
         {:else}<p class="soft">No radios yet.</p>{/each}
@@ -172,15 +200,15 @@
         <h3>Notification sounds</h3>
         <label class="row check"><input type="checkbox" bind:checked={prefs.soundOn} /> Sound notifications</label>
         <p class="small soft">Choose a tone for each event: a simple tone, one of the 50 notification sounds, ringtones and alarms that come with MeshFu, or an audio file of your own of up to 10 seconds and 2 MiB, kept in this browser. "Until acknowledged" repeats the sound until you press Acknowledge on the banner that appears. MAYDAY and URGENT ignore every mute and are never quieter than 10%. Preview plays even when sounds are off.</p>
-        <table class="small tones"><tbody>
-          {#each EVENTS as [id, title] (id)}
+        <table class="small tones"><thead><tr><SortTh s={soundSort} key="event" /><SortTh s={soundSort} key="tone" /><SortTh s={soundSort} key="repeat" /><SortTh s={soundSort} key="volume" /></tr></thead><tbody>
+          {#each soundSort.sort(EVENTS) as [id, title] (id)}
             {@const s = soundOf(id)}
             <tr><td>{title}</td>
               <td><select value={s.tone === 'file' ? 'file' : s.tone} aria-label={'Tone for ' + title} onchange={(e) => (prefs.sounds = { ...prefs.sounds, [id]: { ...prefs.sounds[id], tone: e.currentTarget.value } })}>
                 <optgroup label="Tones">{#each TONES as [t, name]}<option value={t}>{name}</option>{/each}</optgroup>
                 {#each LIBRARY as [group, list]}<optgroup label={group}>{#each list as [t, name]}<option value={t}>{name}</option>{/each}</optgroup>{/each}
                 {#if s.tone === 'file'}<option value="file">{s.name || 'Your file'}</option>{/if}</select></td>
-              <td><label class="row check" title="The sound comes again and again until Acknowledge is pressed"><input type="checkbox" checked={!!s.repeat} onchange={(e) => (prefs.sounds = { ...prefs.sounds, [id]: { ...prefs.sounds[id], repeat: e.currentTarget.checked } })} /> until acknowledged</label></td>
+              <td><label class="row check" title="The sound comes again and again until Acknowledge is pressed"><input type="checkbox" checked={!!s.repeat} onchange={(e) => (prefs.sounds = { ...prefs.sounds, [id]: { ...prefs.sounds[id], repeat: e.currentTarget.checked } })} /> Until acknowledged</label></td>
               <td class="row" style="gap:0.3em"><input type="range" min="0" max="100" step="5" value={s.volume} aria-label={'Volume for ' + title} style="width:7em;padding:0"
                   onchange={(e) => (prefs.sounds = { ...prefs.sounds, [id]: { ...prefs.sounds[id], volume: Number(e.currentTarget.value) } })} /><span style="width:3em">{s.volume}%</span>
                 <button class="mini" onclick={() => play(id, true)}>Preview</button>
@@ -207,5 +235,5 @@
   .wrap { flex-wrap: wrap; }
   .pick { color: var(--ink); margin: 0; } .pick input { width: auto; }
   form { margin-top: 0.6em; }
-  .tones td { padding: 0.2em 0.6em 0.2em 0; vertical-align: middle; } .tones select { width: auto; padding: 0.15em 0.3em; } .filebtn { border: 1px solid var(--line); border-radius: 6px; padding: 0.1em 0.5em; cursor: pointer; margin: 0; color: var(--ink); }
+  .tones td, .tones :global(th) { padding: 0.2em 0.6em 0.2em 0; vertical-align: middle; } .tones :global(th) { text-align: left; } .tones select { width: auto; padding: 0.15em 0.3em; } .filebtn { border: 1px solid var(--line); border-radius: 6px; padding: 0.1em 0.5em; cursor: pointer; margin: 0; color: var(--ink); }
 </style>

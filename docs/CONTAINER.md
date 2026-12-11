@@ -2,6 +2,14 @@
 
 MeshFu runs as one container. Everything it keeps is in one folder, mounted at `/data`.
 
+## What it needs
+
+- **Docker Engine 28 or newer** (29 is current), with Docker Compose v2. From 28, a container on more than one network
+  can be told which one is its way out (`gw_priority`), which MeshFu relies on to reach other services without losing
+  its radios. A system's own packages are often older (Debian 13's `docker.io` is 26): use Docker's own packages,
+  https://docs.docker.com/engine/install/. On Windows and macOS, a current Docker Desktop.
+- An x86-64 or 64-bit ARM machine (the images are built for both; on a Raspberry Pi, a 64-bit system).
+
 ## The quick way: install.sh
 
 From a copy of the source, on Linux or inside WSL 2 on Windows:
@@ -9,7 +17,7 @@ From a copy of the source, on Linux or inside WSL 2 on Windows:
     ./install.sh                         # into ~/meshfu, on port 8200
     ./install.sh --dir /srv/meshfu --port 8443 --listen 127.0.0.1
 
-It checks for Docker (and on Debian, Ubuntu and Fedora offers to install it from the system's packages), builds the
+It checks for Docker Engine 28 or newer (and where it is missing offers to install it with Docker's own installer), builds the
 image, makes the install folder with its `compose.yaml` and `data/`, starts MeshFu and waits until it answers. Run again
 on a folder that already has a `compose.yaml` (an install that was moved, or an update) it rebuilds the image and
 starts what is there.
@@ -78,6 +86,36 @@ route engine and the print worker (each is another service with its own data), a
 | Paper printing | a CUPS server reachable from the container (`CUPS_SERVER`) | |
 | TAK server management, voice, video | `-v /var/run/docker.sock:/var/run/docker.sock` and the socket's group | Whoever can use the socket controls the machine. Share it only with that in mind |
 | Maps, routes, print | `MESHFU_TILES`, `MESHFU_ROUTER`, `MESHFU_PRINTER` | Each is another service; MeshFu works without them |
+
+## Reaching other services
+
+MeshFu can use a tile server for its base map, a BRouter route engine and a map print service. Their addresses are
+set in the page: Settings, Server, "Other services MeshFu uses". Each starts as `MESHFU_TILES` (with
+`MESHFU_TILES_ATTRIBUTION`), `MESHFU_ROUTER` and `MESHFU_PRINTER` say when MeshFu starts; a value set in the page is
+used instead, at once, and "Reset to default" goes back to the start-up value. "Test" tries an address from the
+server, and "Network check" shows whether each radio with a network address and each service answers, and from which
+of the server's addresses.
+
+The Standard setup runs on the host's network, so MeshFu reaches whatever the host reaches. In a container on its own
+network, a service in another compose project is reached by joining that project's network, and then which network
+is MeshFu's way out matters: the radios may be reachable only from MeshFu's own network (a firewall rule for its
+range, a tunnel to a radio head), and with two networks Docker picks one of them as the way out. From Docker Engine 28
+the choice is yours, with `gw_priority` (the highest wins):
+
+```yaml
+services:
+  meshfu:
+    networks:
+      default:
+        gw_priority: 1          # MeshFu's own network stays its way out
+      maps: {}                  # the other project's services, by their names
+networks:
+  maps:
+    name: maps_default          # that project's network
+    external: true
+```
+
+Older Docker Engines choose by network name, which can quietly send the radios' traffic out of the wrong network.
 
 ## What is in the image
 

@@ -5,6 +5,9 @@
   import { app, attempt, say, convTitle, nodeName, radioColor, radioLabel, clock } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import { prefs, timeText, dateText } from '../lib/prefs.svelte'
+  import { sorter } from '../lib/sorting.svelte'
+  import SortPick from './SortPick.svelte'
+  import PttButton from './PttButton.svelte'
 
   let text = $state(''), busy = $state(false), box: HTMLDivElement | undefined = $state()
   let replyTo = $state<any>(null), picking = $state<number | null>(null)
@@ -15,6 +18,14 @@
   $effect(() => { if (draftOf) { if (text) localStorage.setItem(draftOf, text); else localStorage.removeItem(draftOf) } })
   let later = $state(false), when = $state(''), every = $state(0)
   const mine = $derived(app.scheduled.filter((r) => conv && r.radio_id === conv.radio && (conv.peer ? r.peer === conv.peer : r.peer == null && r.channel === conv.channel)))
+  // the scheduled messages sort by any of what they show; first by when they go next, as the server lists them
+  const schedSort = sorter<any>('chat-scheduled', {
+    at: { label: 'Send time', get: (r) => r.at, kind: 'time' },
+    every: { label: 'Repeat interval', get: (r) => r.every_s || null, kind: 'number' },
+    off: { label: 'Off', get: (r) => !r.enabled, kind: 'flag' },
+    text: { label: 'Message', get: (r) => r.text },
+  }, 'at', 'asc')
+  const schedWhen = (r: any) => (r.enabled ? (r.every_s ? `Every ${Math.round(r.every_s / 60)} min, next ${clock(r.at)}` : `At ${clock(r.at)}`) : r.last_result || 'Off')
   async function schedule() {
     if (!conv || !text.trim()) return
     const at = when ? new Date(when).getTime() / 1000 : 0
@@ -121,8 +132,8 @@
         <div class="msg" class:tx={m.direction === 'tx'}>
           <div class="meta small soft">
             {#if m.direction === 'rx'}<NodeLink radio={m.radio_id} node={m.from_id} name={m.from_name} /> · {/if}{clock(m.t)}
-            {#if m.direction === 'rx' && m.hops != null} · {m.hops === 0 ? 'direct' : m.hops + ' hop' + (m.hops > 1 ? 's' : '')}{/if}
-            {#if m.via === 'mqtt'} · MQTT{/if}{#if m.relay} · bridged{/if}
+            {#if m.direction === 'rx' && m.hops != null} · <span>{m.hops === 0 ? 'direct' : m.hops === 1 ? '1 hop' : `${m.hops} hops`}</span>{/if}
+            {#if m.via === 'mqtt'} · MQTT{/if}{#if m.relay} · <span>bridged</span>{/if}
           </div>
           <div class="bubble" class:failed={m.ack?.startsWith('failed')}>
             {#if m.reply_to}<div class="quote small">{#if quoted(m)}{#if quoted(m).direction === 'tx'}You{:else}<NodeLink radio={m.radio_id} node={quoted(m).from_id} name={quoted(m).from_name} />{/if}: <span translate="no">{quoted(m).text}</span>{:else}Earlier message{/if}</div>{/if}
@@ -144,9 +155,10 @@
         <p class="soft" style="text-align:center">No messages yet.</p>
       {/each}
     </div>
-    {#if replyTo}<div class="replying small row"><span class="grow ellipsis">Replying to: {replyTo.text}</span><button onclick={() => (replyTo = null)}>×</button></div>{/if}
+    {#if replyTo}<div class="replying small row"><span class="grow ellipsis">Replying to: <span translate="no">{replyTo.text}</span></span><button onclick={() => (replyTo = null)}>×</button></div>{/if}
     {#if mine.length}
-      <div class="sched small">{#each mine as r (r.id)}<div class="row"><span class="grow ellipsis">{r.enabled ? (r.every_s ? `Every ${Math.round(r.every_s / 60)} min, next ${clock(r.at)}` : `At ${clock(r.at)}`) : (r.last_result || 'Off')}: {r.text}</span>
+      <div class="sched small">{#if mine.length > 1}<div class="row"><span class="grow"></span><SortPick s={schedSort} /></div>{/if}
+        {#each schedSort.sort(mine) as r (r.id)}<div class="row"><span class="grow ellipsis"><span>{schedWhen(r)}</span>: <span translate="no">{r.text}</span></span>
         {#if canSend}<button class="small" onclick={() => attempt(() => api('/api/scheduled/' + r.id, 'DELETE'))}>×</button>{/if}</div>{/each}</div>
     {/if}
     {#if canSend && quick.length}
@@ -166,6 +178,7 @@
       {/each}{/if}
       <span class="small" class:bad={used > limit} class:soft={used <= limit}>{used}/{limit}</span>
       <button type="button" onclick={addCoords} disabled={!canSend} title="Add this server's coordinates to the message" aria-label="Add coordinates">📍</button>
+      {#if conv && !conv.peer && canSend && app.radios.find((r) => r.id === conv.radio)?.about?.extras?.includes('ptt_begin')}{#key conv.radio + '|' + conv.channel}<PttButton radio={conv.radio} channel={conv.channel ?? 0} />{/key}{/if}
       {#if conv && !conv.peer && app.upkeep?.mecp?.buttons !== false}<button type="button" onclick={() => { app.mecpFor = conv.radio + '|' + conv.channel; app.tab = 'incident' }} disabled={!canSend} title="Send an emergency report (MECP) on this channel" aria-label="Emergency report">🚨</button>{/if}
       <button type="button" onclick={() => (later = !later)} disabled={!canSend} title="Schedule, repeat, or save as a quick message">⏱</button>
       <button class="primary" disabled={!canSend || busy || !text.trim() || used > limit}>Send</button>

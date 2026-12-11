@@ -1,6 +1,8 @@
 <script lang="ts">
   import { app, attempt, radioColor, say, ago } from '../lib/state.svelte'
   import { api } from '../lib/api'
+  import { sorter } from '../lib/sorting.svelte'
+  import SortPick from './SortPick.svelte'
 
   const admin = $derived(app.me.role === 'admin')
   let protocol = $state(''), conn = $state(''), label = $state(''), busy = $state(false)
@@ -15,7 +17,7 @@
     switching = k.id
     const out = await attempt(() => api('/api/kinds/' + k.id, 'POST', { accept: !!k.accept }))
     switching = ''
-    if (out) { kindsList = out; say(k.name + ' is switched on.') }
+    if (out) { kindsList = out; say(`${k.name} is switched on.`) }
   }
   $effect(() => { if (!protocol && kinds.length) protocol = kinds[0][0] })
   const ICON: Record<string, string> = { meshtastic: '📡', meshcore: '🛰️', 'meshtastic-mqtt': '☁️', reticulum: '🕸️', meshcom: '📻', 'lora-sdr': '📶', aprs: '📍', sms: '📱', iridium: '🛰️', adsb: '✈️', ais: '🚢', demo: '🧪' }
@@ -123,7 +125,7 @@
       const made: any = await attempt(() => api('/api/radios', 'POST', { protocol, conn, label: label || undefined, options }))
       // it follows the home base, given to the service rounded to about 5 km
       if (made?.id) await attempt(() => api(`/api/radios/${made.id}/position`, 'POST', { mode: 'follow', blur_m: 5000 }))
-      if (made) { say('Added. It asks ' + svc.name + ' for the area around the home base.'); label = '' }
+      if (made) { say(`Added. It asks ${svc.name} for the area around the home base.`); label = '' }
       busy = false
       return
     }
@@ -163,6 +165,41 @@
   const words: Record<string, string> = { connected: 'Connected', connecting: 'Connecting…', disconnected: 'Disconnected', error: 'Error' }
   // linked to the radio program, but nothing heard for an hour or ever: the link is up, the radio may not be
   const silent = (r: any) => r.protocol !== 'demo' && (!r.last_heard || Date.now() / 1000 - r.last_heard > 3600)
+  // every list here sorts by any of what it shows; the radios first in the order they were added
+  const radioSort = sorter<any>('radios-list', {
+    added: { label: 'Added', get: (r) => app.radios.indexOf(r), kind: 'time' },
+    name: { label: 'Name', get: (r) => r.label },
+    type: { label: 'Type', get: (r) => r.about?.title || r.protocol },
+    id: { label: 'ID', get: (r) => r.id },
+    state: { label: 'State', get: (r) => (r.status?.state === 'connected' && silent(r) ? 'Linked, silent' : words[r.status?.state] || null) },
+    how: { label: 'Connected by', get: (r) => r.link?.how },
+    me: { label: 'Own name', get: (r) => r.status?.me?.name },
+    nodes: { label: 'Nodes known', get: (r) => (app.nodes[r.id] || []).length, kind: 'number' },
+    up: { label: 'Link up since', get: (r) => r.status?.connected_at, kind: 'time' },
+    heard: { label: 'Last heard', get: (r) => (r.protocol === 'demo' ? null : r.last_heard), kind: 'time' },
+    restarts: { label: 'Driver restarts', get: (r) => r.restarts || 0, kind: 'number' },
+    channels: { label: 'Channels', get: (r) => r.channels.length, kind: 'number' },
+  }, 'added', 'asc')
+  const stickSort = sorter<any>('radios-transceivers', {
+    name: { label: 'Name', get: (s) => s.product || 'Transceiver' },
+    serial: { label: 'Serial number', get: (s) => s.serial },
+    protocol: { label: 'Protocol', get: (s) => s.protocol },
+  }, 'name')
+  const bleSort = sorter<any>('radios-bluetooth', {
+    rssi: { label: 'Signal', get: (d) => d.rssi, kind: 'number' },
+    name: { label: 'Name', get: (d) => d.name || d.address },
+    type: { label: 'Type', get: (d) => app.config.protocols[d.protocol] || d.protocol },
+    paired: { label: 'Paired', get: (d) => !!d.paired, kind: 'flag' },
+    used: { label: 'Added as', get: (d) => d.used_by },
+  }, 'rssi', 'desc')
+  const pairedSort = sorter<any>('radios-paired', {
+    name: { label: 'Name', get: (d) => d.name || d.address },
+  }, 'name')
+  const pairedOnly = $derived((blue?.devices || []).filter((d: any) => d.paired && !d.used_by))
+  // a source's name with what it needs, each a whole phrase for translation
+  const svcTitle = (x: any) => (x.key === 'optional' ? (x.personal_only ? `${x.name}: no key needed, personal use` : `${x.name}: no key needed`)
+    : x.key === 'required' ? (x.personal_only ? `${x.name}: key needed, personal use` : `${x.name}: key needed`)
+    : x.personal_only ? `${x.name}, personal use` : x.name)
   async function remove(r: any) {
     // the demo network holds only simulated data, so it goes in one click
     if (r.protocol === 'demo' || confirm(`Remove ${r.label} and all data stored for it (nodes, messages, positions)? The radio itself is not changed.`))
@@ -171,8 +208,9 @@
 </script>
 
 <div class="page">
-  <h2>Radios</h2>
-  {#each app.radios as r (r.id)}
+  <div class="row"><h2 class="grow" style="margin:0">Radios</h2>{#if app.radios.length > 1}<SortPick s={radioSort} />{/if}</div>
+  {#each radioSort.sort(app.radios) as r (r.id)}
+    {@const known = (app.nodes[r.id] || []).length}
     <div class="card radio" style="border-left: 6px solid {radioColor(r.id)}">
       <div class="row">
         <strong class="grow">{r.label} <span class="soft small">· {r.about?.title || r.protocol} · {r.id}</span></strong>
@@ -180,8 +218,7 @@
       </div>
       {#if r.status?.error}<div class="bad small">{r.status.error}</div>{/if}
       <div class="small soft">
-        {#if r.status?.me?.name}This radio is “{r.status.me.name}”. {/if}
-        {(app.nodes[r.id] || []).length} nodes known{#if r.status?.connected_at}, link up since {ago(r.status.connected_at)}{/if}{#if r.status?.state === 'connected' && r.protocol !== 'demo'}, <span class:warn={silent(r)}>{r.last_heard ? 'last heard something ' + ago(r.last_heard) : 'nothing heard on it yet'}</span>{/if}{#if r.restarts}, driver restarted {r.restarts} time{r.restarts > 1 ? 's' : ''}{/if}.
+        {#if r.status?.me?.name}<span>{`This radio is “${r.status.me.name}”.`}</span> {/if}<span>{known === 1 ? '1 node known' : `${known} nodes known`}</span>{#if r.status?.connected_at}, <span>{`link up since ${ago(r.status.connected_at)}`}</span>{/if}{#if r.status?.state === 'connected' && r.protocol !== 'demo'}, <span class:warn={silent(r)}>{r.last_heard ? `last heard something ${ago(r.last_heard)}` : 'nothing heard on it yet'}</span>{/if}{#if r.restarts}, <span>{r.restarts === 1 ? 'driver restarted 1 time' : `driver restarted ${r.restarts} times`}</span>{/if}.
       </div>
       {#if r.channels.length}
         <div class="small chans">
@@ -215,7 +252,7 @@
         <div class="partbox"><strong>{needs.name} is not switched on yet.</strong>
           <p class="small">Only the kinds of radio you use are switched on, so the others cost no memory or processor time. Switching one on takes effect at once.{#if needs.note} {needs.note}{/if}</p>
           {#if needs.accept}<p class="small">{needs.accept}</p>{/if}
-          {#if admin}<button type="button" class="primary" disabled={!!switching} onclick={() => switchOn(needs)}>{needs.accept ? 'Accept and switch on ' + needs.name : 'Switch on ' + needs.name}</button>
+          {#if admin}<button type="button" class="primary" disabled={!!switching} onclick={() => switchOn(needs)}>{needs.accept ? `Accept and switch on ${needs.name}` : `Switch on ${needs.name}`}</button>
           {:else}<p class="small soft">An administrator can switch it on.</p>{/if}</div>
       {/if}
 
@@ -235,7 +272,7 @@
             <div style="width:8em"><label for="ap">Port</label><input id="ap" bind:value={tcpPort} inputmode="numeric" placeholder={String(DEFAULT_PORT[protocol])} /></div></div>
         {:else}
           <div class="row"><select bind:value={bleAddr} aria-label="Bluetooth radio"><option value="">{scanning ? 'Scanning…' : found?.length ? 'Select a radio…' : 'No radios found'}</option>
-            {#each (found || []).filter((d) => d.protocol === protocol) as d}<option value={d.address}>{d.name || d.address} ({d.rssi} dBm{d.paired ? ', paired' : ', not paired'})</option>{/each}</select>
+            {#each (found || []).filter((d) => d.protocol === protocol) as d}<option value={d.address}>{d.paired ? `${d.name || d.address} (${d.rssi} dBm, paired)` : `${d.name || d.address} (${d.rssi} dBm, not paired)`}</option>{/each}</select>
             <button type="button" onclick={scan} disabled={scanning}>{scanning ? 'Scanning…' : 'Scan'}</button></div>
           <p class="small soft">A radio must be paired before it can be added. Pair it under Bluetooth below.</p>
         {/if}
@@ -257,7 +294,7 @@
           <div style="width:8em"><label for="gp">Port</label><input id="gp" bind:value={tcpPort} inputmode="numeric" placeholder={gw.kind === 'is' ? '14580' : '8001'} /></div></div>
         {#if gw.kind === 'is'}
           <label for="gf">What to receive (the server's filter)</label><input id="gf" bind:value={gw.filter} placeholder="r/LATITUDE/LONGITUDE/KILOMETERS, or p/CALLSIGN-PREFIX" translate="no" />
-          <p class="small soft">The internet service sends only what a filter asks for. <code>r/46.5/7.9/100</code> is everything within 100 km of that point; <code>p/HB9</code> is stations whose call sign starts with HB9. The filter is sent to the APRS server, so an area filter tells that server which area you are interested in. Without a filter only messages addressed to your call sign arrive.</p>
+          <p class="small soft">The internet service sends only what a filter asks for. r/46.5/7.9/100 is everything within 100 km of that point; p/HB9 is stations whose call sign starts with HB9. The filter is sent to the APRS server, so an area filter tells that server which area you are interested in. Without a filter only messages addressed to your call sign arrive.</p>
         {:else}<p class="small soft">Direwolf and most hardware modems offer KISS over TCP on port 8001. MeshFu shows everything the radio hears.</p>{/if}
         <span class="lbl">3. Your call sign (optional)</span>
         <div class="row"><div class="grow"><label for="gc">Call sign</label><input id="gc" bind:value={gw.call} placeholder="Leave empty to listen only" translate="no" /></div>
@@ -282,11 +319,11 @@
           <button type="button" onclick={hardware}>Refresh</button></div>
         <label for="gk">Check the satellite mailbox by itself</label>
         <select id="gk" bind:value={gw.checkMin} style="width:auto"><option value="0">Never: only when I press the button, or when the network rings</option><option value="60">Every hour</option><option value="360">Every 6 hours</option><option value="1440">Once a day</option></select>
-        <p class="small soft"><strong>Carrier data rates apply: every exchange with the satellite uses one credit of the account</strong>, whether it sends, receives or finds the mailbox empty. A session that finds no satellite costs nothing. Texts are up to 120 plain characters and go to the service's gateway, which passes them on as the account is set up.</p>
+        <p class="small soft"><strong>Carrier data rates apply: every exchange with the satellite uses one credit of the account, whether it sends, receives or finds the mailbox empty.</strong> A session that finds no satellite costs nothing. Texts are up to 120 plain characters and go to the service's gateway, which passes them on as the account is set up.</p>
       {:else if protocol === 'meshcom'}
         <span class="lbl">2. Source</span>
         <label for="ap">UDP port to listen on</label><input id="ap" bind:value={tcpPort} inputmode="numeric" placeholder="1799" style="max-width:10em" />
-        <p class="small soft">On the MeshCom node, turn on its UDP output and point it at this server: <code>--extudp on</code> and <code>--extudpip</code> followed by this server's address.</p>
+        <p class="small soft">On the MeshCom node, turn on its UDP output and point it at this server with these two commands, the second followed by this server's address: <code>--extudp on</code> <code>--extudpip</code></p>
         <span class="lbl">3. Your call sign (optional)</span>
         <div class="row"><div class="grow"><label for="mcc">Amateur call sign</label><input id="mcc" bind:value={gw.call} placeholder="Leave empty to listen only" translate="no" /></div>
           <div style="width:14em"><label for="mcn">Node's address</label><input id="mcn" bind:value={gw.node} placeholder="learned from the node" translate="no" /></div></div>
@@ -298,7 +335,7 @@
       {:else if protocol === 'adsb' || protocol === 'ais'}
         <span class="lbl">2. Source</span>
         <select bind:value={feed} aria-label="Source">{#each FEEDS[protocol] as [id, title]}<option value={id}>{title}</option>{/each}
-          {#if svcs.length}<optgroup label="Online services (over the internet)">{#each svcs as x (x.id)}<option value={'svc:' + x.id}>{x.name}{x.key === 'optional' ? ': no key needed' : x.key === 'required' ? ': key needed' : ''}{x.personal_only ? ', personal use' : ''}</option>{/each}</optgroup>{/if}</select>
+          {#if svcs.length}<optgroup label="Online services (over the internet)">{#each svcs as x (x.id)}<option value={'svc:' + x.id}>{svcTitle(x)}</option>{/each}</optgroup>{/if}</select>
         {#if svc}
           {#if svc.key !== 'none'}
             <label for="sk">{svc.key === 'required' ? 'Key' : 'Key (optional)'}</label><input id="sk" type="password" bind:value={online.key} autocomplete="off" placeholder={svc.key === 'required' ? '' : 'Leave empty to use it without a key'} />
@@ -309,7 +346,7 @@
             <div class="grow"><label for="se">Ask every</label><select id="se" bind:value={online.every}>{#each everyChoices as [v, w] (v)}<option value={v}>{w}</option>{/each}</select></div>
             <div class="grow"><label for="sr">Area around the home base</label><select id="sr" bind:value={online.radius}>{#each radiusChoices as r (r)}<option value={r}>{r} km</option>{/each}</select></div>
           </div>
-          <p class="small soft">{svcTier?.name}. MeshFu never asks more often, or for a larger area, than this allows{svcTier?.max_area_sq_deg ? ' (a larger area is narrowed to fit)' : ''}. {svc.credit}</p>
+          <p class="small soft"><span>{svcTier?.name}.</span> <span>{svcTier?.max_area_sq_deg ? 'MeshFu never asks more often, or for a larger area, than this allows (a larger area is narrowed to fit).' : 'MeshFu never asks more often, or for a larger area, than this allows.'}</span> <span>{svc.credit}</span></p>
           <p class="small soft">The area around the home base, rounded to about 5 km, is sent to {svc.name}; the source follows the home base when it moves. Like everything online, it stops while MeshFu is dark.{#if svc.terms} <a href={svc.terms} target="_blank" rel="noopener">Its terms</a>.{/if}</p>
           {#if !app.location?.fix}<p class="small bad">The home base has no position yet. Set it under Settings, Location, first.</p>{/if}
         {:else}
@@ -318,7 +355,7 @@
           <div class="row"><div class="grow"><label for="ah">Address</label><input id="ah" bind:value={host} placeholder="192.168.1.60" /></div>
             <div style="width:8em"><label for="ap">Port</label><input id="ap" bind:value={tcpPort} inputmode="numeric" placeholder={feed === 'sbs' ? '30003' : '10110'} /></div></div>
         {:else if feed === 'udp'}<label for="ap">Port to listen on</label><input id="ap" bind:value={tcpPort} inputmode="numeric" placeholder="10110" style="max-width:10em" />{/if}
-        <p class="small soft">MeshFu reads what the decoder already produces; the receiver (an RTL-SDR, for example) belongs to the decoder. {protocol === 'adsb' ? 'Aircraft' : 'Ships'} appear on the map as their own radio, which can be hidden like any other. Sightings older than a day are removed.</p>
+        <p class="small soft">MeshFu reads what the decoder already produces; the receiver (an RTL-SDR, for example) belongs to the decoder. <span>{protocol === 'adsb' ? 'Aircraft appear on the map as their own radio, which can be hidden like any other.' : 'Ships appear on the map as their own radio, which can be hidden like any other.'}</span> Sightings older than a day are removed.</p>
         {/if}
       {:else if protocol === 'reticulum'}
         <span class="lbl">2. Where the Reticulum node runs</span>
@@ -351,8 +388,8 @@
         {#if broker === 'public'}<p class="small soft">The public server's well-known sign-in is filled in. It restricts what can be published, and anyone can read what is sent there.</p>{/if}
         <span class="lbl">3. Topic</span>
         <div class="row"><div class="grow"><label for="mg">Region</label><select id="mg" bind:value={mq.region}>{#each REGIONS as r}<option value={r}>{r}</option>{/each}</select></div>
-          <div class="grow"><label for="ms">Sub-topic (optional, for example a state or city code)</label><input id="ms" bind:value={mq.sub} placeholder="none" /></div></div>
-        <p class="small soft">Reads <code>msh/{mq.region}{mq.sub.trim() ? '/' + mq.sub.trim() : ''}/…</code></p>
+          <div class="grow"><label for="ms">Sub-topic (optional, for example a state, province or city code)</label><input id="ms" bind:value={mq.sub} placeholder="none" /></div></div>
+        <p class="small soft">Reads this topic: <code>msh/{mq.region}{mq.sub.trim() ? '/' + mq.sub.trim() : ''}/…</code></p>
         <span class="lbl">4. Channels</span>
         <div class="choices">{#each PRESETS as n}<label class="tick"><input type="checkbox" bind:checked={mqChan[n]} /> {n}</label>{/each}</div>
         <label for="mx">Other open channels (names, separated by commas)</label><input id="mx" bind:value={mq.other} placeholder="none" />
@@ -373,10 +410,10 @@
 
     {#if sticks?.enabled}
       <div class="card">
-        <h3>USB transceivers</h3>
+        <div class="row"><h3 class="grow" style="margin:0">USB transceivers</h3>{#if sticks.sticks.length > 1}<SortPick s={stickSort} />{/if}</div>
         <p class="small soft">A bare USB LoRa transceiver runs whichever protocol is selected here, one at a time.</p>
-        {#each sticks.sticks as s (s.serial)}
-          <div class="row" style="flex-wrap:wrap"><strong>{s.product || 'Transceiver'}</strong><span class="small soft">{s.serial}{s.protocol ? ' · currently ' + s.protocol : ' · not configured'}</span><span class="grow"></span>
+        {#each stickSort.sort(sticks.sticks) as s (s.serial)}
+          <div class="row" style="flex-wrap:wrap"><strong>{s.product || 'Transceiver'}</strong><span class="small soft"><span>{s.serial}</span> · <span>{s.protocol ? `currently ${s.protocol}` : 'not configured'}</span></span><span class="grow"></span>
             {#each sticks.protocols as p}<button disabled={busy || s.protocol === p} onclick={() => stick(s.serial, p)}>{s.protocol === p ? '✓ ' : ''}{app.config.protocols[p] || p}</button>{/each}</div>
         {:else}<p class="small soft">None connected.</p>{/each}
       </div>
@@ -389,10 +426,11 @@
       {:else}
         <p class="small soft">The server's own Bluetooth adapter connects to the radios, so they must be within range of the server. Disconnect the phone app from a radio first.</p>
         <div class="row"><button onclick={scan} disabled={scanning}>{scanning ? 'Scanning…' : 'Scan for nearby radios'}</button>
-          {#if !blue.powered}<button onclick={async () => { await attempt(() => api('/api/bluetooth/power', 'POST', { on: true })); hardware() }}>Turn on adapter</button>{/if}</div>
+          {#if !blue.powered}<button onclick={async () => { await attempt(() => api('/api/bluetooth/power', 'POST', { on: true })); hardware() }}>Turn on adapter</button>{/if}
+          {#if found && found.length > 1}<span class="grow"></span><SortPick s={bleSort} />{/if}</div>
         {#if found}
-          {#each found as d (d.address)}
-            <div class="row small" style="flex-wrap:wrap; margin-top:0.4em"><strong>{d.name || d.address}</strong><span class="soft">{app.config.protocols[d.protocol] || d.protocol} · {d.rssi} dBm{d.paired ? ' · paired' : ''}{d.used_by ? ' · added as ' + d.used_by : ''}</span><span class="grow"></span>
+          {#each bleSort.sort(found) as d (d.address)}
+            <div class="row small" style="flex-wrap:wrap; margin-top:0.4em"><strong>{d.name || d.address}</strong><span class="soft"><span>{app.config.protocols[d.protocol] || d.protocol}</span> · <span>{d.rssi} dBm</span>{#if d.paired} · <span>paired</span>{/if}{#if d.used_by} · <span>{`added as ${d.used_by}`}</span>{/if}</span><span class="grow"></span>
               {#if !d.used_by}
                 {#if !d.paired}<button onclick={() => pair(d.address)}>Pair (enter PIN)</button><button onclick={() => pair(d.address, '123456')}>Pair with PIN 123456</button>{/if}
                 <button class="primary" onclick={() => addBle(d)}>Add</button>
@@ -400,16 +438,17 @@
           {:else}<p class="small soft">No mesh radios found in range.</p>{/each}
         {/if}
         {#if app.pairing && app.pairing.state && !['done', 'failed', 'idle'].includes(app.pairing.state)}
+          {@const who = app.pairing.name || app.pairing.address}
           <div class="card small" style="margin-top:0.5em">
-            Pairing {app.pairing.name || app.pairing.address}:
-            {#if app.pairing.state === 'number'}the radio is showing a PIN. <input bind:value={number} inputmode="numeric" placeholder="PIN shown on the radio" style="width:10em" /> <button onclick={() => answer({ number })}>Send</button>
-            {:else if app.pairing.state === 'confirm'}does the radio show <strong>{app.pairing.number}</strong>? <button onclick={() => answer({ confirm: true })}>Yes</button> <button onclick={() => answer({ confirm: false })}>No</button>
-            {:else if app.pairing.state === 'show'}enter <strong>{app.pairing.number}</strong> on the radio.
-            {:else}{app.pairing.state}…{/if}
+            {#if app.pairing.state === 'number'}<span>{`Pairing ${who}: the radio is showing a PIN.`}</span> <input bind:value={number} inputmode="numeric" placeholder="PIN shown on the radio" style="width:10em" /> <button onclick={() => answer({ number })}>Send</button>
+            {:else if app.pairing.state === 'confirm'}<span>{`Pairing ${who}: does the radio show this PIN?`}</span> <strong>{app.pairing.number}</strong> <button onclick={() => answer({ confirm: true })}>Yes</button> <button onclick={() => answer({ confirm: false })}>No</button>
+            {:else if app.pairing.state === 'show'}<span>{`Pairing ${who}: enter this PIN on the radio.`}</span> <strong>{app.pairing.number}</strong>
+            {:else}<span>{`Pairing ${who}: ${app.pairing.state}…`}</span>{/if}
             <button onclick={() => attempt(() => api('/api/bluetooth/pair', 'DELETE'))}>Cancel</button>
           </div>
         {:else if app.pairing?.state === 'failed'}<p class="small bad">Pairing failed: {app.pairing.error}</p>{/if}
-        {#each (blue.devices || []).filter((d: any) => d.paired && !d.used_by) as d (d.address)}
+        {#if pairedOnly.length > 1}<div class="row small" style="margin-top:0.4em"><span class="grow"></span><SortPick s={pairedSort} /></div>{/if}
+        {#each pairedSort.sort(pairedOnly) as d (d.address)}
           <div class="row small" style="margin-top:0.3em"><span class="grow">{d.name || d.address} · paired with the server, not added as a radio</span><button onclick={async () => { await attempt(() => api('/api/bluetooth/devices/' + d.address, 'DELETE')); hardware() }}>Unpair</button></div>
         {/each}
       {/if}

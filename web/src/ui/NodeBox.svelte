@@ -4,13 +4,21 @@
   import { api } from '../lib/api'
   import IconPicker from './IconPicker.svelte'
   import RemoteAdmin from './RemoteAdmin.svelte'
+  import { sorter } from '../lib/sorting.svelte'
+  import SortPick from './SortPick.svelte'
 
   const box = $derived(app.nodeBox!)
   const n = $derived(findNode(box.radio, box.node))
   const radio = $derived(app.radios.find((r) => r.id === box.radio))
   const mine = $derived(app.my[box.radio]?.id === box.node)
   const can = $derived(app.me.role !== 'viewer')
-  const answers = $derived(app.answers.filter((a) => a.radio_id === box.radio && a.node_id === box.node).slice(0, 8))
+  // a node's responses sort by time or by what they say (sorted first, then the first 8 shown)
+  const answerText = (a: any) => (a.rows && a.tool !== 'telemetry' ? a.rows.map((r: any) => `${r.label}: ${r.value}`).join(' ') : a.hops ? a.hops.map((h: any) => nodeName(box.radio, h.id)).join(' → ') : a.text)
+  const answerSort = sorter<any>('node-responses', {
+    t: { label: 'Time', get: (a) => a.t, kind: 'time' },
+    result: { label: 'Result', get: answerText },
+  }, 't')
+  const answers = $derived(answerSort.sort(app.answers.filter((a) => a.radio_id === box.radio && a.node_id === box.node)).slice(0, 8))
   let nickname = $state(''), notes = $state(''), color = $state(''), pin = $state(''), loaded = ''
   $effect(() => {
     if (n && loaded !== box.radio + box.node) {
@@ -98,7 +106,7 @@
           <tr><th>ID</th><td class="id">{n.node_id}</td></tr>
           {#if n.long_name}<tr><th>Reported name</th><td>{n.long_name}{n.short_name ? ` (${n.short_name})` : ''}</td></tr>{/if}
           {#if n.hw || n.role}<tr><th>Type</th><td>{[n.hw, n.role].filter(Boolean).join(' · ')}</td></tr>{/if}
-          <tr><th>Heard</th><td>{ago(n.last_heard)}{n.hops != null ? (n.hops === 0 ? ', direct' : `, ${n.hops} hop${n.hops > 1 ? 's' : ''} away`) : ''}{n.via === 'mqtt' ? ', via MQTT' : ''}</td></tr>
+          <tr><th>Heard</th><td>{[ago(n.last_heard), n.hops == null ? '' : n.hops === 0 ? 'direct' : n.hops === 1 ? '1 hop away' : `${n.hops} hops away`, n.via === 'mqtt' ? 'via MQTT' : ''].filter(Boolean).join(', ')}</td></tr>
           {#if n.snr != null}<tr><th>Signal</th><td>SNR {n.snr} dB{n.rssi != null ? `, RSSI ${n.rssi} dBm` : ''}</td></tr>{/if}
           {#if batteryKnown(n.battery)}<tr><th>Battery</th><td class:bad={batteryLow(n.battery)}>{batteryText(n.battery)}{n.voltage ? `, ${n.voltage.toFixed(2)} V` : ''}</td></tr>{/if}
           <tr><th>Position</th><td>{n.lat != null ? `${n.lat.toFixed(5)}, ${n.lon.toFixed(5)} (${ago(n.pos_time)}${n.precision != null && n.precision < 32 ? ', approximate' : ''})` : 'Not reported'}</td></tr>
@@ -147,7 +155,7 @@
         <details><summary>Manage this node remotely via {radio?.label}</summary><RemoteAdmin radio={box.radio} node={box.node} /></details>
       {/if}
       {#if answers.length}
-        <h3>Responses</h3>
+        <div class="row" style="margin-bottom:0.5em"><h3 class="grow" style="margin:0">Responses</h3><SortPick s={answerSort} /></div>
         {#each answers as a}
           <div class="small" class:bad={!a.ok}><span class="soft">{clock(a.t || Date.now() / 1000)}</span>
             {#if a.rows && a.tool !== 'telemetry'}{#each a.rows as r}<span class="kv">{r.label}: {r.value}</span>{/each}{:else if a.hops}{a.hops.map((h: any) => nodeName(box.radio, h.id) + (h.snr != null ? ` (${h.snr} dB)` : '')).join(' → ')}{:else}{a.text}{/if}</div>
@@ -174,7 +182,11 @@
           <IconPicker icon={n.icon || ''} picture={n.picture || ''} canEdit={true} uploadTo={path + '/picture'}
             onIcon={(i) => attempt(() => api(path, 'PATCH', { icon: i || null }))} onPicture={(name) => { if (name === null) attempt(() => api(path + '/picture', 'DELETE')) }} />
           <label for="nb-o">Notes</label><textarea id="nb-o" bind:value={notes} rows="2"></textarea>
-          <label for="nb-p">Corrected position (latitude, longitude). Leave empty to use the position the node reports.</label><input id="nb-p" bind:value={pin} placeholder="46.5, 7.9" />
+          <label for="nb-p">Corrected location (latitude, longitude). Leave empty to use the location the node reports.</label>
+          <div class="row"><input id="nb-p" bind:value={pin} placeholder="46.5, 7.9" class="grow" />
+            <button type="button" onclick={() => { app.placing = { radio: box.radio, node: box.node, name: nodeName(box.radio, box.node) }; app.nodeBox = null; app.tab = 'map' }} title="Close this box and click the map where the node really is">Pick on the map</button>
+            {#if app.location?.fix}<button type="button" onclick={() => (pin = `${(+app.location.fix.lat).toFixed(6)}, ${(+app.location.fix.lon).toFixed(6)}`)} title="This server's position: for a node kept beside it">This server's position</button>{/if}
+            {#if n.pin_lat != null}<button type="button" onclick={async () => { pin = ''; if (await attempt(() => api(path, 'PATCH', { pin: null }))) say('Back to the location the node reports.') }}>Use reported location</button>{/if}</div>
           <div class="row" style="margin-top:0.7em">
             {#if groups().personal.on}<label class="row" style="margin:0"><input type="checkbox" checked={!!n.owned} onchange={(e) => attempt(() => api(path, 'PATCH', { owned: e.currentTarget.checked ? 1 : 0 }))} style="width:auto" /> {groups().personal.name}</label>{/if}
             {#if groups().team.on}<label class="row" style="margin:0"><input type="checkbox" checked={!!n.team} onchange={(e) => attempt(() => api(path, 'PATCH', { team: e.currentTarget.checked ? 1 : 0 }))} style="width:auto" /> {groups().team.name}</label>{/if}

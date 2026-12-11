@@ -20,7 +20,7 @@
     me: () => ({ name: app.me.name, role: app.me.role }),
     theme: () => ({ mode: look.theme, vars: themeVars() }),
     say: (text: string) => say(String(text).slice(0, 200)),
-    granted: () => info?.mine || [],
+    granted: () => (pluginRunning(id)?.info || info)?.mine || [],          // what it may do now: kept current by refreshPagePlugins
   })
 
   function onMessage(e: MessageEvent) {

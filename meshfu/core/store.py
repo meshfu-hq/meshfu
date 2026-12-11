@@ -145,6 +145,19 @@ CREATE TABLE plugin_versions (plugin TEXT PRIMARY KEY, version TEXT, digest TEXT
 DROP TABLE plugin_versions; DROP TABLE app_keys; DROP TABLE plugin_choices; DROP TABLE plugin_grants;
 """),       # interface version 2: what each plugin was granted, operators' own choices, app keys, versions and updates
     ("ALTER TABLE radios ADD COLUMN bar TEXT;", "ALTER TABLE radios DROP COLUMN bar;"),         # the second words on the top bar: kind, channel, none or own text
+    ("""
+ALTER TABLE people ADD COLUMN phones TEXT;
+ALTER TABLE people ADD COLUMN emails TEXT;
+ALTER TABLE people ADD COLUMN calls TEXT;
+ALTER TABLE people ADD COLUMN lxmf TEXT;
+ALTER TABLE people ADD COLUMN pending TEXT;
+""", """
+ALTER TABLE people DROP COLUMN pending;
+ALTER TABLE people DROP COLUMN lxmf;
+ALTER TABLE people DROP COLUMN calls;
+ALTER TABLE people DROP COLUMN emails;
+ALTER TABLE people DROP COLUMN phones;
+"""),       # a contact's phones [{number, label}], emails, call signs, Reticulum addresses, and node ids not heard here yet [{protocol, node_id}]
 ]
 
 NODE_HEARD = ("long_name", "short_name", "hw", "role", "public_key", "battery", "voltage", "snr", "rssi", "hops", "via")
@@ -537,6 +550,17 @@ class Store:
         rows = self._all("SELECT node_id, lat, lon, alt, t, precision FROM positions WHERE radio_id=? AND channel=? ORDER BY t", (radio_id, channel))
         return {r.pop("node_id"): r for r in rows}
 
+    def node_channel_positions(self, radio_id, node_id):
+        """A node's latest position on each channel it gave one (and from the radio's own list or an advert, as
+        channel None), newest first: [{channel, lat, lon, alt, t, precision, source}]. Shows what each channel was
+        actually told, at the precision it was told."""
+        rows = self._all("SELECT channel, lat, lon, alt, t, precision, source FROM positions WHERE radio_id=? AND node_id=? ORDER BY t",
+                         (radio_id, node_id))
+        latest = {}
+        for r in rows:
+            latest[(r["channel"], r["source"] if r["channel"] is None else None)] = r
+        return sorted(latest.values(), key=lambda r: -(r["t"] or 0))
+
     def shift_channels(self, radio_id, removed):
         """A removed Meshtastic slot: its messages go, and what was stored for the higher slots moves down with them."""
         with self.tx() as db:
@@ -554,17 +578,39 @@ class Store:
             args.append(time.time() - float(days) * 86400)
         return self._all(sql + " ORDER BY id", args)
 
-    # ---- people (one person, nodes on several radios)
+    # ---- people (one person, nodes on several radios; contact details in services/contacts.py)
+    PERSON_LISTS = ("phones", "emails", "calls", "lxmf", "pending")
+
     def people(self):
+        self.link_pending()
         out = self._all("SELECT * FROM people ORDER BY name")
         for p in out:
             p["prefer"] = json.loads(p["prefer"]) if p.get("prefer") else None
-            p["nodes"] = [{"radio": r["radio_id"], "node_id": r["node_id"]} for r in self._all("SELECT radio_id, node_id FROM nodes WHERE person_id=?", (p["id"],))]
+            for k in self.PERSON_LISTS:
+                p[k] = json.loads(p[k]) if p.get(k) else []
+            p["nodes"] = [{"radio": r["radio_id"], "node_id": r["node_id"], "protocol": r["protocol"]} for r in self._all(
+                "SELECT n.radio_id, n.node_id, r.protocol FROM nodes n LEFT JOIN radios r ON r.id=n.radio_id WHERE n.person_id=?", (p["id"],))]
         return out
 
-    def add_person(self, name, nodes=()):
+    def link_pending(self):
+        """Nodes named for a contact (in an imported file) that were not heard here then: linked once such a node is
+        known, on a radio of that kind, and not already someone else's."""
+        for p in self._all("SELECT id, pending FROM people WHERE pending IS NOT NULL AND pending != '[]'"):
+            left = []
+            for ref in json.loads(p["pending"] or "[]"):
+                row = self._one("SELECT n.radio_id, n.node_id, n.person_id FROM nodes n JOIN radios r ON r.id=n.radio_id "
+                                "WHERE r.protocol=? AND lower(n.node_id)=lower(?) ORDER BY n.last_heard DESC", (ref.get("protocol"), ref.get("node_id")))
+                if row and row["person_id"] in (None, p["id"]):
+                    self._run("UPDATE nodes SET person_id=? WHERE radio_id=? AND node_id=?", (p["id"], row["radio_id"], row["node_id"]))
+                else:
+                    left.append(ref)
+            self._run("UPDATE people SET pending=? WHERE id=?", (json.dumps(left) if left else None, p["id"]))
+
+    def add_person(self, name, nodes=(), **details):
         pid = self._run("INSERT INTO people (name, created) VALUES (?,?)", (name, time.time())).lastrowid
         self.link_person(pid, add=nodes)
+        if details:
+            self.edit_person(pid, **details)
         return pid
 
     def link_person(self, pid, add=(), remove=()):
@@ -579,12 +625,18 @@ class Store:
                          "FROM nodes n LEFT JOIN radios r ON r.id=n.radio_id WHERE n.person_id=?", (pid,))
 
     def person(self, pid):
-        return self._one("SELECT * FROM people WHERE id=?", (pid,))
+        p = self._one("SELECT * FROM people WHERE id=?", (pid,))
+        if p:
+            for k in self.PERSON_LISTS:
+                p[k] = json.loads(p[k]) if p.get(k) else []
+        return p
 
     def edit_person(self, pid, **fields):
         for k, v in fields.items():
-            if k not in ("name", "color", "notes", "prefer"):
+            if k not in ("name", "color", "notes", "prefer") + self.PERSON_LISTS:
                 raise ValueError(k)
+            if k in self.PERSON_LISTS:
+                v = json.dumps(v) if v else None
             self._run("UPDATE people SET %s=? WHERE id=?" % k, (v, pid))
 
     def remove_person(self, pid):

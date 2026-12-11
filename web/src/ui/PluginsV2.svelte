@@ -8,7 +8,8 @@
   import OptionsForm from './OptionsForm.svelte'
   import { describe, TRUST, WARN_STANDARD, WARN_APPROVED, WARN_UNCHECKED, REMIND_UNCHECKED } from '../lib/scopes'
 
-  let { filter = '', show = 'all' }: { filter?: string; show?: string } = $props()
+  import { pluginOrder, sortDir } from '../lib/pluginsort'
+  let { filter = '', show = 'all', sort = 'name:asc', view = 'cards', onsort = () => {} }: { filter?: string; show?: string; sort?: string; view?: string; onsort?: (key: string) => void } = $props()
   const admin = $derived(app.me.role === 'admin')
   const operator = $derived(app.me.role === 'admin' || app.me.role === 'operator')
   let data = $state<any>({ plugins: [], problems: [], mode: 'standard', first_start: false, break_glass: null })
@@ -16,8 +17,10 @@
   let restart = $state(false), picker = $state<HTMLInputElement>(), busy = $state(false)
   let glass = $state({ open: false, confirm: '', reason: '' })
 
-  const list = $derived(data.plugins.filter((p: any) => (show === 'all' || (show === 'on') === !!p.enabled) &&
-    (!filter.trim() || (p.name + ' ' + p.about).toLowerCase().includes(filter.trim().toLowerCase()))))
+  const official = (p: any) => p.trust === 'official'
+  const shows = (p: any) => show === 'all' || (show === 'on' ? !!p.enabled : show === 'off' ? !p.enabled : show === 'official' ? official(p) : !official(p))
+  const list = $derived(data.plugins.filter((p: any) => shows(p) && (!filter.trim() || (p.name + ' ' + p.about).toLowerCase().includes(filter.trim().toLowerCase())))
+    .sort(pluginOrder(sort)))
   const reminders = $derived(admin ? data.plugins.filter((p: any) => p.enabled && p.status?.state === 'remind-unchecked') : [])
 
   let parts = $state<any[]>([])
@@ -59,14 +62,34 @@
   }
   onMount(reload)
 
-  function open(p: any) { adding = p; understood = p.trust === 'official'; picks = Object.fromEntries(p.optional.map((o: any) => [o.scope, false])) }
+  // one dialog for switching a plugin on and for changing what a plugin that is on may do (editing)
+  let editing = $state(false)
+  function open(p: any) { adding = p; editing = false; understood = p.trust === 'official'; picks = Object.fromEntries(p.optional.map((o: any) => [o.scope, false])) }
+  function openPerms(p: any) {
+    const allowed = new Set((p.grants || []).filter((g: any) => g.allowed && !g.required).map((g: any) => g.scope))
+    adding = p; editing = true; understood = true; picks = Object.fromEntries(p.optional.map((o: any) => [o.scope, allowed.has(o.scope)]))
+  }
   async function enable() {
-    const p = adding
-    const out = await attempt(() => api('/api/plugins/v2/' + p.id, 'PUT', { enabled: true, optional: Object.keys(picks).filter((k) => picks[k]) }))
-    if (out) { say(`${p.name} switched on.`); if (out.restart) restart = true }
+    const p = adding, chosen = Object.keys(picks).filter((k) => picks[k])
+    if (editing) {
+      if (await attempt(() => api(`/api/plugins/v2/${p.id}/permissions`, 'PUT', { optional: chosen }))) say(`${p.name}: permissions saved.`)
+    } else {
+      const out = await attempt(() => api('/api/plugins/v2/' + p.id, 'PUT', { enabled: true, optional: chosen }))
+      if (out) { say(`${p.name} switched on.`); if (out.restart) restart = true }
+    }
     adding = null
     await reload()
   }
+  const allowedOpt = (p: any, scope: string) => (p.grants || []).some((g: any) => g.scope === scope && g.allowed && !g.required)
+  // a plugin's page asked for its permissions (meshfu.open({ permissions: true })): open them here
+  $effect(() => {
+    const want = app.permsFor
+    if (!want || !admin) return
+    const p = data.plugins.find((x: any) => x.id === want)
+    if (!p) return
+    app.permsFor = ''
+    if (p.enabled) openPerms(p); else open(p)
+  })
   async function disable(p: any) {
     if (!confirm(`Switch "${p.name}" off? Its permissions are withdrawn and its key stops working.`)) return
     if (await attempt(() => api('/api/plugins/v2/' + p.id, 'PUT', { enabled: false }))) say(`${p.name} switched off.`)
@@ -165,19 +188,40 @@
 
 {#if list.length}
   <h3 class="group">Plugins <span class="small soft">({list.length})</span></h3>
+  {#if view === 'list'}
+    <div class="scroll"><table class="plist">
+      <thead><tr>
+        <th aria-sort={sortDir(sort, 'name') || 'none'}><button class="sorth" onclick={() => onsort('name')}>Name</button></th>
+        <th aria-sort={sortDir(sort, 'origin') || 'none'}><button class="sorth" onclick={() => onsort('origin')}>Origin</button></th>
+        <th aria-sort={sortDir(sort, 'state') || 'none'}><button class="sorth" onclick={() => onsort('state')}>State</button></th>
+        <th aria-sort={sortDir(sort, 'version') || 'none'}><button class="sorth" onclick={() => onsort('version')}>Version</button></th>
+        <th aria-sort={sortDir(sort, 'author') || 'none'}><button class="sorth" onclick={() => onsort('author')}>Author</button></th>
+        <th></th></tr></thead>
+      <tbody>{#each list as p (p.id)}
+        <tr class:off={!p.enabled}>
+          <td title={p.about}><span aria-hidden="true">{p.icon || '🧩'}</span> <strong>{p.name}</strong>{#if countdown(p.status) || p.reason}<div class="small bad">{countdown(p.status) || p.reason}</div>{/if}</td>
+          <td style="color:{TRUST[p.trust]?.color}" title={TRUST[p.trust]?.line}><span aria-hidden="true">{TRUST[p.trust]?.icon}</span> <span>{TRUST[p.trust]?.label || 'Origin unknown'}</span></td>
+          <td><span class="chip" style="background:{p.reason ? 'var(--bad)' : p.enabled ? 'var(--ok)' : 'var(--soft)'}">{p.reason ? 'Cannot run' : p.enabled ? 'On' : 'Off'}</span></td>
+          <td>{p.version}</td><td>{p.author}</td>
+          <td class="acts">{#if p.enabled && p.kind.includes('page')}<button onclick={() => (app.tab = 'plugin:' + p.id)}>Open</button>{/if}
+            {#if admin}{#if p.enabled}{#if p.optional.length}<button onclick={() => openPerms(p)}>Permissions…</button>{/if}<button onclick={() => disable(p)}>Switch off</button>
+              {:else}<button class="primary" onclick={() => open(p)} disabled={!!p.reason}>Switch on…</button>{/if}{/if}</td>
+        </tr>{/each}</tbody>
+    </table></div>
+  {:else}
   <div class="grid">
     {#each list as p (p.id)}
-      <div class="card plug" class:off={!p.enabled}>
+      <div class="card plug" class:off={!p.enabled} class:third={!official(p)} style="--origin:{TRUST[p.trust]?.color}">
         <div class="row"><span class="icon" aria-hidden="true">{p.icon || '🧩'}</span><strong class="grow ellipsis">{p.name}</strong>
-          <span class="chip" style="background:{TRUST[p.trust]?.color}">{TRUST[p.trust]?.label}</span>
           <span class="chip" style="background:{p.reason ? 'var(--bad)' : p.enabled ? 'var(--ok)' : 'var(--soft)'}">{p.reason ? 'Cannot run' : p.enabled ? 'On' : 'Off'}</span></div>
+        <p class="small origin"><span aria-hidden="true">{TRUST[p.trust]?.icon}</span> <span>{TRUST[p.trust]?.line || 'Origin unknown'}</span></p>
         <p class="small about">{p.about || 'No description.'}</p>
         {#if countdown(p.status)}<p class="small bad">{countdown(p.status)}</p>{/if}
         {#if p.reason}<p class="small bad">{p.reason}</p>{/if}
         <details class="small"><summary>Permissions</summary>
           <p><strong>Needs to work:</strong> {p.requires.length ? p.requires.map(describe).join('; ') : 'nothing'}.</p>
           {#if p.optional.length}<p><strong>Optional:</strong></p>
-            <ul>{#each p.optional as o}<li>{describe(o.scope)}{o.why ? ` (for ${o.why})` : ''}
+            <ul>{#each p.optional as o}<li>{describe(o.scope)}{o.why ? ` (for ${o.why})` : ''}{#if p.enabled && admin}<span class="mark {allowedOpt(p, o.scope) ? 'ok' : 'soft'}">{allowedOpt(p, o.scope) ? 'allowed' : 'not allowed'}</span>{/if}
               {#if p.enabled && !admin && operator && p.granted.includes(o.scope)}
                 <label class="mine"><input type="checkbox" checked={p.mine.includes(o.scope)} onchange={(e) => mine(p, o.scope, e.currentTarget.checked)} /> use it for me</label>
               {/if}</li>{/each}</ul>{/if}
@@ -188,7 +232,7 @@
         <div class="row actions">
           {#if p.enabled && p.kind.includes('page')}<button onclick={() => (app.tab = 'plugin:' + p.id)}>Open</button>{/if}
           {#if admin}
-            {#if p.enabled}<button onclick={() => disable(p)}>Switch off</button>
+            {#if p.enabled}{#if p.optional.length}<button onclick={() => openPerms(p)}>Permissions…</button>{/if}<button onclick={() => disable(p)}>Switch off</button>
             {:else}<button class="primary" onclick={() => open(p)} disabled={!!p.reason}>Switch on…</button>{/if}
             {#if p.status?.state === 'superseded' && !p.status.break_glass}<button onclick={() => extend(p)}>Extend…</button>{/if}
           {/if}
@@ -196,6 +240,7 @@
       </div>
     {/each}
   </div>
+  {/if}
 {/if}
 
 {#if admin}
@@ -211,19 +256,20 @@
 {#if adding}
   <div class="veil" role="presentation" onclick={() => (adding = null)}></div>
   <div class="dialog card" role="dialog" aria-modal="true" aria-labelledby="addh">
-    <h3 id="addh">Switch on {adding.name}?</h3>
+    <h3 id="addh">{editing ? `Permissions for ${adding.name}` : `Switch on ${adding.name}?`}</h3>
+    <p class="small"><strong style="color:{TRUST[adding.trust]?.color}"><span aria-hidden="true">{TRUST[adding.trust]?.icon}</span> <span>{TRUST[adding.trust]?.line}</span></strong></p>
     <p class="small">{adding.version} · {adding.author} · {adding.license}{#if adding.project} · <a href={adding.project} target="_blank" rel="noopener noreferrer">official project page</a>{/if}</p>
     {#if adding.trust === 'approved'}<p class="warnbox">{WARN_APPROVED} {WARN_STANDARD}</p>{/if}
     {#if adding.trust === 'unchecked'}<p class="warnbox strong"><strong>Unchecked third-party plugin.</strong> {WARN_UNCHECKED} {WARN_STANDARD}</p>{/if}
-    <p><strong>It will have access to:</strong></p>
+    <p><strong>{editing ? 'It always has:' : 'It will have access to:'}</strong></p>
     <ul>{#each adding.requires as s}<li>{describe(s)} <span class="soft">(needed for it to work)</span></li>{/each}
       {#if !adding.requires.length}<li class="soft">nothing beyond its own screen</li>{/if}</ul>
     {#if adding.optional.length}
-      <p><strong>Optional</strong> <span class="small soft">(off unless you tick them; it works without them, minus what each is for)</span></p>
+      <p><strong>Optional</strong> <span class="small soft">{editing ? '(ticked ones are allowed; a change is in force at once)' : '(off unless you tick them; it works without them, minus what each is for)'}</span></p>
       {#each adding.optional as o}<label class="opt"><input type="checkbox" bind:checked={picks[o.scope]} /> {describe(o.scope)}{o.why ? `, to ${o.why}` : ''}</label>{/each}
     {/if}
-    {#if adding.trust !== 'official'}<label class="opt"><input type="checkbox" bind:checked={understood} /> I understand this plugin comes from a third party.</label>{/if}
-    <div class="row"><span class="grow"></span><button onclick={() => (adding = null)}>Cancel</button><button class="primary" disabled={!understood} onclick={enable}>Switch on</button></div>
+    {#if adding.trust !== 'official' && !editing}<label class="opt"><input type="checkbox" bind:checked={understood} /> I understand this plugin comes from a third party.</label>{/if}
+    <div class="row"><span class="grow"></span><button onclick={() => (adding = null)}>Cancel</button><button class="primary" disabled={!understood} onclick={enable}>{editing ? 'Save' : 'Switch on'}</button></div>
   </div>
 {/if}
 
@@ -232,6 +278,9 @@
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(19em, 1fr)); gap: 0.8em; }
   .plug { display: flex; flex-direction: column; gap: 0.4em; } .plug.off { opacity: 0.8; } .plug p { margin: 0; }
   .about { flex: 1; } .icon { font-size: 1.4em; } .actions { margin-top: 0.3em; flex-wrap: wrap; }
+  .scroll { overflow-x: auto; flex-shrink: 0; } .plist { width: 100%; border-collapse: collapse; } .plist td, .plist th { text-align: left; padding: 0.3em 0.5em; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  .plist tr.off td { opacity: 0.8; } .plist .acts { white-space: nowrap; text-align: right; } .plist .acts button { margin-left: 0.3em; }
+  .origin { font-weight: 600; color: var(--origin); } .mark { margin-left: 0.3em; } .mark::before { content: '· '; } .plug.third { border-left: 5px solid var(--origin); }
   summary { cursor: pointer; } ul { margin: 0.3em 0; padding-left: 1.2em; }
   .mine { display: inline-flex; gap: 0.3em; margin-left: 0.5em; }
   .note, .glass, .warn { display: flex; gap: 0.6em; align-items: center; flex-wrap: wrap; }

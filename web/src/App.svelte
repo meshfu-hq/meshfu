@@ -3,16 +3,18 @@
   import { onMount } from 'svelte'
   import { app, start, signOut, attempt, setAlerts, setChip, chime, say } from './lib/state.svelte'
   import { api } from './lib/api'
-  import { slots, startPagePlugins, emitToPlugins } from './lib/pluginsdk.svelte'
+  import { slots, startPagePlugins, emitToPlugins, refreshPagePlugins } from './lib/pluginsdk.svelte'
   import { taps } from './lib/state.svelte'
   import { ringing, acknowledge } from './lib/sounds.svelte'
   import CallBar from './ui/CallBar.svelte'
+  import VoiceStrip from './ui/VoiceStrip.svelte'
   import Login from './ui/Login.svelte'
   import MapView from './ui/MapView.svelte'
   import Inbox from './ui/Inbox.svelte'
   import Radios from './ui/Radios.svelte'
   import Admin from './ui/Admin.svelte'
   import Links from './ui/Links.svelte'
+  import Contacts from './ui/Contacts.svelte'
   import RadioDetail from './ui/RadioDetail.svelte'
   import NodeBox from './ui/NodeBox.svelte'
   import LocationBox from './ui/LocationBox.svelte'
@@ -39,10 +41,35 @@
   import { t } from './lib/i18n.svelte'
 
   let ready = $state(false)
+  // the top bar fits any language: when its words do not fit (French and German run longer than English), they give
+  // way to their icons, then the account name goes; measured, not guessed from the window's width
+  let head = $state<HTMLElement>(), squeeze = $state(0)
+  $effect(() => {
+    const h = head
+    if (!h) return
+    let busy = false
+    const over = () => h.scrollWidth > h.clientWidth + 1
+    const fit = () => {
+      if (busy) return
+      busy = true
+      squeeze = 0
+      requestAnimationFrame(() => {
+        if (over()) squeeze = 1
+        requestAnimationFrame(() => { if (squeeze && over()) squeeze = 2; busy = false })
+      })
+    }
+    const ro = new ResizeObserver(fit)
+    ro.observe(h)
+    // words changed (another language, a chip, a badge); not the clock ticking
+    const mo = new MutationObserver((recs) => { if (recs.some((r) => !(r.target instanceof Node && (r.target.parentElement?.closest('.now') || (r.target as Element).closest?.('.now'))))) fit() })
+    mo.observe(h, { childList: true, subtree: true, characterData: true })
+    fit()
+    return () => { ro.disconnect(); mo.disconnect() }
+  })
   onMount(async () => {
     await attempt(start); ready = true
     if (app.me) {                                // plugins' page parts: their map layers, node buttons, bars and settings
-      taps.add((e) => emitToPlugins(e.kind, e.radio || '', e.data))
+      taps.add((e) => { emitToPlugins(e.kind, e.radio || '', e.data); if (e.kind === 'plugins') refreshPagePlugins() })
       startPagePlugins()
     }
   })
@@ -53,7 +80,7 @@
   $effect(() => { document.title = (unread ? `(${unread}) ` : '') + 'MeshFu' })
   // every pane there is: [name, title, icon]. Plugins that are switched on come after the built-in panes.
   const all = $derived([
-    ['map', t('Map'), '🗺️'], ['inbox', t('Inbox'), '💬'], ['incident', t('Incidents'), '🚨'], ['links', t('Links'), '🔗'], ['monitor', t('Monitor'), '📡'], ['radios', t('Radios'), '📻'], ['layers', t('Map layers'), '🗺️'],
+    ['map', t('Map'), '🗺️'], ['inbox', t('Inbox'), '💬'], ['incident', t('Incidents'), '🚨'], ['links', t('Connections'), '🔗'], ['contacts', t('Contacts'), '👥'], ['monitor', t('Monitor'), '📡'], ['radios', t('Radios'), '📻'], ['layers', t('Map layers'), '🗺️'],
     ...(app.radios.some((r) => (r.about?.extras || []).includes('files')) ? [['reticulum', t('Reticulum files and pages'), '📚']] : []),
     ...app.plugins.filter((p) => p.enabled && (p.api !== 2 || p.page)).map((p) => ['plugin:' + p.id, t(p.name), p.icon || '🧩']),
     ['plugins', t('Plugin manager'), '🧩'], ['look', t('Settings'), '⚙️'], ...(app.me?.role === 'admin' ? [['takinstall', t('TAK installer'), '🧰'], ['admin', t('Admin'), '🛡️']] : []),
@@ -87,6 +114,8 @@
     for (const [cid, c] of Object.entries(app.chips)) if (c.until && now.getTime() >= c.until) { const [pl, key] = cid.split(':'); setChip(pl, key, null); if (c.ring) chime(); say(c.label + ' finished') }
   })
   let drawer = $state(false)                 // on a narrow screen the left bar slides over the page
+  const lightNow = $derived(look.theme === 'light' || look.theme === 'contrast')
+  function flipTheme() { prefs.theme = lightNow ? 'dark' : 'light'; prefs.themeChosen = true }
   // one pane at a time, or with "Side by side" up to four across; any pane opens alone in a new browser tab through its #name
   let side = $state(localStorage.getItem('meshfu-side') === '1'), panes = $state<string[]>(JSON.parse(localStorage.getItem('meshfu-panes') || '["map","inbox"]'))
   const shownPanes = $derived((side ? panes.filter((t) => all.some((x) => x[0] === t)) : [all.some((x) => x[0] === app.tab) ? app.tab : 'map']) as string[])
@@ -140,7 +169,7 @@
   <Login />
 {:else}
   <div class="shell">
-    <header>
+    <header bind:this={head} class:tight={squeeze >= 1} class:tighter={squeeze >= 2}>
       <button class="plain burger" onclick={() => { if (window.matchMedia('(max-width: 800px)').matches) drawer = !drawer; else prefs.navOpen = !prefs.navOpen }}
         aria-label={prefs.navOpen ? 'Collapse sidebar' : 'Expand sidebar'} aria-expanded={prefs.navOpen} title="Expand or collapse the sidebar">☰</button>
       <a class="brand" href="#map" aria-label="MeshFu"><img src="/logo.svg" alt="" width="30" height="30" /><span class="wordmark" translate="no"><span class="w1">Mesh</span><span class="w2">Fu</span></span></a>
@@ -155,7 +184,7 @@
       {#if !side}<button class="plain" onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); menu = { pane: shownPanes[0], x: r.right - 290, y: r.bottom + 4 } }} title={t('Customize this panel (or right-click the panel)')} aria-label={t('Customize this panel')}>⋯</button>{/if}
       {#if app.me.role !== 'viewer'}
         <button class="plain darkbtn" class:on={app.dark.on} onclick={goDark} disabled={app.dark.busy} title={app.dark.on ? t('MeshFu is dark. Reconnect radios and resume internet use.') : t('Disconnect every radio, silence them where possible, and stop all internet use.')}>
-          {app.dark.busy ? '…' : app.dark.on ? '🌑 ' + t('Go live') : '🌑 ' + t('Go dark')}</button>
+          {#if app.dark.busy}…{:else}<span aria-hidden="true">🌑</span> <span class="dword">{app.dark.on ? t('Go live') : t('Go dark')}</span>{/if}</button>
       {/if}
       {#each Object.entries(app.chips) as [cid, c] (cid)}
         <button class="plain chipbtn" onclick={() => pick('plugin:' + c.plugin)} title={t('Open {name}', { name: c.label })}>
@@ -171,12 +200,13 @@
       <select class="alerts" value={app.alerts} onchange={(e) => setAlerts(e.currentTarget.value as any)} aria-label="Alerts" title="Sound and notifications for new messages">
         <option value="off">🔕 No alerts</option><option value="private">🔔 Direct and private</option><option value="all">🔔 All messages</option>
       </select>
-      <button class="plain" onclick={() => { prefs.theme = look.theme === 'light' || look.theme === 'contrast' ? 'dark' : 'light'; prefs.themeChosen = true }} title={t('Switch between light and dark')} aria-label={t('Switch between light and dark')}>{look.theme === 'light' || look.theme === 'contrast' ? '🌙' : '☀️'}</button>
-      <button class="plain" onclick={() => (app.showIdea = true)} title="Suggest a feature" aria-label="Suggest a feature">💡</button><button class="plain" onclick={() => (app.showBug = true)} title="Report a bug" aria-label="Report a bug">🐞</button>
-      <span class="who small">{app.me.name} · {app.me.role}</span>
-      <button class="plain" onclick={signOut} title="Sign out" aria-label="Sign out"><span class="word">{t('Sign out')}</span><span class="ico" aria-hidden="true">⏻</span></button>
+      <!-- on a phone these are in the ☰ menu instead (its account part below), as in an app -->
+      <button class="plain acct" onclick={flipTheme} title={t('Switch between light and dark')} aria-label={t('Switch between light and dark')}>{lightNow ? '🌙' : '☀️'}</button>
+      <button class="plain acct" onclick={() => (app.showIdea = true)} title="Suggest a feature" aria-label="Suggest a feature">💡</button><button class="plain acct" onclick={() => (app.showBug = true)} title="Report a bug" aria-label="Report a bug">🐞</button>
+      <span class="who small acct">{app.me.name} · {app.me.role}</span>
     </header>
     {#if prefs.radioBar}<RadioBar />{/if}
+    <VoiceStrip />
     {#if app.dark.on}
       <div class="banner darkbanner">
         <strong>{t('DARK')}</strong>
@@ -220,6 +250,17 @@
           {/each}
         </div>
         <label class="sidebox small" title="Show up to four panes side by side"><input type="checkbox" bind:checked={side} style="width:auto" /> <span class="word">{t('Side by side')}</span></label>
+        <!-- the account part of the menu, on a phone only: on a wider screen these are in the top bar -->
+        <div class="account">
+          <div class="small soft ellipsis">{app.me.name} · {app.me.role}</div>
+          <button onclick={() => { flipTheme(); drawer = false }}><span class="icon" aria-hidden="true">{lightNow ? '🌙' : '☀️'}</span><span class="word">{lightNow ? t('Dark colors') : t('Light colors')}</span></button>
+          <button onclick={() => { app.showIdea = true; drawer = false }}><span class="icon" aria-hidden="true">💡</span><span class="word">{t('Suggest a feature')}</span></button>
+          <button onclick={() => { app.showBug = true; drawer = false }}><span class="icon" aria-hidden="true">🐞</span><span class="word">{t('Report a bug')}</span></button>
+        </div>
+        <!-- MeshFu is free; this opens the project's Ko-fi page in a new tab (nothing is fetched until it is clicked) -->
+        <a class="support small" href="https://ko-fi.com/X3U521F6CP" target="_blank" rel="noopener noreferrer" title={t('Support MeshFu on Ko-fi')}><span class="icon" aria-hidden="true">☕</span><span class="word">{t('Support MeshFu')}</span></a>
+        <!-- signing out, at the very bottom of the menu on every screen -->
+        <button class="signout" onclick={() => { drawer = false; signOut() }} title={t('Sign out')} aria-label={t('Sign out')}><span class="icon" aria-hidden="true">⏻</span><span class="word">{t('Sign out')}</span></button>
       </nav>
       <main>
         {#each Object.values(slots.bars) as b (b.plugin + b.id)}
@@ -236,7 +277,7 @@
                 <a href={'#' + t} target="_blank" rel="noopener">Open in new tab</a><button onclick={() => closePane(t)} aria-label="Close pane" title="Close this pane">×</button></div>
             {/if}
             <div class="panebody">
-              {#if t === 'map'}<MapView />{:else if t === 'inbox'}<Inbox />{:else if t === 'incident'}<Incident />{:else if t === 'links'}<Links />{:else if t === 'monitor'}<Monitor />{:else if t === 'radios'}{#if app.manage}<RadioDetail />{:else}<Radios />{/if}{:else if t === 'look'}<Settings items={all} />{:else if t === 'plugins'}<Plugins />{:else if t === 'reticulum'}<Reticulum />{:else if t === 'layers'}<Layers />{:else if t === 'plugin:takserver'}<TakServer />{:else if t === 'plugin:takadmin'}<TakAdmin base="/api/takadmin" title="TAK Server management" />{:else if t === 'plugin:otsadmin'}<TakAdmin base="/api/otsadmin" title="OpenTAKServer management" />{:else if t === 'plugin:ftsadmin'}<TakAdmin base="/api/ftsadmin" title="FreeTAKServer management" />{:else if t === 'plugin:voice'}<TakAdmin base="/api/voice" title="Voice (Mumble)" />{:else if t === 'plugin:video'}<TakAdmin base="/api/video" title="Video relay (MediaMTX)" />{:else if t === 'plugin:provision'}<Provision />{:else if t === 'plugin:groups'}<NodeGroups />{:else if t === 'takinstall'}<TakInstall />{:else if t === 'plugin:takstress'}<TakStress />{:else if t.startsWith('plugin:') && app.plugins.some((p) => p.id === t.slice(7) && p.api === 2 && !p.frame)}<PluginPane2 id={t.slice(7)} />{:else if t.startsWith('plugin:')}<PluginPane id={t.slice(7)} />{:else if t === 'admin'}<Admin />{/if}
+              {#if t === 'map'}<MapView />{:else if t === 'inbox'}<Inbox />{:else if t === 'incident'}<Incident />{:else if t === 'links'}<Links />{:else if t === 'contacts'}<Contacts />{:else if t === 'monitor'}<Monitor />{:else if t === 'radios'}{#if app.manage}<RadioDetail />{:else}<Radios />{/if}{:else if t === 'look'}<Settings items={all} />{:else if t === 'plugins'}<Plugins />{:else if t === 'reticulum'}<Reticulum />{:else if t === 'layers'}<Layers />{:else if t === 'plugin:takserver'}<TakServer />{:else if t === 'plugin:takadmin'}<TakAdmin base="/api/takadmin" title="TAK Server management" />{:else if t === 'plugin:otsadmin'}<TakAdmin base="/api/otsadmin" title="OpenTAKServer management" />{:else if t === 'plugin:ftsadmin'}<TakAdmin base="/api/ftsadmin" title="FreeTAKServer management" />{:else if t === 'plugin:voice'}<TakAdmin base="/api/voice" title="Voice (Mumble)" />{:else if t === 'plugin:video'}<TakAdmin base="/api/video" title="Video relay (MediaMTX)" />{:else if t === 'plugin:provision'}<Provision />{:else if t === 'plugin:groups'}<NodeGroups />{:else if t === 'takinstall'}<TakInstall />{:else if t === 'plugin:takstress'}<TakStress />{:else if t.startsWith('plugin:') && app.plugins.some((p) => p.id === t.slice(7) && p.api === 2 && !p.frame)}<PluginPane2 id={t.slice(7)} />{:else if t.startsWith('plugin:')}<PluginPane id={t.slice(7)} />{:else if t === 'admin'}<Admin />{/if}
             </div>
           </section>
         {/each}
@@ -298,6 +339,12 @@
   nav.side.narrow button { justify-content: center; padding: 0.5em 0; position: relative; }
   nav.side.narrow .badge { position: absolute; top: 0; right: 0; font-size: 0.65em; }
   .sidebox { margin: 0; padding: 0.6em 0.9em; display: flex; gap: 0.4em; align-items: center; border-top: 1px solid var(--line); }
+  .support { display: flex; gap: 0.5em; align-items: center; padding: 0.55em 0.9em; border-top: 1px solid var(--line); color: var(--soft); text-decoration: none; }
+  .support:hover { color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  nav.side.narrow .support { justify-content: center; padding-left: 0; padding-right: 0; }
+  .account { display: none; }
+  nav.side .signout { border-top: 1px solid var(--line); border-radius: 0; padding: 0.55em 0.9em; }
+  nav.side.narrow .signout { justify-content: center; padding-left: 0; padding-right: 0; }
   .shade { display: none; }
   main { flex: 1; min-height: 0; min-width: 0; display: flex; }
   .pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -307,6 +354,9 @@
   .panehead { display: flex; gap: 0.6em; align-items: center; padding: 0.2em 0.6em; background: var(--panel); border-bottom: 1px solid var(--line); } .panehead button { padding: 0 0.4em; }
   .panebody { flex: 1; min-height: 0; display: flex; }
   @media (max-width: 1100px) { nav.top .word { display: none; } }
+  header.tight .word, header.tight .dword { display: none; } header.tight .ico { display: inline; } header.tight nav.top button, header.tight .plain { padding-left: 0.45em; padding-right: 0.45em; }
+  header.tight .alerts { width: 2.8em; padding-left: 0.2em; padding-right: 0; } header.tight { gap: 0.25em; }
+  header.tighter .who { display: none; }
   @media (max-width: 800px) {
     nav.side, nav.side.narrow { position: absolute; z-index: 40; top: 0; bottom: 0; left: 0; width: 14em; transform: translateX(-105%); transition: transform 0.15s; box-shadow: 2px 0 12px rgba(0, 0, 0, 0.3); }
     nav.side.drawer { transform: none; }
@@ -315,6 +365,9 @@
     .sidebox, .who, header .word { display: none; }
     header .ico { display: inline; } .alerts { width: 2.8em; padding-left: 0.2em; padding-right: 0; } header { gap: 0.2em; } nav.top { margin-left: 0.2em; flex: 1; }
     nav.top button, .plain { padding: 0.4em 0.45em; }
+    header .acct { display: none; }
+    .account { display: flex; flex-direction: column; gap: 0.1em; padding: 0.4em; border-top: 1px solid var(--line); }
+    .account > div { padding: 0.2em 0.6em; }
   }
   .ringing { position: fixed; top: 0.6em; left: 50%; transform: translateX(-50%); background: var(--card, #fff); color: var(--ink); border: 2px solid #b45309; padding: 0.6em 1em; border-radius: 8px; width: min(36em, 94vw); z-index: 60; box-shadow: 0 4px 18px rgba(0,0,0,.25); display: flex; flex-direction: column; gap: 0.4em; }
   .toast { position: fixed; bottom: 1em; left: 50%; transform: translateX(-50%); background: var(--head); color: var(--head-ink); padding: 0.6em 1em; border-radius: 8px; max-width: 90vw; z-index: 50; }

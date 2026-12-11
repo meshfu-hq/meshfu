@@ -13,7 +13,7 @@ from .host import Ctx
 from . import scopes as S
 
 log = logging.getLogger("meshfu.plugins")
-CALLS = ("granted", "radios", "nodes", "tracks", "location", "messages", "metrics_latest", "metrics_series", "send", "alert", "audit", "options", "subscribe", "emit", "dark", "fetch", "call", "channels", "channel_members", "serial_ports", "connect", "metrics_since", "seal", "unseal", "stats", "server_stats", "offer", "use", "tile", "listen", "sign_in", "overlay", "places", "place_near", "layers", "deployment", "printers", "print_file", "containers", "has", "folder", "download")
+CALLS = ("granted", "radios", "nodes", "tracks", "location", "messages", "metrics_latest", "metrics_series", "send", "alert", "audit", "options", "subscribe", "emit", "dark", "fetch", "call", "channels", "channel_members", "serial_ports", "connect", "metrics_since", "seal", "unseal", "stats", "server_stats", "offer", "use", "tile", "layer_tile", "listen", "sign_in", "overlay", "places", "place_near", "layers", "deployment", "printers", "print_file", "containers", "has", "folder", "download")
 MEMORY = 2 << 30
 DROP_HEADERS = ("cookie", "authorization", "host", "content-length")
 CLONE_NEWUSER, CLONE_NEWNET, PR_SET_NO_NEW_PRIVS = 0x10000000, 0x40000000, 38
@@ -268,6 +268,9 @@ class PluginProcess:
                 result = await asyncio.get_running_loop().run_in_executor(None, lambda: self.ctx.use(args.get("service", ""), **(args.get("args") or {})))
             elif name == "tile":
                 data, kind = await self.ctx.tile(args.get("z"), args.get("x"), args.get("y"))
+                result = {"data": base64.b64encode(data).decode(), "type": kind}
+            elif name == "layer_tile":
+                data, kind = await self.ctx.layer_tile(args.get("layer_id"), args.get("z"), args.get("x"), args.get("y"))
                 result = {"data": base64.b64encode(data).decode(), "type": kind}
             elif name == "overlay":                    # its drawing functions are called in its process
                 oid, loop = str(args.get("id", "")), asyncio.get_running_loop()

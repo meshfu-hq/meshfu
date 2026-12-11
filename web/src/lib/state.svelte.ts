@@ -12,6 +12,7 @@ function serverThemes(p: any) {
   if (!prefs.themeChosen && offered.dflt && prefs.theme !== offered.dflt) prefs.theme = offered.dflt
 }
 import { untrack } from 'svelte'
+import { heardVoice } from './mtvoice.svelte'
 
 export type Conv = { radio: string; channel: number | null; peer: string | null }
 export type Radio = { id: string; protocol: string; label: string; color: string | null; enabled: number; status: any; about: any; channels: any[]; restarts: number; link?: { how: string; note: string }; last_heard?: number | null }
@@ -32,7 +33,7 @@ export const app = $state({
   stale: false,                              // the server now serves a newer page than the one that is open
   drawings: { type: 'FeatureCollection', features: [], kinds: {} } as any,   // boundaries and marks people drew on the map
   mecpFor: '' as string,                     // 'radio|channel': open the emergency report composer for this channel
-  placing: false,                            // the map is waiting for a click that sets the home base
+  placing: false as boolean | { radio: string; node: string; name: string },   // the map waits for a click: the home base (true) or a node's location
   dark: { on: false, report: [] as string[], by: '', busy: false } as any,   // go dark: no radio, no outside request
   chips: JSON.parse(localStorage.getItem('meshfu-chips') || '{}') as Record<string, { plugin: string; label: string; since?: number; until?: number; text?: string; ring?: boolean }>,
   layers: [] as any[],                       // map layers on offer (base maps and overlays)
@@ -48,6 +49,7 @@ export const app = $state({
   tak: null as any,
   layersOpen: false,                          // a plugin asked for the map's layer panel to open                                   // goes up when a bulletin is posted or removed, on the page or over the mesh
   pairing: null as any,
+  permsFor: '',                               // a plugin's page asked for its permissions in the Plugin manager
   scheduled: [] as any[],
   waypoints: [] as any[],
   incidents: [] as any[],
@@ -278,6 +280,8 @@ function onEvent(e: LiveEvent) {
     attempt(async () => { app.layers = (await api('/api/layers')).layers })
   } else if (e.kind === 'voicemail' && e.radio) {
     say(`New voicemail from ${e.data.name || nodeName(e.radio, e.data.from)} (${e.data.seconds} s), under Reticulum, Voice rooms.`)
+  } else if (e.kind === 'ptt' && e.radio && e.data) {   // push-to-talk voice heard on a Meshtastic radio (lib/mtvoice.svelte.ts)
+    heardVoice(e.radio, e.data)
   } else if (e.kind === 'voice' && e.radio) {          // a call on a Reticulum radio: ringing, calling, in call, ended
     app.call = { ...e.data, radio: e.radio }
   } else if (e.kind === 'prefs') {

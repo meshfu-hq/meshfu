@@ -2,6 +2,12 @@
 
     cd web && node tools/svelte-strings.mjs > /tmp/page.json && cd .. && python tools/lang/strings.py /tmp/page.json > strings.json
 
+With the plugins repository as well (its plugins' names, descriptions, permission reasons, options, screens and
+server messages):
+
+    cd web && node tools/svelte-strings.mjs src ../../meshfu-plugins > /tmp/page.json && cd .. && \
+        python tools/lang/strings.py /tmp/page.json --plugins ../meshfu-plugins > strings.json
+
 Sources: the page (through the list made by web/tools/svelte-strings.mjs), what the server says (errors, notes,
 names of things) and the plugins shipped as single files. A place where a value is put in is written {0}, {1}...
 """
@@ -85,8 +91,51 @@ def from_plugin(path, out):
                 out.add(s)
 
 
+def from_manifest(path, out):
+    """A plugin's own words in its manifest: name, description, why it asks for each optional permission, options."""
+    m = json.load(open(path, encoding="utf-8"))
+    for k in ("name", "about"):
+        if isinstance(m.get(k), str) and wordy(m[k]):
+            out.add(m[k].strip())
+    for o in m.get("optional") or []:
+        if isinstance(o, dict) and isinstance(o.get("why"), str) and wordy(o["why"]):
+            out.add(o["why"].strip())
+    for o in m.get("options") or []:
+        for k in ("label", "help", "about", "placeholder"):
+            if isinstance(o.get(k), str) and wordy(o[k]):
+                out.add(o[k].strip())
+        for c in o.get("choices") or []:
+            if isinstance(c, list) and len(c) > 1 and isinstance(c[1], str) and wordy(c[1]):
+                out.add(c[1].strip())
+
+
+def from_plugins_repo(root, out):
+    for name in sorted(os.listdir(root)):
+        folder = os.path.join(root, name)
+        if not os.path.isfile(os.path.join(folder, "meshfu-plugin.json")):
+            continue
+        from_manifest(os.path.join(folder, "meshfu-plugin.json"), out)
+        for sub, _d, names in os.walk(folder):
+            if "__pycache__" in sub or os.sep + "tests" in sub or "node_modules" in sub:
+                continue
+            for n in sorted(names):
+                p = os.path.join(sub, n)
+                if n.endswith(".py"):
+                    from_python(p, out)
+                elif n == "index.html" and os.path.basename(sub) == "page" and not os.path.isdir(os.path.join(folder, "page-src")):
+                    from_plugin(p, out)              # a hand-written page; built ones are read from page-src
+
+
 def main():
-    out = set(json.load(open(sys.argv[1], encoding="utf-8"))) if len(sys.argv) > 1 else set()
+    args = sys.argv[1:]
+    plugins = None
+    if "--plugins" in args:
+        i = args.index("--plugins")
+        plugins = args[i + 1]
+        del args[i:i + 2]
+    out = set(json.load(open(args[0], encoding="utf-8"))) if args else set()
+    if plugins:
+        from_plugins_repo(os.path.abspath(plugins), out)
     for folder, _d, names in os.walk(os.path.join(ROOT, "meshfu")):
         if "static" in folder or "__pycache__" in folder:
             continue

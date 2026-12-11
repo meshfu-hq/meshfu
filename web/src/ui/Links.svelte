@@ -1,13 +1,13 @@
 <script lang="ts">
-  import NodeLink from './NodeLink.svelte'
-  import { app, attempt, radioLabel, radioColor, nodeName, findNode, say, listed } from '../lib/state.svelte'
+  // Connections: bridges between private channels on different radios, and TAK
+  import { app, attempt, radioLabel, radioColor } from '../lib/state.svelte'
   import { api } from '../lib/api'
+  import { sorter } from '../lib/sorting.svelte'
+  import SortPick from './SortPick.svelte'
 
-  const admin = $derived(app.me.role === 'admin'), can = $derived(app.me.role !== 'viewer')
+  const admin = $derived(app.me.role === 'admin')
   const privates = $derived(app.radios.flatMap((r) => r.channels.filter((c) => c.private).map((c) => ({ key: r.id + '|' + c.index, radio: r.id, index: c.index, name: c.name || c.title }))))
   let a = $state(''), b = $state(''), perMinute = $state(6), oneWay = $state(false)
-  let person = $state(''), pick = $state<Record<number, string>>({})
-  const allNodes = $derived(app.radios.flatMap((r) => (app.nodes[r.id] || []).filter(listed).map((n) => ({ key: r.id + '|' + n.node_id, radio: r.id, node_id: n.node_id, person_id: n.person_id }))))
 
   async function addBridge(e: Event) {
     e.preventDefault()
@@ -15,41 +15,35 @@
     if (await attempt(() => api('/api/bridges', 'POST', { a: end(a), b: end(b, !oneWay), per_minute: perMinute }))) { a = ''; b = '' }
   }
   const patch = (id: number, body: object) => attempt(() => api('/api/bridges/' + id, 'PATCH', body))
+  // bridges sort by any of what they show; first in the order they were added
+  const endName = (e: any) => radioLabel(e.radio) + ' ' + (e.name || 'Slot ' + e.index)
+  const bridgeSort = sorter<any>('links-bridges', {
+    added: { label: 'Added', get: (br) => br.id, kind: 'time' },
+    a: { label: 'First channel', get: (br) => endName(br.ends[0]) },
+    b: { label: 'Second channel', get: (br) => endName(br.ends[1]) },
+    both: { label: 'Both ways', get: (br) => !!(br.ends[0].send && br.ends[1].send), kind: 'flag' },
+    enabled: { label: 'Enabled', get: (br) => !!br.enabled, kind: 'flag' },
+    problem: { label: 'Problems', get: (br) => br.ends.some((e: any) => e.problem), kind: 'flag' },
+    rate: { label: 'Messages per minute', get: (br) => br.per_minute, kind: 'number' },
+    carried: { label: 'Relayed', get: (br) => br.carried, kind: 'number' },
+    dropped: { label: 'Dropped', get: (br) => br.dropped, kind: 'number' },
+    note: { label: 'Note', get: (br) => br.note },
+  }, 'added', 'asc')
   let takPort = $state<number | null>(null), relayHost = $state<string | null>(null), relayPort = $state<number | null>(null), callsign = $state<string | null>(null)
   const tak = $derived(app.tak)
   let device = $state('')
+  // "1 TAK client connected: Alpha" or "3 TAK clients connected: …", each a whole sentence for translation
+  function clientsLine(list: any[]): string {
+    const names = list.map((c: any) => c.callsign || c.peer).join(', ')
+    return list.length === 1 ? `1 TAK client connected: ${names}` : list.length ? `${list.length} TAK clients connected: ${names}` : '0 TAK clients connected'
+  }
   const takPut = async (body: object) => { const v = await attempt(() => api('/api/tak', 'PUT', body)); if (v) app.tak = v }
-  const heard = (radio: string, id: string) => findNode(radio, id)?.last_heard || 0
-  const present = (p: any) => p.nodes.some((n: any) => Date.now() / 1000 - heard(n.radio, n.node_id) < 900)
-  async function messageAll(p: any) {
-    const text = prompt(`Message to ${p.name} (sent to each of their ${p.nodes.length} node${p.nodes.length > 1 ? 's' : ''}):`)
-    if (!text?.trim()) return
-    let ok = 0
-    for (const n of p.nodes) if (await attempt(() => api(`/api/radios/${n.radio}/messages`, 'POST', { text: text.trim(), peer: n.node_id }))) ok++
-    say(`Sent to ${ok} of ${p.nodes.length} nodes.`)
-  }
-  async function reach(p: any) {
-    const text = prompt(`Message to ${p.name} (sent the best way: the one they prefer, else the one heard last):`)
-    if (!text?.trim()) return
-    const r: any = await attempt(() => api(`/api/people/${p.id}/send`, 'POST', { text: text.trim() }))
-    if (r) say(`Sent to ${p.name} by ${r.way.radio_label} (${r.way.protocol})${r.way.preferred ? ', as they prefer' : ''}.${r.others.length ? ' Other ways: ' + r.others.map((w: any) => w.radio_label).join(', ') + '.' : ''}`)
-  }
-  const prefer = (p: any, n: any) => attempt(() => api('/api/people/' + p.id, 'PATCH', { prefer: p.prefer?.radio === n.radio && p.prefer?.node_id === n.node_id ? null : { radio: n.radio, node_id: n.node_id } }))
-  async function addPerson(e: Event) {
-    e.preventDefault()
-    if (await attempt(() => api('/api/people', 'POST', { name: person }))) person = ''
-  }
-  async function link(p: any, add: boolean, key: string) {
-    const [radio, node_id] = [key.slice(0, key.indexOf('|')), key.slice(key.indexOf('|') + 1)]
-    await attempt(() => api('/api/people/' + p.id, 'PATCH', add ? { add: [{ radio, node_id }] } : { remove: [{ radio, node_id }] }))
-    pick[p.id] = ''
-  }
 </script>
 
 <div class="page">
-  <h2>Bridges</h2>
+  <div class="row"><h2 class="grow" style="margin:0">Bridges</h2>{#if app.bridges.length > 1}<SortPick s={bridgeSort} />{/if}</div>
   <p class="small soft">A bridge relays messages from a private channel on one radio to a private channel on another. Open channels are never bridged. A relayed message reads “»MT Alice: message text”.</p>
-  {#each app.bridges as br (br.id)}
+  {#each bridgeSort.sort(app.bridges) as br (br.id)}
     <div class="card">
       <div class="row">
         <strong class="grow">
@@ -115,32 +109,9 @@
         </div>
       {/if}
       <div class="small soft" style="margin-top:0.5em">{tak.note.serve || 'Not listening for TAK clients.'}{tak.note.relay ? ' · ' + tak.note.relay : ''}{tak.note.chat ? ' · ' + tak.note.chat : ''}</div>
-      <div class="small">{tak.clients.length} TAK client{tak.clients.length === 1 ? '' : 's'} connected{tak.clients.length ? ': ' + tak.clients.map((c: any) => c.callsign || c.peer).join(', ') : ''} · {tak.units.length} TAK user{tak.units.length === 1 ? '' : 's'} on the map</div>
+      <div class="small"><span>{clientsLine(tak.clients)}</span>
+        · <span>{tak.units.length === 1 ? '1 TAK user on the map' : `${tak.units.length} TAK users on the map`}</span></div>
     </div>
-  {/if}
-
-  <h2>Contacts</h2>
-  <p class="small soft">Link a contact's nodes across several radios. The dot shows whether any of their nodes was heard in the last 15 minutes. “Message” sends the best way (the one they prefer, else the one heard last) and says which it used; “Message all” sends to each of their nodes.</p>
-  {#each app.people as p (p.id)}
-    <div class="card">
-      <div class="row"><span class="dot" style="background:{present(p) ? 'var(--ok)' : '#8a94a0'}" title={present(p) ? 'Heard in the last 15 minutes' : 'Not heard recently'}></span><strong class="grow">{p.name}</strong>
-        {#if can && p.nodes.length}<button class="primary" onclick={() => reach(p)}>Message…</button><button onclick={() => messageAll(p)}>Message all…</button>{/if}{#if can}<button class="danger" onclick={() => confirm(`Remove ${p.name}? Their nodes are kept.`) && attempt(() => api('/api/people/' + p.id, 'DELETE'))}>Remove</button>{/if}</div>
-      {#each p.nodes as n}
-        <div class="row small"><span class="chip" style="background:{radioColor(n.radio)}">{radioLabel(n.radio)}</span><span class="grow ellipsis"><NodeLink radio={n.radio} node={n.node_id} /></span>
-          {#if can && p.nodes.length > 1}<button onclick={() => prefer(p, n)} title="Messages to {p.name} go this way when it can">{p.prefer?.radio === n.radio && p.prefer?.node_id === n.node_id ? '★ preferred' : 'Prefer'}</button>{/if}
-          {#if can}<button onclick={() => link(p, false, n.radio + '|' + n.node_id)}>Unlink</button>{/if}</div>
-      {:else}<div class="small soft">No nodes linked yet.</div>{/each}
-      {#if can}
-        <div class="row" style="margin-top:0.5em">
-          <select bind:value={pick[p.id]} aria-label="Node to link"><option value="">Link a node…</option>
-            {#each allNodes.filter((n) => !n.person_id) as n}<option value={n.key}>{radioLabel(n.radio)}: {nodeName(n.radio, n.node_id)}</option>{/each}</select>
-          <button disabled={!pick[p.id]} onclick={() => link(p, true, pick[p.id])}>Link</button>
-        </div>
-      {/if}
-    </div>
-  {:else}<p class="soft">No contacts.</p>{/each}
-  {#if can}
-    <form class="card row" onsubmit={addPerson}><input class="grow" bind:value={person} placeholder="Contact name" required maxlength="40" /><button class="primary">Add</button></form>
   {/if}
 </div>
 

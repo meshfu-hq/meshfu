@@ -18,7 +18,7 @@ export async function api<T = any>(path: string, method = 'GET', body?: unknown)
     let words = r.statusText
     try { words = (await r.json()).detail || words } catch { /* not JSON */ }
     noteTrouble('server', `${method} ${path.split('?')[0]}: ${r.status} ${words}`)
-    throw new Error(words)
+    throw Object.assign(new Error(words), { status: r.status })          // callers can tell "gone" (404) from a passing failure
   }
   return r.json()
 }

@@ -4,17 +4,31 @@
   import { api } from '../lib/api'
   import { prefs, paneOpt } from '../lib/prefs.svelte'
   import Chat from './Chat.svelte'
+  import { sorter } from '../lib/sorting.svelte'
+  import SortPick from './SortPick.svelte'
 
+  // the conversations, and the search results, sort by any of what they show
+  const sender = (m: any) => (!m ? null : m.direction === 'tx' ? 'You' : nodeName(m.radio_id, m.from_id, m.from_name))
+  const convSort = sorter<{ conv: Conv; last: any; unread: number }>('inbox-conversations', {
+    recent: { label: 'Last message', get: (r) => r.last?.t, kind: 'time' },
+    name: { label: 'Name', get: (r) => convTitle(r.conv) },
+    radio: { label: 'Radio', get: (r) => radioLabel(r.conv.radio) },
+    unread: { label: 'Unread', get: (r) => r.unread > 0, kind: 'flag' },
+    sender: { label: 'Last sender', get: (r) => sender(r.last) },
+  }, 'recent')
+  const foundSort = sorter<any>('inbox-search', {
+    t: { label: 'Time', get: (m) => m.t, kind: 'time' },
+    conv: { label: 'Conversation', get: (m) => convTitle({ radio: m.radio_id, channel: m.channel, peer: m.peer }) },
+    radio: { label: 'Radio', get: (m) => radioLabel(m.radio_id) },
+    sender: { label: 'Sender', get: sender },
+    text: { label: 'Text', get: (m) => m.text },
+  }, 't')
   // every channel of every radio is a conversation, even before anything is said on it
   const rows = $derived.by(() => {
     const out: { conv: Conv; last: any; unread: number }[] = app.threads.map((t) => ({ conv: { radio: t.radio_id, channel: t.channel, peer: t.peer }, last: t.last, unread: t.unread }))
     for (const r of app.radios) for (const c of r.channels)
       if (!out.some((o) => o.conv.radio === r.id && !o.conv.peer && o.conv.channel === c.index)) out.push({ conv: { radio: r.id, channel: c.index, peer: null }, last: null, unread: 0 })
-    const how = paneOpt('inbox', 'sort')
-    const list = out.filter((o) => !prefs.hiddenRadios.includes(o.conv.radio) && (o.last || paneOpt('inbox', 'empty')))
-    return list.sort(how === 'name' ? (a, b) => convTitle(a.conv).localeCompare(convTitle(b.conv))
-      : how === 'unread' ? (a, b) => (b.unread ? 1 : 0) - (a.unread ? 1 : 0) || (b.last?.t || 0) - (a.last?.t || 0)
-      : (a, b) => (b.last?.t || 0) - (a.last?.t || 0))
+    return convSort.sort(out.filter((o) => !prefs.hiddenRadios.includes(o.conv.radio) && (o.last || paneOpt('inbox', 'empty'))))
   })
   let q = $state(''), found = $state<any[] | null>(null)
   async function search(e: Event) {
@@ -45,8 +59,9 @@
         <input bind:value={toWhom} placeholder="Phone number or call sign" aria-label="Phone number or call sign" translate="no" /><button disabled={!toWhom.trim()}>Write</button>
       </form>
     {/if}
+    {#if found ? found.length > 1 : rows.length > 1}<div class="row sorts">{#if found}<SortPick s={foundSort} />{:else}<SortPick s={convSort} />{/if}</div>{/if}
     {#if found}
-      {#each found as m (m.id)}
+      {#each foundSort.sort(found) as m (m.id)}
         <button class="thread" onclick={() => openConv({ radio: m.radio_id, channel: m.peer ? null : m.channel, peer: m.peer })}>
           <span class="row"><span class="dot" style="background:{radioColor(m.radio_id)}"></span><strong class="grow ellipsis">{convTitle({ radio: m.radio_id, channel: m.channel, peer: m.peer })}</strong><span class="small soft">{clock(m.t)}</span></span>
           <span class="small soft ellipsis">{#if m.direction === 'tx'}You{:else}<NodeLink radio={m.radio_id} node={m.from_id} name={m.from_name} />{/if}: <span translate="no">{m.text}</span></span>
@@ -81,6 +96,7 @@
   .inbox { flex: 1; display: flex; min-width: 0; min-height: 0; }
   aside { width: 20em; max-width: 40%; overflow-y: auto; border-right: 1px solid var(--line); background: var(--panel); }
   .search { padding: 0.5em; border-bottom: 1px solid var(--line); }
+  .sorts { padding: 0.3em 0.8em; border-bottom: 1px solid var(--line); justify-content: flex-end; }
   :global(:root[data-side="right"]) .inbox { flex-direction: row-reverse; } :global(:root[data-side="right"]) aside { border-right: 0; border-left: 1px solid var(--line); }
   .thread { display: flex; flex-direction: column; gap: 0.15em; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 0.6em 0.8em; background: none; }
   .thread.on { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }

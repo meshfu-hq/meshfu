@@ -37,7 +37,10 @@ COPY LICENSE ./LICENSE
 COPY LICENSE ./meshfu/LICENSE
 COPY LICENSE-EXCEPTION ./LICENSE-EXCEPTION
 COPY LICENSE-EXCEPTION ./meshfu/LICENSE-EXCEPTION
-RUN pip install --no-cache-dir ".[${EXTRAS}]" && mkdir /data && chown meshfu:meshfu /data
+# Super also carries the offline translation engine (for the Translation plugin; its language models are fetched from
+# the plugin's page or come in data packs)
+RUN X="${EXTRAS}" && if [ "$VARIANT" = "super" ]; then X="${X},translate"; fi \
+    && pip install --no-cache-dir ".[${X}]" && mkdir /data && chown meshfu:meshfu /data
 # the plugin files are mounted for this one step only, so they take no room in the image
 RUN --mount=type=bind,from=plugins,source=/,target=/tmp/plugins \
     M=$([ "$TARGETARCH" = "arm64" ] && echo arm64 || echo x86_64) \

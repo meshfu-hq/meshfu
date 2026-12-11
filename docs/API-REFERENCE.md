@@ -5,7 +5,7 @@ tokens, roles, live events, examples) is in [API.md](API.md).
 
 **Role** is the least an account needs: `viewer` < `operator` < `admin`; `none` means no sign-in. **Plugin**: the
 route answers 404 while that plugin is switched off. A description in italics is the handler's name: that route
-has no written description yet. 343 routes.
+has no written description yet. 354 routes.
 
 ## accounts
 
@@ -281,6 +281,12 @@ has no written description yet. 343 routes.
 |---|---|---|---|---|
 | GET | `/api/mecp` | viewer |  | _mecp words_ |
 
+## network-check
+
+| Method | Path | Role | Plugin | What it does |
+|---|---|---|---|---|
+| GET | `/api/network-check` | admin |  | This server's addresses and way out, and whether each radio with a network address and each service answers, from which address, and why not. |
+
 ## nodes
 
 | Method | Path | Role | Plugin | What it does |
@@ -318,10 +324,13 @@ has no written description yet. 343 routes.
 |---|---|---|---|---|
 | GET | `/api/people` | viewer |  | _people_ |
 | POST | `/api/people` | operator |  | _person add_ |
+| GET | `/api/people/export` | operator |  | All contacts, or those in ids (1,2,3), as vCards (.vcf) or CSV in MeshFu's columns. |
+| POST | `/api/people/import` | operator |  | {format: "vcf" \| "csv", text, apply, skip: [row, ...]}. Without apply: what would happen, row by row (new, update with what it adds, skip with the reason). With apply: done, except the rows in skip; only adds. |
+| GET | `/api/people/template` | viewer |  | The CSV columns MeshFu reads, with one example row: a starting point for a list made in a spreadsheet. |
 | PATCH | `/api/people/{person_id}` | operator |  | _person edit_ |
 | DELETE | `/api/people/{person_id}` | operator |  | _person remove_ |
 | POST | `/api/people/{person_id}/send` | operator |  | Send to a person by the best way, or by the one given ({"radio", "node_id"}); says which way it used. |
-| GET | `/api/people/{person_id}/ways` | viewer |  | How a person can be reached, best first (see "reach a person"). |
+| GET | `/api/people/{person_id}/ways` | viewer |  | How a person can be reached, best first (see "reach a person"), and the ways this server cannot use itself (email, a phone number with no SMS modem here) to show. |
 
 ## pictures
 
@@ -358,6 +367,7 @@ has no written description yet. 343 routes.
 | POST | `/api/plugins/v2/{pid}/extend` | admin |  | _v2 extend_ |
 | PUT | `/api/plugins/v2/{pid}/mine` | operator |  | An operator switches an optional permission the administrator allowed, for themselves only. |
 | PUT | `/api/plugins/v2/{pid}/options` | admin |  | Change a plugin's options (only those its manifest declares, each brought to its type). |
+| PUT | `/api/plugins/v2/{pid}/permissions` | admin |  | An administrator changes which optional permissions a plugin that is on may use: {optional: [scope, ...]}, the whole list of those allowed. In force at once; the plugin's page is told. |
 | POST | `/api/plugins/v2/{pid}/reminded` | admin |  | _v2 reminded_ |
 | POST | `/api/plugins/v2/{pid}/send` | operator |  | Send a message for a plugin's page part, within its grants and rates. |
 | PUT | `/api/plugins/{pid}` | admin |  | _plugin switch_ |
@@ -428,6 +438,7 @@ has no written description yet. 343 routes.
 | GET | `/api/radios/{radio_id}/nodes/{node_id}/history` | viewer |  | A node's readings and positions over time. |
 | POST | `/api/radios/{radio_id}/nodes/{node_id}/picture` | operator |  | _node picture_ |
 | DELETE | `/api/radios/{radio_id}/nodes/{node_id}/picture` | operator |  | _node picture remove_ |
+| GET | `/api/radios/{radio_id}/nodes/{node_id}/positions/by-channel` | viewer |  | A node's latest position on each channel it gave one, newest first, each with the precision it was given at (bits: 32 exact, fewer is rounded to a grid cell; none when not said), so the map can say where each came from. |
 | POST | `/api/radios/{radio_id}/nodes/{node_id}/tool` | operator |  | _node tool_ |
 | GET | `/api/radios/{radio_id}/packets` | viewer |  | NEW: the packet log, newest first. |
 | POST | `/api/radios/{radio_id}/position` | admin |  | NEW: mode "once" writes the server's position to the radio now; "follow" keeps it set; "off" stops following. |
@@ -456,6 +467,16 @@ has no written description yet. 343 routes.
 | Method | Path | Role | Plugin | What it does |
 |---|---|---|---|---|
 | GET | `/api/search` | viewer |  | _search_ |
+
+## services
+
+| Method | Path | Role | Plugin | What it does |
+|---|---|---|---|---|
+| GET | `/api/services` | admin |  | The map tiles, route engine and map print service in use: each with its start-up value and where the one in force comes from (startup, here, none). |
+| DELETE | `/api/services` | admin |  | Every service back to its start-up value (or none). |
+| PUT | `/api/services/{name}` | admin |  | Set a service's address here, in force at once: {value, attribution?}. An empty value means none. |
+| DELETE | `/api/services/{name}` | admin |  | Back to the start-up value (or none) for one service. |
+| POST | `/api/services/{name}/test` | admin |  | Whether a service answers, at the address given ({value}) or the one in force: {ok, ms, status, why}. |
 
 ## setup
 

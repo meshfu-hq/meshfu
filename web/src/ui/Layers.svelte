@@ -4,6 +4,8 @@
   import { onMount } from 'svelte'
   import { app, attempt, say } from '../lib/state.svelte'
   import { api } from '../lib/api'
+  import { sorter } from '../lib/sorting.svelte'
+  import SortPick from './SortPick.svelte'
 
   const admin = $derived(app.me.role === 'admin')
   let info = $state<any>(null), pickCatalog = $state(''), kind = $state('xyz'), name = $state(''), url = $state(''), role = $state('base'), ahead = $state(false), refresh = $state(0)
@@ -13,6 +15,15 @@
   onMount(load)
   const size = (n: number) => (n < 1048576 ? Math.round(n / 1024) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB')
   const TYPE: Record<string, string> = { xyz: 'Tile server', wms: 'WMS', mbtiles: 'MBTiles file', geojson: 'GeoJSON file', kml: 'KML file', gpx: 'GPX file', pmtiles: 'PMTiles archive', geotiff: 'Georeferenced picture', 'gpkg-tiles': 'GeoPackage tiles', style: 'Vector map style' }
+  // the list sorts by anything it shows; its own order is the draw order, the only one the arrows can change
+  const layerSort = sorter<any>('layers-list', {
+    order: { label: 'Draw order', get: (l) => (info?.layers || []).indexOf(l), kind: 'order' },
+    name: { label: 'Name', get: (l) => l.name },
+    role: { label: 'Base or overlay', get: (l) => (l.role === 'base' ? 'Base map' : 'Overlay') },
+    type: { label: 'Type', get: (l) => TYPE[l.type] || l.type },
+    refresh: { label: 'Refresh', get: (l) => l.refresh_s || null, kind: 'number' },
+    on: { label: 'Enabled', get: (l) => !!l.enabled, kind: 'flag' },
+  }, 'order')
 
   async function addCatalog() { if (pickCatalog && (await attempt(() => api('/api/layers', 'POST', { catalog: pickCatalog })))) { say('Layer added.'); pickCatalog = ''; load() } }
   async function addCustom(e: Event) {
@@ -55,8 +66,9 @@
   <p class="small soft">All maps are fetched through this server and stored on it, so devices that can only reach this server still get them, and anything viewed once is available offline. Choose the base map and overlays from "Layers" on the map.</p>
 
   <div class="card">
-    <h3>Layers on this server</h3>
-    {#each info?.layers || [] as l, i (l.id)}
+    <div class="row" style="margin-bottom:0.5em"><h3 class="grow" style="margin:0">Layers on this server</h3><SortPick s={layerSort} /></div>
+    {#if admin && !layerSort.natural() && info?.layers?.length}<p class="small soft">Sort by draw order to move items.</p>{/if}
+    {#each layerSort.sort(info?.layers || []) as l, i (l.id)}
       <div class="lyr" class:off={!l.enabled}>
         <div class="row">
           <strong class="grow ellipsis">{l.name}</strong>
@@ -66,7 +78,7 @@
         {#if admin && !l.fixed}
           <div class="row small tools">
             <button onclick={() => edit(l, { enabled: !l.enabled })}>{l.enabled ? 'Disable' : 'Enable'}</button>
-            <button onclick={() => edit(l, { move: -1 })} disabled={i === 0} aria-label="Move up">↑</button><button onclick={() => edit(l, { move: 1 })} aria-label="Move down">↓</button>
+            {#if layerSort.natural()}<button onclick={() => edit(l, { move: -1 })} disabled={i === 0} aria-label="Move up">↑</button><button onclick={() => edit(l, { move: 1 })} aria-label="Move down">↓</button>{/if}
             {#if ['xyz', 'wms', 'mbtiles', 'pmtiles', 'geotiff', 'gpkg-tiles'].includes(l.type)}<select value={l.role} onchange={(e) => edit(l, { role: e.currentTarget.value })} style="width:auto" aria-label="Role"><option value="base">Base map</option><option value="overlay">Overlay</option></select>{/if}
             {#if l.online}<button onclick={() => (aheadFor = aheadFor === l.id ? '' : l.id)} disabled={!l.ahead} title={l.ahead ? '' : 'This source does not allow downloading areas ahead of time. Tiles you view are still stored.'}>Download area…</button>
               <button onclick={async () => { await attempt(() => api(`/api/layers/${l.id}/cache`, 'DELETE')); say('Stored tiles cleared.'); load() }}>Clear stored tiles</button>{/if}
@@ -94,7 +106,7 @@
           </div>
         {/if}
       </div>
-    {:else}<p class="soft">No layers yet.{admin ? ' Add one below.' : ''}</p>{/each}
+    {:else}<p class="soft">{admin ? 'No layers yet. Add one below.' : 'No layers yet.'}</p>{/each}
     {#if info?.cache}<p class="small soft">Stored for offline use: {info.cache.tiles.toLocaleString('en-US')} tiles, {size(info.cache.bytes)}.</p>{/if}
   </div>
 
@@ -126,7 +138,7 @@
       <div class="row wrap"><input type="file" accept=".mbtiles,.pmtiles,.tif,.tiff,.gpkg,.geojson,.json,.kml,.kmz,.gpx,.zip,.fgb,.gml,.dxf,.topojson" bind:this={picker} aria-label="Map file" style="width:auto" />
         <label class="row small" style="margin:0">Tiles and pictures as <select bind:value={fileRole} style="width:auto"><option value="base">Base map</option><option value="overlay">Overlay</option></select></label>
         <button class="primary" onclick={upload} disabled={busy}>{busy ? 'Uploading…' : 'Upload'}</button></div>
-      <p class="small soft">Tiles: MBTiles and PMTiles, raster or vector. Pictures: GeoTIFF. Shapes: GeoPackage, GeoJSON, KML, KMZ, GPX, a zipped shapefile, FlatGeobuf, GML, DXF and TopoJSON. A vector map style (a MapLibre or Mapbox style JSON) can also be uploaded; it may name a tile file already added here as <code>mbtiles://its name</code> or <code>pmtiles://its name</code>.</p>
+      <p class="small soft">Tiles: MBTiles and PMTiles, raster or vector. Pictures: GeoTIFF. Shapes: GeoPackage, GeoJSON, KML, KMZ, GPX, a zipped shapefile, FlatGeobuf, GML, DXF and TopoJSON. A vector map style (a MapLibre or Mapbox style JSON) can also be uploaded; it may name a tile file already added here as "mbtiles://its name" or "pmtiles://its name".</p>
       <p class="small soft">Vector tiles added without a style are drawn in plain colors without labels. A style's labels need its font address to be reachable from this server at least once for each area viewed.</p>
     </div>
   {/if}

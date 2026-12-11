@@ -114,9 +114,10 @@ def test_people_prefs_export_and_hooks(client):
     rid, = add_demo(client)
     wait(lambda: len(client.get("/api/radios/%s/nodes" % rid, headers=H).json()) == 5)
     people = client.post("/api/people", json={"name": "Al", "nodes": [{"radio": rid, "node_id": "!demo0001"}]}, headers=H).json()
-    assert people[0]["nodes"] == [{"radio": rid, "node_id": "!demo0001"}]
+    assert people[0]["nodes"] == [{"radio": rid, "node_id": "!demo0001", "protocol": "demo"}]
     client.patch("/api/people/%d" % people[0]["id"], json={"remove": [{"radio": rid, "node_id": "!demo0001"}], "name": "Alan"}, headers=H)
-    assert client.get("/api/people", headers=H).json()[0] | {"created": 0, "id": 0} == {"id": 0, "name": "Alan", "color": None, "notes": None, "created": 0, "nodes": [], "prefer": None}
+    assert client.get("/api/people", headers=H).json()[0] | {"created": 0, "id": 0} == {"id": 0, "name": "Alan", "color": None, "notes": None, "created": 0, "nodes": [], "prefer": None,
+                                                                                "phones": [], "emails": [], "calls": [], "lxmf": [], "pending": [], "networks": []}
     assert client.put("/api/prefs", json={"mine_color": "red"}, headers=H).status_code == 400
     assert client.put("/api/prefs", json={"mine_color": "#112233"}, headers=H).json()["mine_color"] == "#112233"
     assert client.get("/api/prefs", headers=H).json()["rnx_role"] == "admin"                 # remote commands: admins unless lowered

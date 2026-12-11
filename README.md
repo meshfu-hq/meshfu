@@ -40,7 +40,7 @@ Ideas and faults: **💡 Suggest a feature** and **🐞 Report a bug** in MeshFu
 
 ## Install
 
-On Linux, or inside WSL 2 on Windows, with Docker:
+On Linux, or inside WSL 2 on Windows, with Docker Engine 28 or newer (see [docs/CONTAINER.md](docs/CONTAINER.md)):
 
     git clone https://github.com/meshfu-hq/meshfu.git
     cd meshfu

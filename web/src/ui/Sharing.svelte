@@ -3,6 +3,9 @@
   // channel shares it, what TAK users see, and which devices and plugins may use the position.
   import { app, attempt, say, radioColor } from '../lib/state.svelte'
   import { api } from '../lib/api'
+  import { sorter } from '../lib/sorting.svelte'
+  import SortPick from './SortPick.svelte'
+  import SortTh from './SortTh.svelte'
 
   const admin = $derived(app.me.role === 'admin')
   const loc = $derived(app.location)
@@ -32,6 +35,24 @@
   const takPut = async (body: object) => { const v = await attempt(() => api('/api/tak', 'PUT', body)); if (v) { app.tak = v; say('Saved.') } }
   const src = async (kind: string, on: boolean) => { const v = await attempt(() => api('/api/location', 'PUT', { [kind]: { on } })); if (v) app.location = v }
   const users = $derived(app.plugins.filter((p) => p.enabled && p.needs.includes('location')))
+  // the radios, each radio's channels and the radios passed to TAK sort by what they show
+  const radioSort = sorter<any>('sharing-radios', {
+    order: { label: 'Usual order', get: (r) => app.radios.indexOf(r), kind: 'order' },
+    name: { label: 'Radio', get: (r) => r.label },
+    follow: { label: 'Kept at the home base', get: (r) => (canHold(r) ? !!loc?.follow?.[r.id] : null), kind: 'flag' },
+    blur: { label: 'Rounding', get: (r) => (canHold(r) ? loc?.blur?.[r.id] || 0 : null), kind: 'number' },
+    note: { label: 'Note', get: (r) => NOTE[r.protocol] },
+  }, 'order')
+  const channelSort = sorter<any>('sharing-channels', {
+    slot: { label: 'Slot', get: (c) => c.index, kind: 'order' },
+    name: { label: 'Channel', get: (c) => c.name || c.title || 'Channel ' + c.index },
+    precision: { label: 'Shares its position', get: (c) => (PREC.some((p) => p[0] === c.precision) ? c.precision : 32), kind: 'number' },
+  }, 'slot')
+  const takSort = sorter<any>('sharing-tak-radios', {
+    order: { label: 'Usual order', get: (r) => app.radios.indexOf(r), kind: 'order' },
+    name: { label: 'Radio', get: (r) => r.label },
+    on: { label: 'Passed to TAK', get: (r) => !!app.tak?.radios?.[r.id], kind: 'flag' },
+  }, 'order')
 </script>
 
 <div class="page">
@@ -39,9 +60,9 @@
   <p class="small soft">Who gets this server's position, and how exactly. Each row is separate, so one network can get an exact position while another gets a rough one or none.{admin ? '' : ' An administrator can change these.'}</p>
 
   <div class="card">
-    <h3>Radios</h3>
+    <div class="row" style="margin-bottom:0.5em"><h3 class="grow" style="margin:0">Radios</h3>{#if app.radios.length}<SortPick s={radioSort} />{/if}</div>
     <p class="small soft">What each radio is given as its own position. A radio shares what it holds, on the channels and at the precision set below.</p>
-    {#each app.radios as r (r.id)}
+    {#each radioSort.sort(app.radios) as r (r.id)}
       <div class="radio">
         <div class="row wrap">
           <span class="chip" style="background:{radioColor(r.id)}">{r.label}</span>
@@ -54,9 +75,9 @@
         </div>
         <div class="small soft">{NOTE[r.protocol] || ''}</div>
         {#if r.channels.some((c: any) => c.precision != null)}
-          <table class="small"><thead><tr><th>Channel</th><th>Shares its position</th></tr></thead><tbody>
-            {#each r.channels.filter((c: any) => c.precision != null) as c (c.index)}
-              <tr><td>{c.private ? '🔒' : '🌐'} {c.name || c.title || 'Channel ' + c.index}</td>
+          <table class="small"><thead><tr><SortTh s={channelSort} key="slot" /><SortTh s={channelSort} key="name" /><SortTh s={channelSort} key="precision" /></tr></thead><tbody>
+            {#each channelSort.sort(r.channels.filter((c: any) => c.precision != null)) as c (c.index)}
+              <tr><td>{c.index}</td><td>{c.private ? '🔒' : '🌐'} {c.name || c.title || 'Channel ' + c.index}</td>
                 <td><select value={PREC.some((p) => p[0] === c.precision) ? c.precision : 32} disabled={!admin || busy === r.id + c.index || r.status?.state !== 'connected'} onchange={(e) => precision(r, c, Number(e.currentTarget.value))} aria-label={'Precision on ' + (c.name || c.title)}>
                   {#each PREC as [v, w]}<option value={v}>{w}</option>{/each}</select></td></tr>
             {/each}</tbody></table>
@@ -71,8 +92,8 @@
     <label for="st">Home base position shown to TAK users</label>
     <select id="st" value={app.tak?.share_self || 'exact'} disabled={!admin} onchange={(e) => takPut({ share_self: e.currentTarget.value })}>
       <option value="exact">Exact</option><option value="1km">To about 1 km</option><option value="10km">To about 10 km</option><option value="off">Not shared (TAK users see that MeshFu is connected, not where)</option></select>
-    <span class="lbl">Radios whose nodes are passed to TAK</span>
-    {#each app.radios as r (r.id)}
+    <div class="row"><span class="lbl grow">Radios whose nodes are passed to TAK</span>{#if app.radios.length}<SortPick s={takSort} />{/if}</div>
+    {#each takSort.sort(app.radios) as r (r.id)}
       <label class="row check"><input type="checkbox" checked={!!app.tak?.radios?.[r.id]} disabled={!admin} onchange={(e) => takPut({ radios: { ...(app.tak?.radios || {}), [r.id]: e.currentTarget.checked } })} /> {r.label}</label>
     {/each}
     <label class="row check"><input type="checkbox" checked={app.tak?.shapes !== false} disabled={!admin} onchange={(e) => takPut({ shapes: e.currentTarget.checked })} /> Send map drawings and shared pins to TAK</label>
@@ -92,7 +113,7 @@
 <style>
   .page { flex: 1; overflow-y: auto; padding: 1em; display: flex; flex-direction: column; gap: 0.8em; max-width: 56em; }
   .radio { padding: 0.6em 0; border-bottom: 1px solid var(--line); } .radio:last-child { border: 0; }
-  .wrap { flex-wrap: wrap; } .radio select { width: auto; max-width: 100%; } table { border-collapse: collapse; margin: 0.4em 0; } td, th { padding: 0.2em 0.8em 0.2em 0; text-align: left; } th { color: var(--soft); font-weight: normal; }
+  .wrap { flex-wrap: wrap; } .radio select { width: auto; max-width: 100%; } table { border-collapse: collapse; margin: 0.4em 0; } td, table :global(th) { padding: 0.2em 0.8em 0.2em 0; text-align: left; } table :global(th) { color: var(--soft); font-weight: normal; }
   .lbl { display: block; font-size: 0.9em; color: var(--soft); margin: 0.7em 0 0.2em; } .check { color: var(--ink); margin: 0.2em 0; } .check input { width: auto; }
   .link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; font-size: 0.9em; }
 </style>

@@ -182,6 +182,10 @@ class RemoteCtx:
         r = await asyncio.get_running_loop().run_in_executor(None, lambda: self._call("tile", z=z, x=x, y=y))
         return base64.b64decode(r["data"]), r["type"]
 
+    async def layer_tile(self, layer_id, z, x, y):
+        r = await asyncio.get_running_loop().run_in_executor(None, lambda: self._call("layer_tile", layer_id=layer_id, z=z, x=x, y=y))
+        return base64.b64decode(r["data"]), r["type"]
+
     def seal(self, text):
         return self._call("seal", text=text)
 

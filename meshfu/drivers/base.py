@@ -45,6 +45,7 @@ class Driver:
     def describe(self):
         return {"protocol": self.protocol, "title": self.title, "capabilities": list(self.capabilities), "max_text": self.max_text, "mark": self.mark,
                 "key_lengths": list(self.key_lengths), "max_name": self.max_name, "slots_shift": self.slots_shift,
+                "known_channels": [{"name": n, "key_b64": k, "about": a} for n, k, a in self.known_channels],
                 "node_tools": [list(t) for t in self.node_tools], "actions": [list(a) for a in self.actions], "backup_parts": [list(b) for b in self.backup_parts], "extras": list(self.extras)}
 
     def start(self):
@@ -113,6 +114,9 @@ class Driver:
     key_lengths = (16,)         # channel key sizes in bytes this protocol accepts
     max_name = 31               # longest channel name in bytes
     slots_shift = False         # removing a channel moves the channels in higher slots down by one
+    # well-known channels the page offers by name, so their published key never has to be typed: (name, key in
+    # base64, a sentence about it)
+    known_channels = ()
 
     def check_channel(self, name, key):
         if len(name.encode("utf-8")) > self.max_name:

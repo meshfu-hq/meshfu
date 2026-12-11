@@ -152,3 +152,55 @@ def test_first_start_of_099_switches_on_the_radio_plugins_in_use(tmp_path):
         c.put("/api/plugins/v2/radio-meshcore", json={"enabled": False}, headers=H)      # an administrator's own choice afterwards
     with TestClient(app(tmp_path)) as c:
         assert not {p["id"]: p for p in c.get("/api/plugins/v2", headers=H).json()["plugins"]}["radio-meshcore"]["enabled"]
+
+
+def test_optional_permissions_changed_while_on(tmp_path):
+    """An administrator allows or withdraws a plugin's optional permissions without switching it off and on again."""
+    opt = "positions:read@all?precision=3km"
+    with TestClient(app(tmp_path)) as c:
+        c.post("/api/plugins/v2/file", json={"name": "echo.mfp", "data": mfp()}, headers=H)
+        r = c.put("/api/plugins/v2/echo/permissions", json={"optional": [opt]}, headers=H)
+        assert r.status_code == 409 and "on first" in r.json()["detail"]                  # off: nothing to change yet
+        c.put("/api/plugins/v2/echo", json={"enabled": True, "optional": []}, headers=H)
+        p = c.put("/api/plugins/v2/echo/permissions", json={"optional": [opt, "radios:control"]}, headers=H).json()
+        assert p["enabled"] and p["granted"] == ["nodes:read", opt]                        # one it never asked for is ignored
+        assert [g for g in p["grants"] if not g["required"]] == [{"scope": opt, "required": 0, "allowed": 1}]
+        p = c.put("/api/plugins/v2/echo/permissions", json={"optional": []}, headers=H).json()
+        assert p["enabled"] and p["granted"] == ["nodes:read"]
+        log = [a["detail"] for a in c.get("/api/audit", headers=H).json() if a["what"] == "plugin permissions changed"]
+        assert len(log) == 2 and any("allowed: " + opt in d for d in log) and any("withdrawn: " + opt in d for d in log)
+        assert c.put("/api/plugins/v2/nope/permissions", json={"optional": []}, headers=H).status_code == 404
+        r = c.put("/api/plugins/v2/echo/permissions", json={"optional": opt}, headers=H)          # a string, not a list
+        assert r.status_code == 400 and "list" in r.json()["detail"]
+
+
+def test_a_plugin_reads_a_tile_of_meshfus_own_layers(tmp_path):
+    """ctx.layer_tile (maps:use): a tile of a layer as Map layers has it, through MeshFu's store, here from an MBTiles
+    file, for a plugin in its own process (the call crosses to MeshFu and back)."""
+    import sqlite3
+    png = b"\x89PNG\r\n\x1a\n" + b"x" * 20
+    mb = tmp_path / "one.mbtiles"
+    db = sqlite3.connect(mb)
+    db.executescript("CREATE TABLE metadata (name TEXT, value TEXT); CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB);")
+    db.executemany("INSERT INTO metadata VALUES (?,?)", [("name", "One"), ("format", "png"), ("minzoom", "0"), ("maxzoom", "0")])
+    db.execute("INSERT INTO tiles VALUES (0,0,0,?)", (png,))
+    db.commit(); db.close()
+    server = '''
+import base64
+def setup(ctx):
+    @ctx.router.get("/api/p/echo/tile/{lid}")
+    async def tile(lid: str, who=ctx.need("viewer")):
+        data, kind = await ctx.layer_tile(lid, 0, 0, 0)
+        return {"kind": kind, "head": base64.b64encode(data[:8]).decode(), "n": len(data)}
+'''
+    with TestClient(app(tmp_path / "srv")) as c:
+        lid = c.post("/api/layers/file?name=one.mbtiles&role=base", content=mb.read_bytes(), headers=H).json()["id"]
+        c.post("/api/plugins/v2/file", json={"name": "echo.mfp", "data": mfp(server, requires=("maps:use",))}, headers=H)
+        c.put("/api/plugins/v2/echo", json={"enabled": True, "optional": []}, headers=H)
+        for _ in range(100):
+            r = c.get("/api/p/echo/tile/" + lid, headers=H)
+            if r.status_code == 200:
+                break
+            time.sleep(0.1)
+        assert r.status_code == 200, r.text
+        assert r.json()["n"] == len(png) and base64.b64decode(r.json()["head"]) == png[:8] and "png" in r.json()["kind"]

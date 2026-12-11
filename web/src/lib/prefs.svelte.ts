@@ -45,7 +45,7 @@ const first = {
   radioBar: true,                            // the strip of radios under the top bar
   panes: {} as Record<string, Record<string, boolean | string>>,   // per-panel choices (see lib/panes.ts)
   heat: 'off' as string,                         // on the map: off, node density, where packets were heard (wardrive), or each node's estimated reach (terrain and hardware)
-  mapShow: { nodes: true, waypoints: true, incidents: true, tak: true, home: true, drawings: true } as Record<string, boolean>,   // which kinds of marker the map draws
+  mapShow: { nodes: true, areas: false, waypoints: true, incidents: true, tak: true, home: true, drawings: true } as Record<string, boolean>,   // which kinds of marker the map draws
   darkMap: false,                            // the base map is shown inverted, for use at night
   pins: [] as { id: string; lat: number; lon: number; name: string; color: string }[],   // this device's own pins on the map
   baseLayer: '',                             // the base map chosen on this device ('' = the first one)
