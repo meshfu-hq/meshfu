@@ -19,6 +19,7 @@
   async function load() {
     if (part === 'channels') {
       library = (await attempt(() => api('/api/library'))) || []
+      if (!mf) mf = (await attempt(() => api('/api/meshfu-channel'))) || null
       if (up) chans = (await attempt(() => api(`/api/radios/${rid}/channels`))) || []
     } else if (part === 'settings') {
       settings = (await attempt(() => api(`/api/radios/${rid}/settings`))) || []
@@ -31,6 +32,30 @@
   $effect(() => { void part; void up; void rid; load() })
 
   const lengths = $derived((radio?.about?.key_lengths || [16]).filter((n: number) => n > 1) as number[])
+  // The MeshFu channel (docs/MESHFU-CHANNEL.md): one public channel for every MeshFu user, "MeshFu" on Meshtastic (slots 1
+  // to 7 only: slot 0 sets the radio's frequency) and "#meshfu" on MeshCore, the same published key. Joined by a press,
+  // never by itself; MeshFu sends nothing on it by itself.
+  let mf = $state<any>(null)
+  const mfNet = $derived(radio?.protocol === 'meshcore' ? 'meshcore' : radio?.protocol === 'meshtastic' || radio?.protocol === 'demo' ? 'meshtastic' : '')
+  const mfHere = $derived(mf && mfNet ? chans.find((c) => c.used && c.key_b64 === mf.key_b64) || null : null)
+  async function joinMeshfu() {
+    if (!mf || !mfNet) return
+    const free = chans.filter((c) => !c.used && c.index >= 1).sort((a, b) => a.index - b.index)[0] || (mfNet === 'meshcore' ? chans.find((c) => !c.used && c.index === 0) : null)
+    if (!free) { say(t('There is no free channel slot on this radio. Remove a channel first.')); return }
+    const body: any = { name: mf[mfNet].name, key_b64: mf.key_b64 }
+    if (mfNet === 'meshtastic') body.precision = 0                  // no position shared on it unless chosen later
+    busy = true
+    const out = await attempt(() => api(`/api/radios/${rid}/channels/${free.index}`, 'PUT', body))
+    busy = false
+    if (out) { chans = out; say(t('Joined the MeshFu channel in slot {0}.', { 0: free.index })) }
+  }
+  function showMeshfuCodes() {
+    if (!mf) return
+    share = { name: t('The MeshFu channel'), links: [
+      ...(mf.meshtastic?.qr ? [{ label: t('Meshtastic app'), svg: mf.meshtastic.qr, note: t('Scan with the Meshtastic app and choose to add the channel. If the app offers to replace all your channels, do not accept.') }] : []),
+      { label: t('MeshCore app'), svg: mf.meshcore.qr, note: t('Scan with the MeshCore app, or join the channel #meshfu in it.') },
+    ] }
+  }
   // channels everyone of this radio type knows (MeshCore's Public), offered by name so their key is never typed
   const known = $derived((radio?.about?.known_channels || []) as { name: string; key_b64: string; about: string }[])
   const toHex = (b64: string) => { try { return [...atob(b64)].map((c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('') } catch { return '' } }
@@ -144,6 +169,17 @@
 
   {#if part === 'channels'}
     {#if !up}<p class="soft">Connect the radio to view and edit its channels.</p>{/if}
+    {#if mf && mfNet && up}
+      <div class="card meshfu-ch">
+        <div class="row"><h3 class="grow" style="margin:0">{t('The MeshFu channel')}</h3>
+          {#if mfHere}<button class="danger" onclick={() => removeChannel(mfHere)} disabled={busy}>{t('Leave')}</button>
+          {:else}<button class="primary" onclick={joinMeshfu} disabled={busy}>{t('Join the MeshFu channel')}</button>{/if}</div>
+        <p class="small soft">{t('A public channel for everyone who uses MeshFu. Its key is published, so anyone can read it. MeshFu never sends anything on it by itself. Keep messages short and few: everyone on it shares its airtime.')}</p>
+        {#if mfHere}<p class="small">{t('On this radio in slot {0}.', { 0: mfHere.index })}</p>
+        {:else if mfNet === 'meshtastic'}<p class="small soft">{t('It goes in the first free slot from 1 to 7. Never slot 0: on Meshtastic that slot sets the radio\'s frequency.')}</p>{/if}
+        <p class="small"><button class="link" onclick={showMeshfuCodes}>{t('QR codes for phone apps')}</button></p>
+      </div>
+    {/if}
     {#if chans.length}<div class="row"><span class="grow"></span><SortPick s={chanSort} /></div>{/if}
     {#each chanSort.sort(chans) as c (c.index)}
       <div class="card row">
@@ -285,4 +321,5 @@
   .veil { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); display: grid; place-items: center; z-index: 40; padding: 0.6em; }
   .qr { max-width: 44em; max-height: 92vh; overflow: auto; } .code { width: 15em; } .code :global(svg) { width: 100%; height: auto; background: #fff; }
   .keys { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+  .meshfu-ch { border-left: 3px solid var(--accent); }
 </style>

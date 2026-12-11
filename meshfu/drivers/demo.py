@@ -1,8 +1,10 @@
 """A simulated radio, for trying the program and for the tests. Options: {"period": seconds between simulated packets,
 "leak": True to start a thread per tick and never end it (to test that the host kills a leaking driver)}."""
-import base64, itertools, random, threading, time
+import base64, hashlib, itertools, random, threading, time
 
 from .base import Driver, RadioError, fingerprint
+
+PUBLISHED = hashlib.sha256(b"#meshfu").digest()[:16]   # the MeshFu channel's key (docs/MESHFU-CHANNEL.md)
 
 NAMES = [("Alpha", "ALFA"), ("Bravo", "BRVO"), ("Charlie", "CHAR"), ("Delta", "DELT"), ("Echo", "ECHO")]
 WORDS = ["at the bridge", "radio check", "all quiet", "moving to the hut", "copy", "battery low", "weather closing in"]
@@ -79,7 +81,7 @@ class DemoDriver(Driver):
         for i in range(4):
             used = i in self._chans
             name, key = self._chans.get(i, ("", b""))
-            private = used and len(key) > 1
+            private = used and len(key) > 1 and bytes(key) != PUBLISHED          # the MeshFu channel's key is public
             out.append({"index": i, "used": used, "name": name, "primary": i == 0, "private": private, "precision": None,
                         "key_b64": base64.b64encode(key).decode() if used else "", "fp": fingerprint(key) if used else "",
                         "title": "Demo (public)" if used and not name else ""})

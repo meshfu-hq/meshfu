@@ -104,6 +104,28 @@
     await attempt(() => api(`/api/radios/${conv.radio}/messages`, 'POST', { text: emoji, emoji: true, reply_to: m.packet_id, ...(conv.peer ? { peer: conv.peer } : { channel: conv.channel }) }))
   }
   const again = (m: any) => { text = m.text; replyTo = null }
+  // why a message was not delivered, as the radios report it (Meshtastic's routing errors), in plain words
+  const WHY: Record<string, string> = {
+    PKI_SEND_FAIL_PUBLIC_KEY: "Not delivered: your radio doesn't have this node's public key yet, so it can't send it a private message. Ask for its key, then send again.",
+    PKI_UNKNOWN_PUBKEY: "Not delivered: the other node doesn't have your radio's key yet, so it couldn't read the message.",
+    PKI_FAILED: 'Not delivered: the private encryption failed.',
+    MAX_RETRANSMIT: 'Not delivered: no acknowledgement came back after several tries.',
+    NO_RESPONSE: 'Not delivered: the other node did not answer.',
+    TIMEOUT: 'Not delivered: it timed out.',
+    NO_ROUTE: 'Not delivered: no route to that node was found.',
+    NO_CHANNEL: 'Not delivered: the radio has no channel for it.',
+    TOO_LARGE: 'Not delivered: the message was too large.',
+    DUTY_CYCLE_LIMIT: 'Not delivered: the radio has used all the airtime it is allowed for now. Try again later.',
+    RATE_LIMIT_EXCEEDED: 'Not delivered: too many messages in a short time. Wait a little and send again.',
+    NOT_AUTHORIZED: 'Not delivered: the other node refused it.',
+    GOT_NAK: 'Not delivered: a node on the way refused it.',
+  }
+  // the radio type can ask a node for its details and key (Meshtastic's "Ask for its key" tool)
+  const canAsk = (rid: string) => ((app.radios.find((r) => r.id === rid) as any)?.about?.node_tools || []).some((t: any) => t[0] === 'nodeinfo')
+  async function askKey(rid: string, peer: string) {
+    const out = await attempt(() => api(`/api/radios/${rid}/nodes/${encodeURIComponent(peer)}/tool`, 'POST', { name: 'nodeinfo' }))
+    if (out) say(out.text)
+  }
   async function clearAll() {
     if (!conv || !confirm('Delete all stored messages in this conversation? Nothing is sent and the radio is not changed.')) return
     await attempt(() => api(`/api/radios/${conv.radio}/messages?` + (conv.peer ? 'peer=' + encodeURIComponent(conv.peer) : 'channel=' + conv.channel), 'DELETE'))
@@ -142,7 +164,12 @@
             {#if m.direction === 'tx'}<span class="ack" title={mark(m.ack)[1]}>{mark(m.ack)[0]}</span>{/if}
           </div>
           {#if reactions[m.packet_id]}<div class="reacts small">{#each Object.entries(reactions[m.packet_id]) as [e, who]}<span title={who.join(', ')}>{e}{who.length > 1 ? ' ' + who.length : ''}</span>{/each}</div>{/if}
-          {#if m.ack?.startsWith('failed')}<div class="small bad">Not delivered: {m.ack.slice(8)} <button class="small" onclick={() => again(m)}>Resend</button></div>{/if}
+          {#if m.ack?.startsWith('failed')}
+            {@const code = m.ack.slice(8).trim()}
+            <div class="small bad">{WHY[code] || `Not delivered: ${code}`}
+              {#if code === 'PKI_SEND_FAIL_PUBLIC_KEY' && conv?.peer && canAsk(m.radio_id)}<button class="small" onclick={() => askKey(m.radio_id, conv?.peer || '')}>Ask for its key</button>{/if}
+              <button class="small" onclick={() => again(m)}>Resend</button></div>
+          {/if}
           {#if canSend && m.packet_id}
             <div class="acts small">
               {#if caps.has('replies')}<button onclick={() => (replyTo = m)}>Reply</button>{/if}

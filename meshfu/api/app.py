@@ -634,6 +634,14 @@ def create_app(cfg, host_options=None):
         at (bits: 32 exact, fewer is rounded to a grid cell; none when not said), so the map can say where each came from."""
         return store.node_channel_positions(radio_id, node_id)
 
+    # ---- the MeshFu channel (services/meshfu_channel.py): its published key and the phone apps' links
+    @app.get("/api/meshfu-channel")
+    def meshfu_channel(who=viewer):
+        """The public MeshFu channel: its key (hex and base64), and for Meshtastic ("MeshFu", slots 1 to 7) and MeshCore
+        ("#meshfu") the name, the app's add-channel link and its QR code."""
+        from ..services import meshfu_channel as MC
+        return MC.info()
+
     # ---- the key library
     @app.get("/api/library")
     def library_list(who=admin):

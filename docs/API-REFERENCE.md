@@ -5,7 +5,7 @@ tokens, roles, live events, examples) is in [API.md](API.md).
 
 **Role** is the least an account needs: `viewer` < `operator` < `admin`; `none` means no sign-in. **Plugin**: the
 route answers 404 while that plugin is switched off. A description in italics is the handler's name: that route
-has no written description yet. 354 routes.
+has no written description yet. 355 routes.
 
 ## accounts
 
@@ -280,6 +280,12 @@ has no written description yet. 354 routes.
 | Method | Path | Role | Plugin | What it does |
 |---|---|---|---|---|
 | GET | `/api/mecp` | viewer |  | _mecp words_ |
+
+## meshfu-channel
+
+| Method | Path | Role | Plugin | What it does |
+|---|---|---|---|---|
+| GET | `/api/meshfu-channel` | viewer |  | The public MeshFu channel: its key (hex and base64), and for Meshtastic ("MeshFu", slots 1 to 7) and MeshCore ("#meshfu") the name, the app's add-channel link and its QR code. |
 
 ## network-check
 
