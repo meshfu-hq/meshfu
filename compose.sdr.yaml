@@ -1,0 +1,12 @@
+# SDR receivers, on top of compose.yaml, for MeshFu Super's Wireless sensors and Weather radio alerts radios when MeshFu
+# runs their decoders itself (rtl_433, or rtl_fm and multimon-ng, with the receiver plugged into this computer):
+#     docker compose -f compose.yaml -f compose.sdr.yaml up -d
+# It lets the container open USB devices directly (device major 189, /dev/bus/usb). That is every USB device of the
+# computer, not only the receivers: use it where MeshFu's administrators may have that. Without it, run the decoder
+# on the computer itself or on another one, and add its output as the radio's source (docs/CONTAINER.md, SDR receivers).
+# The computer's TV driver must not hold the receiver: put the line "blacklist dvb_usb_rtl28xxu" in a file in
+# /etc/modprobe.d on the computer, and take the driver off once with "sudo modprobe -r dvb_usb_rtl28xxu".
+services:
+  meshfu:
+    device_cgroup_rules:                # added to the rules of compose.yaml
+      - "c 189:* rmw"

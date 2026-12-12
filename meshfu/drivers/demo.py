@@ -1,8 +1,10 @@
 """A simulated radio, for trying the program and for the tests. Options: {"period": seconds between simulated packets,
 "leak": True to start a thread per tick and never end it (to test that the host kills a leaking driver)}."""
-import base64, itertools, random, threading, time
+import base64, hashlib, itertools, json, random, threading, time
 
 from .base import Driver, RadioError, fingerprint
+
+PUBLISHED = hashlib.sha256(b"#meshfu").digest()[:16]   # the MeshFu channel's key (docs/MESHFU-CHANNEL.md)
 
 NAMES = [("Alpha", "ALFA"), ("Bravo", "BRVO"), ("Charlie", "CHAR"), ("Delta", "DELT"), ("Echo", "ECHO")]
 WORDS = ["at the bridge", "radio check", "all quiet", "moving to the hut", "copy", "battery low", "weather closing in"]
@@ -11,9 +13,9 @@ WORDS = ["at the bridge", "radio check", "all quiet", "moving to the hut", "copy
 class DemoDriver(Driver):
     protocol, title, mark = "demo", "Demo", "DM"
     capabilities = ("channels", "direct", "position", "replies", "reactions", "waypoints")
-    extras = ("send_waypoint", "delete_waypoint", "silence", "hear")
+    extras = ("send_waypoint", "delete_waypoint", "silence", "hear", "hear_node", "has_key", "add_contact", "read_contact", "contact_code")
     key_lengths = (16, 32)
-    node_tools = (("position", "Request position"),)
+    node_tools = (("position", "Request position"), ("nodeinfo", "Ask for its key"))
     actions = (("reboot", "Restart radio", "Restart this radio now?"),)
     backup_parts = (("channels", "Channels and keys"), ("owner", "Name"))
 
@@ -21,7 +23,7 @@ class DemoDriver(Driver):
         self._stop = threading.Event()
         self._seq = itertools.count(1000)
         self.rnd = random.Random(self.conn)
-        self.me = {"id": "!demo0000", "name": "Demo base"}
+        self.me = {"id": "!demo0000", "name": "Demo base", "pki": bool(self.options.get("pki"))}
         self._chans = {0: ("", b"\x01"), 1: ("Hikers", bytes(range(16)))}
         self.set_state("connecting")
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -36,9 +38,14 @@ class DemoDriver(Driver):
 
     def _packet(self, i, kind, facts, **more):
         raw = bytes(self.rnd.randrange(256) for _ in range(24))
+        hops = self.rnd.randrange(3)
+        # the nodes it came through, as a radio that reports a route does (MeshCore's path); its own random numbers, so the rest stays as it was
+        self._paths = getattr(self, "_paths", None) or random.Random(str(self.conn) + "/path")
+        path = self._paths.sample([self._nid(j) for j in range(len(NAMES)) if j != i], hops) if hops else None
         self.emit("packet", dict({"t": time.time(), "dir": "rx", "via": "radio", "src": self._nid(i), "dst": "^all", "channel": 0, "kind": kind,
-                                  "packet_id": next(self._seq), "hops": self.rnd.randrange(3), "hop_limit": 3, "snr": round(self.rnd.uniform(-12, 9), 1),
-                                  "rssi": self.rnd.randrange(-120, -60), "raw_b64": base64.b64encode(raw).decode(), "facts": facts}, **more))
+                                  "packet_id": next(self._seq), "hops": hops, "hop_limit": 3, "snr": round(self.rnd.uniform(-12, 9), 1),
+                                  "rssi": self.rnd.randrange(-120, -60), "raw_b64": base64.b64encode(raw).decode(), "facts": facts,
+                                  **({"info": {"path": path}} if path else {})}, **more))
 
     def _run(self):
         self.set_state("connected")
@@ -67,6 +74,11 @@ class DemoDriver(Driver):
             raise RadioError("That message is too long for one packet.")
         pid = next(self._seq)
         ack = "delivered" if peer else "sent"
+        if peer and peer in self._stale():                                                   # the radio dropped this node from its list unnoticed:
+            self._stale().discard(peer)                                                      # it refuses, and only then is it known here
+            ack = "failed: PKI_SEND_FAIL_PUBLIC_KEY"
+        elif peer and not self.has_key(peer):                                                # as newer Meshtastic firmware: no key, nothing sent
+            raise RadioError("The radio refused it: PKI_SEND_FAIL_PUBLIC_KEY")
         if peer and self.options.get("nokey") and peer not in getattr(self, "_keyed", set()):     # as a Meshtastic node that has not met this radio yet
             self._keyed = getattr(self, "_keyed", set()) | {peer}
             ack = "failed: PKI_UNKNOWN_PUBKEY"
@@ -79,7 +91,7 @@ class DemoDriver(Driver):
         for i in range(4):
             used = i in self._chans
             name, key = self._chans.get(i, ("", b""))
-            private = used and len(key) > 1
+            private = used and len(key) > 1 and bytes(key) != PUBLISHED          # the MeshFu channel's key is public
             out.append({"index": i, "used": used, "name": name, "primary": i == 0, "private": private, "precision": None,
                         "key_b64": base64.b64encode(key).decode() if used else "", "fp": fingerprint(key) if used else "",
                         "title": "Demo (public)" if used and not name else ""})
@@ -129,7 +141,66 @@ class DemoDriver(Driver):
             raise RadioError("Unknown action.")
         return "The radio will restart shortly."
 
+    # ---- keys for direct messages, as newer Meshtastic firmware (options: {"pki": true} to need them, {"silent": [node,
+    # ...]} for nodes that never answer "Ask for its key")
+    def _stale(self):
+        """Nodes this program believes the radio has a key for, though the radio has dropped them (option "stale")."""
+        if not hasattr(self, "_stale_nodes"):
+            self._stale_nodes = set(self.options.get("stale") or ())
+        return self._stale_nodes
+
+    def has_key(self, node_id):
+        return not self.options.get("pki") or node_id in getattr(self, "_keys", set()) or node_id in self._stale()
+
+    def add_contact(self, node_id, user):
+        if not (user or {}).get("public_key"):
+            raise RadioError("That node's key is not known.")
+        self._keys = getattr(self, "_keys", set()) | {node_id}
+        return True
+
+    # ---- contact codes, as Meshtastic's contact links: a link with a node's name and key (a stand-in form of its own)
+    CODE = "meshfu-demo://v/#"
+
+    @classmethod
+    def code_for(cls, node_id, long_name="", short_name="", key=None):
+        key = key or base64.b64encode(bytes(32 * [int(node_id[-2:], 16)])).decode()
+        body = json.dumps({"node_id": node_id, "long_name": long_name, "short_name": short_name, "public_key": key}, separators=(",", ":")).encode()
+        return cls.CODE + base64.urlsafe_b64encode(body).decode().rstrip("=")
+
+    def read_contact(self, text):
+        text = str(text or "").strip()
+        if not text.startswith(self.CODE):
+            raise RadioError("That is not a demo contact code.")
+        try:
+            b64 = text[len(self.CODE):]
+            c = json.loads(base64.urlsafe_b64decode(b64 + "=" * (-len(b64) % 4)))
+            return {"node_id": str(c["node_id"]), "long_name": str(c.get("long_name") or ""), "short_name": str(c.get("short_name") or ""),
+                    "hw": "DEMO", "role": "CLIENT", "public_key": str(c["public_key"])}
+        except (ValueError, KeyError, TypeError):
+            raise RadioError("That contact code could not be read: part of it is missing or changed.")
+
+    def contact_code(self, node_id=None):
+        nid = node_id or self.me["id"]
+        name = self.me["name"] if nid == self.me["id"] else next((n for i, (n, _) in enumerate(NAMES) if self._nid(i) == nid), "")
+        return {"link": self.code_for(nid, name, name[:4].upper()), "node_id": nid, "name": name}
+
+    def hear_node(self, node_id, key, via="radio"):
+        """For the tests: act as if a node's details were heard, with this key, over the air or through MQTT."""
+        self.emit("packet", {"t": time.time(), "dir": "rx", "via": via, "src": node_id, "dst": "^all", "kind": "nodeinfo", "packet_id": next(self._seq),
+                             "facts": [{"fact": "node", "node_id": node_id, "public_key": key}]})
+        return True
+
     def node_tool(self, name, node_id):
+        if name == "nodeinfo":
+            self.asked = getattr(self, "asked", 0) + 1
+            if node_id not in (self.options.get("silent") or ()):
+                def answer():
+                    self._keys = getattr(self, "_keys", set()) | {node_id}
+                    key = base64.b64encode(bytes(32 * [int(node_id[-2:], 16)])).decode()
+                    self.emit("packet", {"t": time.time(), "dir": "rx", "via": "radio", "src": node_id, "dst": self.me["id"], "kind": "nodeinfo",
+                                         "packet_id": next(self._seq), "facts": [{"fact": "node", "node_id": node_id, "public_key": key}]})
+                threading.Timer(float(self.options.get("answer_after", 0.3)), answer).start()
+            return "Sent this radio's details and asked for its own, which carry its key. The answer can take a minute, and a node answers such a request only now and then."
         if name != "position":
             raise RadioError("Unknown request.")
         threading.Timer(0.05, lambda: self.emit("tool", {"tool": name, "node_id": node_id, "ok": True, "text": "position received", "t": time.time()})).start()

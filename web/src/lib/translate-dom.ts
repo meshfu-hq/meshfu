@@ -52,7 +52,10 @@ export function translator(doc: Document, words: Record<string, string>) {
           const parts = core.split(sep)
           if (parts.length < 2 || parts.length > 40) continue
           const said = parts.map((part) => say(part, depth + 1))
-          if (said.some((part, i) => part !== parts[i])) { out = said.join(sep); break }
+          // only when no piece is left in English words (a name or a number may stay): a sentence half in one
+          // language and half in another reads worse than one left whole in English
+          const english = (part: string, i: number) => part === parts[i] && /\b[a-z]{3,}\b[^]*\b[a-z]{3,}\b/.test(part)
+          if (said.some((part, i) => part !== parts[i]) && !said.some(english)) { out = said.join(sep); break }
         }
       }
       out = out === undefined ? core : out

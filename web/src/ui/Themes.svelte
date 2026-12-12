@@ -6,6 +6,8 @@
   import { BUILTIN, COLOR_KEYS, offered, cleanTheme, problems, download, type ThemeDef, type ColorKey } from '../lib/themes.svelte'
   import { app, attempt, say } from '../lib/state.svelte'
   import { api } from '../lib/api'
+  import { sorter } from '../lib/sorting.svelte'
+  import SortPick from './SortPick.svelte'
 
   const admin = $derived(app.me?.role === 'admin')
   let editing = $state(''), before = $state<ThemeDef | null>(null), picker = $state<HTMLInputElement>()
@@ -70,6 +72,15 @@
   }
   const setDefault = (key: string) => saveOffered(offered.themes, key)
 
+  // the three groups sort the same way, each within itself: by name, by what is in use, or as they come
+  type Row = { t: ThemeDef; key: string; n: number }
+  function rows<T extends ThemeDef>(list: T[], key: (t: T) => string): Row[] { return list.map((t, n) => ({ t, key: key(t), n })) }
+  const themeSort = sorter<Row>('look-themes', {
+    order: { label: 'Usual order', get: (x) => x.n, kind: 'order' },
+    name: { label: 'Name', get: (x) => (x.key === 'my:' + editing && before ? before.name : x.t.name) },     // a theme being renamed stays put until it is done
+    use: { label: 'In use', get: (x) => prefs.theme === x.key, kind: 'flag' },
+    dflt: { label: 'Server default', get: (x) => offered.dflt === x.key, kind: 'flag' },
+  }, 'order')
   const editTheme = $derived(own(editing))
   const issues = $derived(editTheme ? problems(editTheme.colors) : [])
 </script>
@@ -120,7 +131,7 @@
 {/snippet}
 
 <div class="card">
-  <h3>Themes</h3>
+  <div class="row" style="margin-bottom:0.5em"><h3 class="grow" style="margin:0">Themes</h3><SortPick s={themeSort} /></div>
   <p class="small soft">Pick a theme, or duplicate one and change its colors. Your own themes are kept on this device; export one to keep it or use it elsewhere.</p>
   <label class="theme" class:on={prefs.theme === 'system'}>
     <span class="pv split" aria-hidden="true"></span>
@@ -128,13 +139,13 @@
     <span class="acts">{#if prefs.theme !== 'system'}<button class="mini" onclick={() => use('system')}>Use</button>{/if}</span>
   </label>
   <div class="head small">Built in</div>
-  {#each BUILTIN as t (t.key)}{@render row(t, t.key, 'builtin')}{/each}
+  {#each themeSort.sort(rows(BUILTIN, (t) => t.key)) as x (x.key)}{@render row(x.t, x.key, 'builtin')}{/each}
   {#if offered.themes.length}
     <div class="head small">Offered by this server</div>
-    {#each offered.themes as t (t.id)}{@render row(t, 'srv:' + t.id, 'server')}{/each}
+    {#each themeSort.sort(rows(offered.themes, (t) => 'srv:' + t.id)) as x (x.key)}{@render row(x.t, x.key, 'server')}{/each}
   {/if}
   <div class="head small">Yours, on this device</div>
-  {#each mine as t (t.id)}{@render row(t, 'my:' + t.id, 'mine')}{:else}<p class="small soft">None yet: press Duplicate beside any theme to make one.</p>{/each}
+  {#each themeSort.sort(rows(mine, (t) => 'my:' + t.id)) as x (x.key)}{@render row(x.t, x.key, 'mine')}{:else}<p class="small soft">None yet: press Duplicate beside any theme to make one.</p>{/each}
   <div class="row small" style="margin-top:0.6em"><span>Import a theme file:</span><input type="file" accept=".json,application/json" bind:this={picker} onchange={importFile} style="width:auto" /></div>
   {#if look.theme === 'night' && !prefs.theme.startsWith('my:')}<p class="small soft">The night theme always uses red. The accent color below applies to the other built-in themes.</p>{/if}
 </div>

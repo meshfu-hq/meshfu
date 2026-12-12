@@ -179,6 +179,24 @@ class Host:
         self.store.audit(who, "plugin enabled", "%s %s (%s; granted: %s)" % (pid, e.version, e.trust, ", ".join(e.manifest["requires"] + sorted(allowed)) or "nothing"))
         return self.new_key(pid)
 
+    def set_optional(self, pid, optional_allowed=(), who="admin"):
+        """Change which optional permissions a plugin that is switched on may use. Its required ones, its key and its
+        on/off state stay as they are; the change is in force at once."""
+        e = self.entries.get(pid)
+        if e is None:
+            raise KeyError(pid)
+        if not self.enabled(pid):
+            raise ValueError("Switch the plugin on first.")
+        opt = {o["scope"] for o in e.manifest["optional"]}
+        allowed = set(optional_allowed) & opt
+        before = {r["scope"] for r in self.store.grants(pid) if r["allowed"] and not r["required"]}
+        rows = [(s, True, True) for s in e.manifest["requires"]] + [(s, False, s in allowed) for s in sorted(opt)]
+        self.store.set_grants(pid, rows)
+        added, removed = sorted(allowed - before), sorted((before & opt) - allowed)
+        if added or removed:
+            self.store.audit(who, "plugin permissions changed", "%s %s (allowed: %s; withdrawn: %s)" % (pid, e.version, ", ".join(added) or "nothing", ", ".join(removed) or "nothing"))
+        return {"added": added, "removed": removed}
+
     def disable(self, pid, who="admin"):
         self.store.plugin_set(pid, False, "[]")
         self.store.revoke_app_keys(pid, self.clock())
@@ -773,7 +791,19 @@ class Ctx:
         if isinstance(step, dict):
             keep["contour_step"] = {u: max(1, int(step[u])) for u in ("ft", "m") if isinstance(step.get(u), (int, float))}
         self._host.overlays[(self.id, id)] = {"meta": dict(keep, name=str(name)[:80], kind=kind), "tile": tile, "shapes": shapes}
-        pub = self._host.providers.get("publish")            # pages list the layer (again) at once
+        self._layers_changed()
+
+    def overlay_remove(self, id):
+        """Take one of this plugin's map layers out of Layers at once (a map an administrator removed). True if it was
+        there. Pages drop it from their list and from the map."""
+        self._check("map:draw")
+        gone = self._host.overlays.pop((self.id, str(id)), None) is not None
+        if gone:
+            self._layers_changed()
+        return gone
+
+    def _layers_changed(self):
+        pub = self._host.providers.get("publish")            # pages list the layers again at once
         if pub:
             try:
                 pub(None, "layers", None)
@@ -874,7 +904,8 @@ class Ctx:
 
     def sign_in(self, name, password, how="sign-in"):
         """Check a MeshFu name and password (signin:check): {"name", "role"} or None. Wrong passwords count towards
-        the same limit as on the page; every try is in the audit log."""
+        the same limit as on the page; every try is in the audit log. Adult and kid accounts (the simplified levels) are
+        refused here: they sign in only on MeshFu's own page."""
         self._check("signin:check")
         check = self._host.providers.get("check_password")
         if not check:
@@ -882,6 +913,11 @@ class Ctx:
         try:
             acc = check(str(name or ""), str(password or ""), "%s through %s" % (how, self.id))
         except Exception:
+            return None
+        if acc["role"] in ("adult", "kid"):         # the simplified levels sign in only on MeshFu's own page (api/simple_access.py)
+            audit = getattr(self._host.store, "audit", None)
+            if audit:
+                audit(acc["name"], "%s through %s refused (%s account)" % (how, self.id, acc["role"]))
             return None
         return {"name": acc["name"], "role": acc["role"]}
 
@@ -946,6 +982,12 @@ class Ctx:
         self._check("maps:use")
         return await self._host.providers["tile"](int(z), int(x), int(y))
 
+    async def layer_tile(self, layer_id, z, x, y):
+        """A tile of one of MeshFu's map layers, as ctx.layers() lists them (maps:use): (bytes, media type). It comes
+        through MeshFu's store of tiles, so a tile viewed or downloaded before works offline."""
+        self._check("maps:use")
+        return await self._host.providers["layer_tile"](str(layer_id), int(z), int(x), int(y))
+
     # ---- reading
     def radios(self):
         self._check("radios:read")
@@ -966,6 +1008,13 @@ class Ctx:
                 n.pop(k, None)
             out.append(n)
         return out
+
+    def incidents(self, state=None):
+        """The incident list (incidents:read): every emergency report heard or sent, newest first; state "open" for the
+        open ones only."""
+        self._check("incidents:read")
+        fn = self._host.providers.get("incidents")
+        return [dict(r) for r in fn(state if state in ("open", "resolved") else None)] if fn else []
 
     def channels(self, radio):
         """A radio's channels as last read, without their keys: [{index, name, private, ...}]."""
@@ -1007,7 +1056,18 @@ class Ctx:
     def messages(self, radio, channel=None, peer=None, limit=100):
         target = radio + ("/channel/%s" % channel if channel is not None else "/direct/%s" % peer if peer else "")
         self._check("messages:read@" + target)
+        if getattr(self._host.store, "lock", None) is not None:      # kept history while locked: refused, with the reason
+            self._host.store.lock.need("messages")
         return self._host.store.messages(radio, channel=channel, peer=peer, limit=min(int(limit), 500))
+
+    def contacts(self):
+        """The contacts (people, not radios): [{id, name, calls, nodes: [{radio, node_id, protocol}], phones: [{number,
+        label}], locked}] (contacts:read). Phone numbers are there for an SMS radio to reach them; e-mail addresses and
+        notes are not passed on. While the lock on contacts is closed (docs/LOCK.md) a contact comes with locked: true,
+        its name, call signs and phones empty and its nodes kept, so alerts over the mesh still reach its radios."""
+        self._check("contacts:read")
+        return [{"id": p["id"], "name": p["name"], "calls": list(p.get("calls") or []), "nodes": list(p.get("nodes") or []),
+                 "phones": list(p.get("phones") or []), "locked": bool(p.get("locked"))} for p in self._host.store.people()]
 
     def metrics_latest(self, radio=None, since=0.0):
         """The newest reading of each kind from each node since a time: [{radio_id, node_id, key, value, t}]."""
@@ -1076,7 +1136,8 @@ class Ctx:
 
     def on(self, event, fn):
         """Live events, delivered only where the grants allow."""
-        scope = {"node": "nodes:read", "message": "messages:read", "packet": "packets:read", "position": "positions:read", "tool": "radios:control", "alert": "alerts:raise"}.get(event)
+        scope = {"node": "nodes:read", "message": "messages:read", "packet": "packets:read", "position": "positions:read", "tool": "radios:control", "alert": "alerts:raise",
+                 "incident": "incidents:read", "incidents": "incidents:read"}.get(event)
 
         def listener(radio_id, kind, data):
             if kind != event:

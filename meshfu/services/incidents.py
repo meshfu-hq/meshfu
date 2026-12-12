@@ -5,7 +5,7 @@ or withdraws a mistake closes that sender's open incidents. A line from someone 
 (acknowledged, help coming, stand by) counts as an acknowledgement of the newest open incident in that
 conversation. Drills are listed but are never an alarm. Node ids can be forged, so an incident is a report to be
 checked, not a fact."""
-import asyncio, time
+import asyncio, collections, time
 
 from .. import mecp
 
@@ -69,6 +69,9 @@ class Incidents:
             return
         if self.store._one("SELECT 1 AS x FROM incidents WHERE message_id=?", (m["id"],)):
             return                               # the same message again (its delivery mark changed)
+        done = self.__dict__.setdefault("_counted", collections.OrderedDict())
+        if m["id"] in done:
+            return                               # an answer or all-clear already counted, again with its delivery mark
         p = mecp.parse(m["text"])
         if not p:
             return
@@ -83,6 +86,14 @@ class Incidents:
             return                               # our own report going out again is the same incident
         conv = (radio_id, m.get("channel"), m.get("peer"))
         same_conv = "radio_id=? AND channel IS ? AND peer IS ?"
+        if mine:                                 # the same report of ours again (resent, even when its echo comes late) is the same incident
+            for row in self.store._all("SELECT severity, codes, text FROM incidents WHERE state='open' AND mine=1 AND %s" % same_conv, conv):
+                if "MECP/%d/%s%s" % (row["severity"], row["codes"], (" " + row["text"]) if row["text"] else "") == m["text"]:
+                    return
+        if p["ends"] or p["answers"]:
+            done[m["id"]] = True
+            while len(done) > 5000:
+                done.popitem(last=False)
         if p["ends"]:
             self.store._run("UPDATE incidents SET state='resolved', last_t=?, note=? WHERE state='open' AND %s AND (from_id IS ? OR mine=?)" % same_conv,
                             (m["t"], mecp.in_words(p)) + conv + (m.get("from_id"), 1 if mine else -1))
@@ -92,8 +103,7 @@ class Incidents:
             if row and (bool(row["mine"]) != mine or row["from_id"] != m.get("from_id")):
                 self.store._run("UPDATE incidents SET acks=acks+1, last_t=?, note=? WHERE id=?", (m["t"], mecp.in_words(p), row["id"]))
                 return self._changed()
-            if row:
-                return
+            return                               # an answer is never an incident of its own, even when what it answered has closed
         lat, lon = p["lat"], p["lon"]
         if lat is None and m.get("from_id"):     # no place in the report: where the sender was last known to be
             n = self.store.node(radio_id, m["from_id"])

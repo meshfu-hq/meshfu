@@ -24,6 +24,7 @@ AREAS = {
     "packets": ("read",),
     "metrics": ("read",),
     "contacts": ("read", "write"),
+    "incidents": ("read",),         # the incident list (emergency reports heard or sent)
     "history": ("read",),
     "alerts": ("raise",),
     "map": ("draw",),

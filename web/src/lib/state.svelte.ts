@@ -12,6 +12,7 @@ function serverThemes(p: any) {
   if (!prefs.themeChosen && offered.dflt && prefs.theme !== offered.dflt) prefs.theme = offered.dflt
 }
 import { untrack } from 'svelte'
+import { heardVoice } from './mtvoice.svelte'
 
 export type Conv = { radio: string; channel: number | null; peer: string | null }
 export type Radio = { id: string; protocol: string; label: string; color: string | null; enabled: number; status: any; about: any; channels: any[]; restarts: number; link?: { how: string; note: string }; last_heard?: number | null }
@@ -32,7 +33,7 @@ export const app = $state({
   stale: false,                              // the server now serves a newer page than the one that is open
   drawings: { type: 'FeatureCollection', features: [], kinds: {} } as any,   // boundaries and marks people drew on the map
   mecpFor: '' as string,                     // 'radio|channel': open the emergency report composer for this channel
-  placing: false,                            // the map is waiting for a click that sets the home base
+  placing: false as boolean | { radio: string; node: string; name: string },   // the map waits for a click: the home base (true) or a node's location
   dark: { on: false, report: [] as string[], by: '', busy: false } as any,   // go dark: no radio, no outside request
   chips: JSON.parse(localStorage.getItem('meshfu-chips') || '{}') as Record<string, { plugin: string; label: string; since?: number; until?: number; text?: string; ring?: boolean }>,
   layers: [] as any[],                       // map layers on offer (base maps and overlays)
@@ -48,6 +49,7 @@ export const app = $state({
   tak: null as any,
   layersOpen: false,                          // a plugin asked for the map's layer panel to open                                   // goes up when a bulletin is posted or removed, on the page or over the mesh
   pairing: null as any,
+  permsFor: '',                               // a plugin's page asked for its permissions in the Plugin manager
   scheduled: [] as any[],
   waypoints: [] as any[],
   incidents: [] as any[],
@@ -57,6 +59,7 @@ export const app = $state({
   settingsTab: 'general' as string,          // the section of Settings to open                  // this account's own quick responses
   answers: [] as any[],
   bridges: [] as any[],
+  voiceBridges: [] as any[],          // voice bridges (services/voice_bridges.py)
   people: [] as any[],
   manage: null as string | null,
   nodeBox: null as null | { radio: string; node: string },
@@ -168,7 +171,28 @@ let threadsTimer: ReturnType<typeof setTimeout> | null = null
 let takTimer: ReturnType<typeof setTimeout> | null = null
 function threadsSoon() {
   if (threadsTimer) return
-  threadsTimer = setTimeout(async () => { threadsTimer = null; setThreads((await attempt(() => api('/api/threads'))) || app.threads) }, 400)
+  threadsTimer = setTimeout(async () => {
+    threadsTimer = null
+    if (simpleLevel()) setThreads((await attempt(() => api('/api/simple/state')))?.threads || app.threads)
+    else setThreads((await attempt(() => api('/api/threads'))) || app.threads)
+  }, 400)
+}
+
+/** The simplified levels (adult, kid: api/simple_access.py on the server): an account of either is answered only through
+ * /api/simple, with what its view needs and may see. */
+export const simpleLevel = () => app.me?.role === 'adult' || app.me?.role === 'kid'
+
+export async function loadSimple() {
+  const s = await api('/api/simple/state')
+  app.layers = s.layers || []
+  app.radios = s.radios || []
+  setThreads(s.threads || [])
+  setNodes(groupNodes(s.nodes || []))
+  app.people = s.people || []
+  app.location = s.home ? { fix: s.home } : null
+  app.plugins = s.safety ? [{ id: 'safety', enabled: true }] : []
+  app.waypoints = []
+  if (app.conv) await openConv(app.conv)
 }
 
 // A Reticulum peer that announces no name (or the apps' "Anonymous Peer") is kept like any node but left out of the lists
@@ -239,6 +263,7 @@ export async function loadAll() {
   setNodes(groupNodes(nodes.nodes))
   app.my = nodes.me
   ;[app.answers, app.bridges, app.people, app.location, app.tak] = await Promise.all([api('/api/answers'), api('/api/bridges'), api('/api/people'), api('/api/location'), api('/api/tak')])
+  app.voiceBridges = await api('/api/voice-bridges').catch(() => [])
   ;[app.scheduled, app.macros, app.waypoints] = await Promise.all([api('/api/scheduled'), api('/api/macros'), api('/api/waypoints')])
   app.incidents = await api('/api/incidents')
   api('/api/upkeep').then((v) => (app.upkeep = v)).catch(() => {})
@@ -256,6 +281,12 @@ export async function loadAll() {
 export async function openConv(c: Conv) {
   app.conv = c
   const q = c.peer ? 'peer=' + encodeURIComponent(c.peer) : 'channel=' + c.channel
+  if (simpleLevel()) {                              // an adult account: its own conversations only, through /api/simple
+    app.messages = (await attempt(() => api(`/api/simple/messages?radio=${encodeURIComponent(c.radio)}&${q}`))) || []
+    await attempt(() => api('/api/simple/seen', 'POST', { radio: c.radio, ...(c.peer ? { peer: c.peer } : { channel: c.channel }) }))
+    threadsSoon()
+    return
+  }
   app.messages = (await attempt(() => api(`/api/radios/${c.radio}/messages?${q}`))) || []
   await attempt(() => api(`/api/radios/${c.radio}/seen`, 'POST', c.peer ? { peer: c.peer } : { channel: c.channel }))
   threadsSoon()
@@ -266,6 +297,7 @@ export const taps = new Set<(e: LiveEvent) => void>()
 
 function onEvent(e: LiveEvent) {
   const rid = e.radio
+  if (simpleLevel()) { onSimpleEvent(e); return }
   for (const t of taps) { try { t(e) } catch { /* a listener's own trouble */ } }
   if (e.kind === 'status' && rid) {
     const r = app.radios.find((x) => x.id === rid)
@@ -274,10 +306,14 @@ function onEvent(e: LiveEvent) {
     nodeSoon(rid, e.data, false)
   } else if (e.kind === 'node_gone' && rid) {
     nodeSoon(rid, e.data, true)
+  } else if (e.kind === 'views') {                      // an account's view changed: lib/view.svelte.ts reads its own again
+    window.dispatchEvent(new Event('meshfu-views'))
   } else if (e.kind === 'layers') {
     attempt(async () => { app.layers = (await api('/api/layers')).layers })
   } else if (e.kind === 'voicemail' && e.radio) {
     say(`New voicemail from ${e.data.name || nodeName(e.radio, e.data.from)} (${e.data.seconds} s), under Reticulum, Voice rooms.`)
+  } else if (e.kind === 'ptt' && e.radio && e.data) {   // push-to-talk voice heard on a Meshtastic radio (lib/mtvoice.svelte.ts)
+    heardVoice(e.radio, e.data)
   } else if (e.kind === 'voice' && e.radio) {          // a call on a Reticulum radio: ringing, calling, in call, ended
     app.call = { ...e.data, radio: e.radio }
   } else if (e.kind === 'prefs') {
@@ -298,8 +334,11 @@ function onEvent(e: LiveEvent) {
     app.upkeep = { ...app.upkeep, ...e.data, mecp: { ...app.upkeep.mecp, ...e.data.mecp } }
     api('/api/config').then((c) => { if (app.config) app.config = { ...app.config, protocols: c.protocols } }).catch(() => {})
   } else if (e.kind === 'alert') {
-    if (e.data.kind !== 'link') play('diag_error')        // a lost link was already sounded when it dropped
+    if (e.data.kind === 'same' && e.data.level === 'urgent') siren(1)      // a weather radio's warning sounds like an URGENT report
+    else if (e.data.kind !== 'link') play('diag_error')        // a lost link was already sounded when it dropped
     say(`${e.data.title}: ${e.data.text}`)
+    if (e.data.kind === 'same' && app.alerts !== 'off' && 'Notification' in window && Notification.permission === 'granted')
+      new Notification(e.data.title, { body: e.data.text, tag: 'meshfu-alert-' + e.data.key })
   } else if (e.kind === 'waypoints') {
     attempt(async () => { app.waypoints = await api('/api/waypoints') })
   } else if (e.kind === 'scheduled') {
@@ -336,6 +375,8 @@ function onEvent(e: LiveEvent) {
     app.answers = []
   } else if (e.kind === 'bridges' || e.kind === 'bridge') {
     attempt(async () => { app.bridges = await api('/api/bridges') })
+  } else if (e.kind === 'voice_bridges' || e.kind === 'voice_bridge') {
+    voiceBridgesSoon()
   } else if (e.kind === 'people') {
     attempt(async () => { app.people = await api('/api/people'); setNodes(groupNodes((await api('/api/nodes')).nodes)) })
   } else if (e.kind === 'radios' || e.kind === 'channels') {
@@ -349,14 +390,36 @@ function onEvent(e: LiveEvent) {
 
 let stop: (() => void) | null = null
 
+/** The live events an adult or kid account gets (the server sends it nothing else): its messages, its people's radios,
+ * and a change of its view. */
+function onSimpleEvent(e: LiveEvent) {
+  const rid = e.radio
+  if (e.kind === 'node' && rid) nodeSoon(rid, e.data, false)
+  else if (e.kind === 'node_gone' && rid) nodeSoon(rid, e.data, true)
+  else if (e.kind === 'views') { window.dispatchEvent(new Event('meshfu-views')); attempt(loadSimple) }      // its view, or what it may see, changed
+  else if (e.kind === 'message') {
+    alertFor(e.data)
+    if (sameConv(app.conv, e.data)) {
+      const i = app.messages.findIndex((m) => m.id === e.data.id)
+      if (i >= 0) app.messages[i] = e.data
+      else {
+        app.messages.push(e.data)
+        if (e.data.direction === 'rx' && app.conv) api('/api/simple/seen', 'POST', { radio: app.conv.radio, ...(app.conv.peer ? { peer: app.conv.peer } : { channel: app.conv.channel }) }).catch(() => {})
+      }
+    }
+    threadsSoon()
+  }
+}
+
 export async function start() {
   app.config = await api('/api/config')
   if (app.config.tiles?.startsWith('/')) app.config.tiles = location.origin + app.config.tiles      // the map library wants whole addresses
   await loadLanguages()
   try { app.me = await api('/api/me') } catch { app.me = null; return }
-  await loadAll()
+  const load = simpleLevel() ? loadSimple : loadAll
+  await load()
   stop?.()
-  stop = live(onEvent, () => attempt(loadAll), (up) => { app.online = up })
+  stop = live(onEvent, () => attempt(load), (up) => { app.online = up })
 }
 
 export async function signOut() {
@@ -458,3 +521,9 @@ export function setChip(plugin: string, key: string, spec: any) {
   localStorage.setItem('meshfu-chips', JSON.stringify(app.chips))
 }
 export function chime() { for (let i = 0; i < 4; i++) setTimeout(beep, i * 400) }
+
+let vbTimer: ReturnType<typeof setTimeout> | null = null
+function voiceBridgesSoon() {
+  if (vbTimer) return
+  vbTimer = setTimeout(() => { vbTimer = null; attempt(async () => { app.voiceBridges = await api('/api/voice-bridges') }) }, 500)
+}

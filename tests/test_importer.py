@@ -35,7 +35,7 @@ def test_a_multimesh_folder_comes_across(tmp_path):
     assert done["radios"] == 1 and done["nodes"] == 1 and done["messages"] == 1 and done["readings"] == 2 and done["bridges"] == 0
     assert s.radio("mt3")["color"] == "#112233" and s.add_radio("meshtastic", "tcp:x")["id"] == "mt4"       # ids go on from where Multimesh stopped
     n = s.node("mt3", "!a")
-    assert (n["nickname"], n["person_id"], n["lat"]) == ("Al", 1, 47) and s.people()[0]["nodes"] == [{"radio": "mt3", "node_id": "!a"}]
+    assert (n["nickname"], n["person_id"], n["lat"]) == ("Al", 1, 47) and s.people()[0]["nodes"] == [{"radio": "mt3", "node_id": "!a", "protocol": "meshtastic"}]
     assert s.threads()[0]["unread"] == 1 and s.messages("mt3", channel=1)[0]["text"] == "hello"
     assert s.history("mt3", "!a", hours=1e9) == [{"t": 44, "battery": 80.0, "snr": 5.5}] and s.pref("mine_color") == "#abcdef" and s.pref("unrelated") is None
     assert len(s.tracks("mt3", hours=1e9)) == 1

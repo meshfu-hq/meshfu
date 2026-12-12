@@ -326,6 +326,12 @@ TAK client; they are tested against the simulated radio, recorded formats and lo
   translator. `tools/lang/strings.py` (with `web/tools/svelte-strings.mjs`) lists every sentence for a
   translator; `tools/lang/pack.py` makes a language file from a translated list. What people wrote (messages,
   names) is marked `translate="no"` and left alone. Dates stay YYYY-MM-DD in every language.
+  English (UK), English (Canada) and English (Australia) (2026-12-11) hold only the sentences spelled differently
+  (colour, centre, licence; -ise in the UK and Australia, -ize in Canada) and fall back to US English for the rest;
+  `tools/lang/english_variants.py` makes them from the sentence list with a reviewed word list that never touches
+  names, `{fields}`, addresses or code (`tools/lang/english_variants_review.md` lists every sentence with meter,
+  center, license, program, dialog or tire and why). Until a language is picked under Look, the browser's own
+  languages choose one. Numbers, sorting and zone names follow the chosen language; units are chosen separately.
 - **TAK management plugin (2026-12-05).** `services/takadmin.py`, off by default, administrators only: for TAK
   servers that run on the same machine in containers, service controls (status, start, stop, restart, logs),
   onboarding (users with a password and an enrollment QR code; client certificates and their data packages;

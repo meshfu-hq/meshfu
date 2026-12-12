@@ -84,3 +84,17 @@ def test_many_readers_at_once(tmp_path):
     [t.start() for t in ts]
     [t.join() for t in ts]
     assert wrong == []
+
+
+def test_a_nodes_latest_position_on_each_channel():
+    # what each channel was told, at the precision it was told, newest first (the map's "Location by channel")
+    s = Store(":memory:")
+    s.add_radio("meshtastic", "tcp:1")
+    put = lambda t, ch, lat, prec, src=None: s.record_packet("mt1", {"t": t, "channel": ch, "facts": [dict({"fact": "position", "node_id": "!a", "lat": lat, "lon": 1.0, "precision": prec}, **({"source": src} if src else {}))]})
+    put(100, 0, 44.50, 13)
+    put(200, 0, 44.51, 13)          # a later one on the same channel replaces it
+    put(150, 1, 44.5012345, 32)     # exact on a private channel
+    put(120, None, 44.4, 12, "nodedb")
+    rows = s.node_channel_positions("mt1", "!a")
+    assert [(r["channel"], r["lat"], r["precision"]) for r in rows] == [(0, 44.51, 13), (1, 44.5012345, 32), (None, 44.4, 12)]
+    assert rows[2]["source"] == "nodedb" and s.node_channel_positions("mt1", "!nobody") == []

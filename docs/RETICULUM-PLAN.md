@@ -501,3 +501,26 @@ Open before 1.0: Columba on a real phone; MeshChatX's side of call audio; addres
 against Sideband; RNode setup on a real board; voice notes sent from the browser in a form other clients play, and
 Codec2 playback; rooms shown as MeshFu channels; Loom on PyPI. The remaining phase 4 plugins (file sync, bulletin
 board, HF and sound-card modems, Bluetooth LE to Columba phones, RNS over HTTP) come after 1.0.
+
+## Toward 1.0 (MeshFu 0.99.3, Loom 0.99.3)
+
+- **Voice notes play in the page.** Loom now keeps a received Codec2 note with its mode in the name
+  (`voice-note-2400.c2`); Codec2 is raw frames with no header, so the mode is needed to play it. The Reticulum plugin
+  turns Codec2 into a WAV file on request with pycodec2 (libcodec2, LGPL-2.1), which it already carries; Opus notes are
+  handed to the browser as the Ogg file they came in. Chosen over a WebAssembly Codec2 in the page: nothing new to
+  ship or build, every page stays as light as it is, and a note of a minute at 2400 bit/s is 18 KB, turned into
+  sound in milliseconds. A ▶ Play button sits under the message in the chat and beside the file under Files. Notes kept
+  before this have no mode in their name and are played as 2400 bit/s (what Sideband sends), with a note saying so.
+  Codec2 450 and 450PWB have no binding in pycodec2 and stay download-only.
+- **Rooms are channels.** Rooms joined with Loom's Rooms plugin (Reticulum Relay Chat) are MeshFu channels from
+  number 64 up, after the groups: listed with the radio's channels and in the Inbox, read, sent to (up to 350 bytes a
+  line), with unread counts like any channel. A room keeps its number while the radio exists; lines said while MeshFu
+  was not listening are caught up once from Loom's history. A room is open to anyone on its hub, so it is never
+  bridged. Rooms are joined on the node page; clearing a room's channel leaves it. A line's sender is shown by their
+  LXMF address (worked out from their identity), so their name leads to the same person as their direct messages.
+- **Voice and Library inside MeshFu's container**: they have been inside the Reticulum plugin since 0.99.0 (checked
+  on the test install's Super image: both load), so nothing changes in the images. The container guide now says how
+  to get LXST and where Library's ZIM files go.
+- **Loom on PyPI**: `meshfu-loom`, `meshfu-loom-voice` and `meshfu-loom-library` 0.99.3 build as sdist and wheel and
+  pass `twine check --strict`; installed from the wheels in an empty environment, Loom starts and both add-ons load.
+  The names are free on PyPI. Publishing waits for the word to release.

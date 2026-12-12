@@ -3,6 +3,8 @@
   import { app, attempt, say } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import { dateText, timeText } from '../lib/prefs.svelte'
+  import { sorter } from '../lib/sorting.svelte'
+  import SortPick from './SortPick.svelte'
 
   let v: any = $state(null), edit: any = $state(null), kitId = $state(''), who = $state(''), base = $state(location.origin), radio = $state(''), withTak = $state(true)
   let sheet: any = $state(null), busy = $state(''), wrote: any = $state(null), sheetEl: HTMLElement | undefined = $state()
@@ -47,6 +49,16 @@
 .top{display:flex;justify-content:space-between;align-items:baseline;border-bottom:2px solid #000;padding-bottom:2mm}.roles{display:flex;gap:8mm;flex-wrap:wrap;margin:3mm 0}.roles div{border:1px solid #000;padding:2mm 4mm}.roles b{display:block;font-size:14pt}
 .codes{display:flex;gap:8mm;flex-wrap:wrap}.code{width:56mm;break-inside:avoid}.code svg,.code img{width:52mm;height:52mm;display:block}.small{font-size:8.5pt}.warn{border:1px solid #000;padding:2mm;margin-top:6mm;font-size:8.5pt}section{break-inside:avoid}`
   const stamp = (t: number) => { const x = new Date(t * 1000); return dateText(x) + ' ' + timeText(x) }
+  // the kits sort by anything their line shows
+  const kitSort = sorter<any>('provision-kits', {
+    name: { label: 'Name', get: (k) => k.name },
+    channels: { label: 'Channels', get: (k) => k.channels.length, kind: 'number' },
+    role: { label: 'Mesh role', get: (k) => roleName(k.mesh_role) },
+    region: { label: 'Region', get: (k) => k.region },
+    team: { label: 'TAK team', get: (k) => (k.tak.server ? k.tak.team : null) },
+    takRole: { label: 'TAK role', get: (k) => (k.tak.server ? k.tak.role : null) },
+    maps: { label: 'Map files', get: (k) => k.maps.length, kind: 'number' },
+  }, 'name')
 </script>
 
 <div class="page">
@@ -57,8 +69,8 @@
     <p class="small soft">Get a device ready without typing into it. A kit bundles channels, a mesh role, a TAK server and maps. Hand it over as a printed sheet of QR codes, or write it straight into a radio connected to this server. Nothing here installs firmware.</p>
 
     <div class="card">
-      <h3>Kits</h3>
-      {#each v.kits as k (k.id)}
+      <div class="row hd"><h3 class="grow">Kits</h3>{#if v.kits.length}<SortPick s={kitSort} />{/if}</div>
+      {#each kitSort.sort(v.kits) as k (k.id)}
         <div class="row line"><div class="grow"><strong translate="no">{k.name}</strong>
             <div class="small soft">{k.channels.length} channel(s) · {roleName(k.mesh_role)}{k.region ? ' · ' + k.region : ''}{k.tak.server ? ` · TAK: ${k.tak.team}, ${k.tak.role}` : ''}{k.maps.length ? ` · ${k.maps.length} map file(s)` : ''}</div></div>
           <button onclick={() => (edit = JSON.parse(JSON.stringify(k)))}>Edit</button>
@@ -141,7 +153,7 @@
                 {#if sheet.tak.enroll}<div class="code"><img src={sheet.tak.enroll.qr} alt="TAK enrollment code" /></div>{/if}
                 {#if sheet.tak.package}<div class="code">{@html sheet.tak.package.qr}<span class="small">Connection package</span></div>{/if}
                 <div style="flex:1;min-width:60mm"><p>{sheet.tak.how}</p><p>User: <b>{sheet.tak.user}</b>{sheet.tak.host ? ` · server ${sheet.tak.host}` : ''}{sheet.tak.enroll ? ` · ports ${sheet.tak.enroll.stream_port} and ${sheet.tak.enroll.enroll_port}` : ''}</p>
-                  <p>Team: <b>{sheet.tak.team}</b> · Role: <b>{sheet.tak.role}</b></p></div></div>
+                  <p>Team: <b>{sheet.tak.team}</b> · <span>Role: <b>{sheet.tak.role}</b></span></p></div></div>
             </section>
           {/if}
           {#if sheet.maps.length}
@@ -160,6 +172,7 @@
 
 <style>
   .page { flex: 1; overflow-y: auto; padding: 1em; display: flex; flex-direction: column; gap: 0.8em; max-width: 60em; }
+  .hd { margin-bottom: 0.5em; } .hd h3 { margin: 0; }
   .line { padding: 0.35em 0; border-bottom: 1px solid var(--line); } .line button { padding: 0.15em 0.6em; }
   .wrap { flex-wrap: wrap; gap: 0.8em; align-items: flex-end; } .pick { margin: 0.2em 0; color: var(--ink); } .pick input { width: auto; }
   .lbl { display: block; margin-top: 0.7em; font-size: 0.9em; opacity: 0.8; }

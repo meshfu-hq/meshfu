@@ -1,12 +1,18 @@
 """Accounts, sessions and the break-glass code.
 
-Three levels: viewer (read), operator (chat, ask nodes, map, print), admin (radio settings, keys, accounts).
+Three levels: viewer (read), operator (chat, ask nodes, map, print), admin (radio settings, keys, accounts). Below them,
+two levels for the simplified mode (api/simple_access.py): adult (the simple view only: their own conversations and their
+circle) and kid (the kids' screen only: I'm OK, come and get me, where am I). These two rank below viewer, so every check
+of a role refuses them; only the routes simple_access opens for each answer them.
 Break glass: when no administrator or operator can be reached, a person AT THE MACHINE runs `meshfu break-glass`,
 which prints a one-time code. Typed at the sign-in page, the code opens a short session at the level it was made
 for. Making a code and using one are both written to the audit list, and administrators are shown it afterwards."""
 import hashlib, hmac, os, secrets, time
 
 ROLES = ("viewer", "operator", "admin")
+SIMPLE_ROLES = ("kid", "adult")      # the simplified mode's levels, below viewer (api/simple_access.py opens what each may use)
+ALL_ROLES = SIMPLE_ROLES + ROLES
+ROLE_WORDS = "kid, adult, viewer, operator or admin"
 SESSION_S = 90 * 86400
 GLASS_CODE_S = 15 * 60          # how long an unused code can be redeemed
 GLASS_WORDS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"      # no 0/O, 1/I
@@ -17,7 +23,8 @@ class AuthError(Exception):
 
 
 def rank(role):
-    return ROLES.index(role)
+    """viewer 0, operator 1, admin 2; adult -1 and kid -2, below every level a route asks for; anything else lower still."""
+    return ALL_ROLES.index(role) - len(SIMPLE_ROLES) if role in ALL_ROLES else -99
 
 
 def _hash_pw(password, salt=None):
@@ -52,8 +59,8 @@ class Auth:
 
     def add_account(self, name, role, password, by="setup"):
         name = (name or "").strip()
-        if role not in ROLES:
-            raise AuthError("The role must be viewer, operator or admin.")
+        if role not in ALL_ROLES:
+            raise AuthError("The role must be %s." % ROLE_WORDS)
         if not name or len(password or "") < 8:
             raise AuthError("Enter a name and a password of at least 8 characters.")
         if self.store._one("SELECT 1 AS x FROM accounts WHERE name=?", (name,)):
@@ -65,8 +72,8 @@ class Auth:
         acc = self.store._one("SELECT * FROM accounts WHERE id=?", (account_id,))
         if not acc:
             raise AuthError("Account not found.")
-        if role is not None and role not in ROLES:
-            raise AuthError("The role must be viewer, operator or admin.")
+        if role is not None and role not in ALL_ROLES:
+            raise AuthError("The role must be %s." % ROLE_WORDS)
         if password is not None and len(password) < 8:
             raise AuthError("A password must be at least 8 characters.")
         with self.store.tx() as db:      # leaving no administrator raises, which undoes the lot

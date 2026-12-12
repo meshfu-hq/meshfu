@@ -9,7 +9,7 @@
   const can = $derived(app.me.role !== 'viewer')
   const admin = $derived(app.me.role === 'admin')
   const STATE: Record<string, string> = { connected: 'Connected', connecting: 'Connecting…', disconnected: 'Disconnected', error: 'Error' }
-  const KIND: Record<string, string> = { meshtastic: 'Meshtastic', meshcore: 'MeshCore', 'meshtastic-mqtt': 'MQTT', reticulum: 'Reticulum', meshcom: 'MeshCom', 'lora-sdr': 'SDR', adsb: 'ADS-B', ais: 'AIS', demo: 'Demo' }
+  const KIND: Record<string, string> = { meshtastic: 'Meshtastic', meshcore: 'MeshCore', 'meshtastic-mqtt': 'MQTT', reticulum: 'Reticulum', meshcom: 'MeshCom', 'lora-sdr': 'SDR', adsb: 'ADS-B', ais: 'AIS', rtl433: 'Sensors', same: 'Weather radio', demo: 'Demo' }
   // connected, but nothing heard for an hour (or ever): the link is up and the air, or the far end, is silent
   const quiet = (r: any) => r.status?.state === 'connected' && r.protocol !== 'demo' && (!r.last_heard || Date.now() / 1000 - r.last_heard > 3600)
   const heardText = (r: any) => (r.last_heard ? 'Last heard something ' + ago(r.last_heard) : 'Nothing has been heard on it yet')

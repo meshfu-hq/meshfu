@@ -32,6 +32,7 @@ class Link:
         self.waiting = {}
         self.http = None                # fn(request dict) -> response dict
         self.listeners = {}
+        self.loop = None                # the plugin's own event loop (set by main before anything is read)
         self.write({"hello": key})
 
     def write(self, obj):
@@ -39,7 +40,7 @@ class Link:
         with self.wlock:
             self.sock.sendall(data)
 
-    def call(self, name, **args):
+    def call(self, name, /, **args):
         with self.wlock:
             self.next += 1
             mid = self.next
@@ -66,12 +67,23 @@ class Link:
             elif "svc" in msg:
                 threading.Thread(target=self._service, args=(msg,), daemon=True).start()
             elif "ev" in msg:
-                for fn in self.listeners.get(msg["ev"], []):
-                    try:
-                        fn(msg.get("radio"), msg.get("data"))
-                    except Exception:
-                        logging.exception("listener failed")
+                self._event(msg)
         os._exit(0)                     # MeshFu went away: so does the plugin
+
+    def _event(self, msg):
+        """An event goes to the plugin's listeners on the plugin's own event loop, as it does on MeshFu's loop for a
+        plugin inside MeshFu, and never on the reader's thread: there a listener that asked MeshFu anything (ctx.nodes,
+        ctx.send...) waited for an answer only that thread could read, and the plugin stopped answering for good."""
+        def run():
+            for fn in list(self.listeners.get(msg["ev"], [])):
+                try:
+                    fn(msg.get("radio"), msg.get("data"))
+                except Exception:
+                    logging.exception("listener failed")
+        if self.loop is not None:
+            self.loop.call_soon_threadsafe(run)
+        else:
+            threading.Thread(target=run, daemon=True).start()
 
     def _answer(self, msg):
         try:
@@ -112,12 +124,14 @@ class RemoteCtx:
             who = request.scope.get("meshfu_who")
             if not who:
                 raise HTTPException(401, "Not signed in.")
+            if who.get("opened") and role == "viewer":   # an adult or kid account on a route MeshFu opens for its level
+                return who
             if RANK.get(who.get("role"), 0) < RANK[role]:
                 raise HTTPException(403, "This requires the %s role. You are signed in as %s." % (role, who.get("role")))
             return who
         return Depends(dep)
 
-    def _call(self, name, **args):
+    def _call(self, name, /, **args):
         try:
             return self._link.call(name, **args)
         except RemoteError as e:
@@ -144,6 +158,9 @@ class RemoteCtx:
     def channels(self, radio):
         return self._call("channels", radio=radio)
 
+    def incidents(self, state=None):
+        return self._call("incidents", state=state)
+
     def channel_members(self, radio, slot):
         return self._call("channel_members", radio=radio, slot=slot)
 
@@ -155,6 +172,9 @@ class RemoteCtx:
 
     def messages(self, radio, channel=None, peer=None, limit=100):
         return self._call("messages", radio=radio, channel=channel, peer=peer, limit=limit)
+
+    def contacts(self):
+        return self._call("contacts")
 
     def metrics_latest(self, radio=None, since=0.0):
         return self._call("metrics_latest", radio=radio, since=since)
@@ -180,6 +200,10 @@ class RemoteCtx:
 
     async def tile(self, z, x, y):
         r = await asyncio.get_running_loop().run_in_executor(None, lambda: self._call("tile", z=z, x=x, y=y))
+        return base64.b64decode(r["data"]), r["type"]
+
+    async def layer_tile(self, layer_id, z, x, y):
+        r = await asyncio.get_running_loop().run_in_executor(None, lambda: self._call("layer_tile", layer_id=layer_id, z=z, x=x, y=y))
         return base64.b64decode(r["data"]), r["type"]
 
     def seal(self, text):
@@ -241,6 +265,13 @@ class RemoteCtx:
         if shapes is not None:
             offered["ovs_" + id] = lambda view=None: shapes(tuple(view) if view else None)
         self._call("overlay", id=id, name=name, kind=kind, meta=meta)
+
+    def overlay_remove(self, id):
+        gone = self._call("overlay_remove", id=id)
+        offered = _service_of(self._link)
+        offered.pop("ovt_" + id, None)
+        offered.pop("ovs_" + id, None)
+        return gone
 
     def places(self, q="", limit=8):
         return self._call("places", q=q, limit=limit)
@@ -325,6 +356,9 @@ def asgi_call(app, loop, req):
             out["body"] += msg.get("body", b"")
 
     asyncio.run_coroutine_threadsafe(app(scope, receive, send), loop).result(timeout=120)
+    for h in out["headers"]:                             # a redirect made here names this process ("http://plugin/..."):
+        if h[0].lower() == "location" and h[1].startswith("http://plugin"):     # sent on as a path on MeshFu's own address
+            h[1] = h[1][len("http://plugin"):].lstrip(":0123456789") or "/"
     return {"status": out["status"], "headers": out["headers"], "body": base64.b64encode(out["body"]).decode()}
 
 
@@ -337,7 +371,10 @@ def main():
     site = os.path.join(folder, "site")
     if os.path.isdir(site):
         sys.path.insert(0, site)
+    loop = asyncio.new_event_loop()                      # the plugin's own event loop: its routes, start hooks and listeners
+    threading.Thread(target=loop.run_forever, daemon=True).start()
     link = Link(os.environ["MESHFU_PLUGIN_SOCKET"], os.environ.pop("MESHFU_PLUGIN_KEY"))
+    link.loop = loop
     data_dir = os.environ.get("MESHFU_PLUGIN_DATA") or os.getcwd()
     threading.Thread(target=link.serve, daemon=True).start()
     ctx = RemoteCtx(link, pid, data_dir)
@@ -361,18 +398,18 @@ def main():
     async def limited(request, exc):
         return JSONResponse({"detail": str(exc), "code": "rate_limited"}, 429)
 
-    loop = asyncio.new_event_loop()
-    threading.Thread(target=loop.run_forever, daemon=True).start()
     link.http = lambda req: asgi_call(app, loop, req)
     link.write({"ready": True})
-    if not ctx.dark():                                   # start hooks run in the plugin's own process
-        for fn in ctx._starts:
+    async def starts():                                  # start hooks run in the plugin's own process, on its event loop:
+        for fn in ctx._starts:                           # the same as inside MeshFu, where they find a running loop
             try:
                 r = fn()
                 if hasattr(r, "__await__"):
-                    asyncio.run_coroutine_threadsafe(r, loop)
+                    await r
             except Exception:
                 logging.exception("start failed")
+    if not ctx.dark():
+        asyncio.run_coroutine_threadsafe(starts(), loop)
     threading.Event().wait()
 
 

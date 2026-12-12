@@ -2,6 +2,14 @@
 
 MeshFu runs as one container. Everything it keeps is in one folder, mounted at `/data`.
 
+## What it needs
+
+- **Docker Engine 28 or newer** (29 is current), with Docker Compose v2. From 28, a container on more than one network
+  can be told which one is its way out (`gw_priority`), which MeshFu relies on to reach other services without losing
+  its radios. A system's own packages are often older (Debian 13's `docker.io` is 26): use Docker's own packages,
+  https://docs.docker.com/engine/install/. On Windows and macOS, a current Docker Desktop.
+- An x86-64 or 64-bit ARM machine (the images are built for both; on a Raspberry Pi, a 64-bit system).
+
 ## The quick way: install.sh
 
 From a copy of the source, on Linux or inside WSL 2 on Windows:
@@ -9,7 +17,7 @@ From a copy of the source, on Linux or inside WSL 2 on Windows:
     ./install.sh                         # into ~/meshfu, on port 8200
     ./install.sh --dir /srv/meshfu --port 8443 --listen 127.0.0.1
 
-It checks for Docker (and on Debian, Ubuntu and Fedora offers to install it from the system's packages), builds the
+It checks for Docker Engine 28 or newer (and where it is missing offers to install it with Docker's own installer), builds the
 image, makes the install folder with its `compose.yaml` and `data/`, starts MeshFu and waits until it answers. Run again
 on a folder that already has a `compose.yaml` (an install that was moved, or an update) it rebuilds the image and
 starts what is there.
@@ -74,21 +82,202 @@ route engine and the print worker (each is another service with its own data), a
 | Radios on the network, UDP feeds, Reticulum | `--network host` | With a published port instead, only what is reached by TCP from MeshFu works |
 | USB radios, a satellite modem | `--device /dev/ttyUSB0` (each device) and group `dialout` | `/dev/serial/by-id` names stay the same across replugging |
 | Bluetooth radios | `-v /run/dbus:/run/dbus:ro` | BlueZ runs on the host; the container talks to it |
-| SMS | `-v /run/dbus:/run/dbus:ro` | ModemManager runs on the host |
-| Paper printing | a CUPS server reachable from the container (`CUPS_SERVER`) | |
+| SMS, a modem's position | `-v /run/dbus:/run/dbus:ro` and user `0:0` | ModemManager runs on the host and answers only root from a container |
+| GPS | on the host's network, nothing; otherwise see [GPS and cellular modems](#gps-and-cellular-modems) | |
+| Paper printing | on the host's network, nothing (CUPS at `localhost:631`); otherwise `-v /run/cups/cups.sock:/run/cups/cups.sock` or `CUPS_SERVER` | |
 | TAK server management, voice, video | `-v /var/run/docker.sock:/var/run/docker.sock` and the socket's group | Whoever can use the socket controls the machine. Share it only with that in mind |
 | Maps, routes, print | `MESHFU_TILES`, `MESHFU_ROUTER`, `MESHFU_PRINTER` | Each is another service; MeshFu works without them |
+
+## Reaching other services
+
+MeshFu can use a tile server for its base map, a BRouter route engine and a map print service. Their addresses are
+set in the page: Settings, Server, "Other services MeshFu uses". Each starts as `MESHFU_TILES` (with
+`MESHFU_TILES_ATTRIBUTION`), `MESHFU_ROUTER` and `MESHFU_PRINTER` say when MeshFu starts; a value set in the page is
+used instead, at once, and "Reset to default" goes back to the start-up value. "Test" tries an address from the
+server, and "Network check" shows whether each radio with a network address and each service answers, and from which
+of the server's addresses.
+
+The Standard setup runs on the host's network, so MeshFu reaches whatever the host reaches. In a container on its own
+network, a service in another compose project is reached by joining that project's network, and then which network
+is MeshFu's way out matters: the radios may be reachable only from MeshFu's own network (a firewall rule for its
+range, a tunnel to a radio head), and with two networks Docker picks one of them as the way out. From Docker Engine 28
+the choice is yours, with `gw_priority` (the highest wins):
+
+```yaml
+services:
+  meshfu:
+    networks:
+      default:
+        gw_priority: 1          # MeshFu's own network stays its way out
+      maps: {}                  # the other project's services, by their names
+networks:
+  maps:
+    name: maps_default          # that project's network
+    external: true
+```
+
+Older Docker Engines choose by network name, which can quietly send the radios' traffic out of the wrong network.
+
+## Devices and the computer's services
+
+Settings, Server, **Devices check** shows what MeshFu reaches of the computer it runs on, and what to do where
+something is out of reach. It lists serial ports without opening them (opening a port can restart some radio boards).
+
+| Device or service | How MeshFu reaches it | Standard setup (`compose.yaml`) | A container with a network of its own |
+|---|---|---|---|
+| USB serial radios, satellite modems, radio programming cables, a USB GPS | `/dev/ttyUSB*`, `/dev/ttyACM*` | Yes: `/dev` and the device rules for ttyUSB (188) and ttyACM (166), also for ones plugged in later | The same rules and `/dev`, or `devices:` for each |
+| The computer's own serial ports, a Raspberry Pi's serial port, Bluetooth serial ports | `/dev/ttyS0`..., `/dev/ttyAMA*`, `/dev/rfcomm*` | With `./install.sh --more-serial`, or the commented lines in `compose.yaml` | The same |
+| Bluetooth radios | BlueZ on the computer, over its system message bus (D-Bus) | Yes: `/run/dbus` | `/run/dbus:/run/dbus:ro` |
+| SMS and a modem's position | ModemManager on the computer, over D-Bus | Yes: `/run/dbus`, and root in the container (ModemManager answers root and people logged in at the computer) | `/run/dbus:/run/dbus:ro` and `user: "0:0"`, or the modem's GPS through gpsd |
+| GPS | gpsd, at `127.0.0.1:2947` unless set otherwise, or an NMEA device | Yes: on the host's network, `127.0.0.1` is the computer | gpsd listening on the network's gateway (below) |
+| Printers | CUPS: its socket, or `localhost:631` | Yes, through `localhost:631` | `/run/cups/cups.sock:/run/cups/cups.sock`, or `CUPS_SERVER` |
+| Docker (the TAK installer; the TAK, voice and video servers) | its socket | Full setup only | Full setup only |
+| SDR receivers, read through a decoder program on the computer or another one (LoRa, aircraft, ships, wireless sensors, weather radio) | the decoder's output (UDP, TCP, ZeroMQ or HTTP) | Yes, as any network service | Yes, as any network service |
+| An RTL-SDR that MeshFu Super runs its own decoder with (Wireless sensors, Weather radio alerts) | `/dev/bus/usb`: rtl_433, or rtl_fm and multimon-ng, in the image | With `compose.sdr.yaml` as well (below) | The same rule and `/dev`, or `devices:` for the receiver |
+
+Nothing else of the computer is used: voice is recorded and played by the browser, and radios on the computer's GPIO
+pins (a LoRa hat) are reached through the program that drives them, such as meshtasticd, over the network.
+
+The `--more-serial` rules are kept narrow: ttyS0 to ttyS3 by number (4:64 to 4:67) rather than all of major 4, which
+also holds the computer's text consoles, and the whole of 204 (ttyAMA and other board serial ports) and 216 (rfcomm).
+
+Instead of root, MeshFu's own user can be let in to ModemManager with a polkit rule on the computer. Polkit knows
+the user by the computer's name for the same number (1000 in MeshFu's image: `getent passwd 1000`), so the rule lets
+that person in too; keep it to the two actions MeshFu needs:
+
+```
+// /etc/polkit-1/rules.d/50-meshfu-modem.rules
+polkit.addRule(function (action, subject) {
+  if (subject.user == "NAME_OF_USER_1000" &&
+      (action.id == "org.freedesktop.ModemManager1.Location" || action.id == "org.freedesktop.ModemManager1.Messaging"))
+    return polkit.Result.YES;
+});
+```
+
+## SDR receivers
+
+The LoRa by SDR, Aircraft and ships, Wireless sensors and Weather radio alerts radios read what a decoder program
+puts out. The decoder holds the receiver; it can run on the computer itself, outside the container, or on any other
+computer, and MeshFu reads its output over the network, which works with every setup:
+- Wireless sensors: `rtl_433 -F http:0.0.0.0:8433` (MeshFu reads its event stream), or `-F syslog:ADDRESS:PORT` with
+  MeshFu's address (sent to MeshFu by UDP).
+- Weather radio alerts: `rtl_fm -f 162.550M -M fm -s 22050 -E dc - | multimon-ng -q -c -a EAS -t raw -`, its lines
+  passed on to MeshFu by UDP or TCP (for example through socat).
+
+The Wireless sensors and Weather radio alerts radios can also run the decoder themselves ("Here, with a receiver on
+this server"): MeshFu Super's image has rtl_433, rtl_fm and multimon-ng from Debian's packages. The container then
+opens the receiver itself, which `compose.sdr.yaml` allows:
+
+```
+docker compose -f compose.yaml -f compose.sdr.yaml up -d
+```
+
+`./install.sh --super --sdr` writes the same rule into the install's `compose.yaml`. It adds the device rule for USB
+devices (189) to the standard setup's; with `/dev` given, receivers plugged in later are reached too. The rule covers every USB device of the computer, not only the receivers: use it where MeshFu's
+administrators may have that. Each receiver serves one radio at a time; with two radios, plug in two receivers and give
+each radio its own (Receiver: 0, 1, or a receiver's serial number).
+
+The computer's TV driver (dvb_usb_rtl28xxu) takes an RTL-SDR for a TV tuner when it is plugged in. Keep it off: put
+the line `blacklist dvb_usb_rtl28xxu` in a file in `/etc/modprobe.d` on the computer, then take the driver off once
+with `sudo modprobe -r dvb_usb_rtl28xxu` (or restart the computer).
+
+Without a container, MeshFu's user opens the receiver when it is in the `plugdev` group, which the device rules of
+Debian's and Ubuntu's librtlsdr0 package let in; install the `rtl-433`, `rtl-sdr` and `multimon-ng` packages.
+
+Settings, Server, Devices check says for each RTL-SDR whether MeshFu can open it.
+
+## GPS and cellular modems
+
+With `compose.yaml` MeshFu is on the computer's own network and reaches gpsd at `127.0.0.1:2947` as it would without
+a container, and ModemManager through the message bus. In a container with a network of its own, it does not see the
+computer's services and devices unless they are handed to it:
+
+- **gpsd** on the computer usually listens on `127.0.0.1:2947`, but inside the container `127.0.0.1` is the container
+  itself. Have gpsd also listen on the address of MeshFu's container network on the computer (its gateway, for
+  example `172.23.0.1`: `docker network inspect <network> -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}'`), and enter
+  that address under Settings, Location, GPS (gpsd), or leave `127.0.0.1:2947` there: MeshFu tries the computer's
+  address by itself. With gpsd started by systemd, a drop-in does it:
+
+  ```
+  sudo systemctl edit gpsd.socket
+  # add:
+  [Socket]
+  ListenStream=172.23.0.1:2947
+  FreeBind=yes
+  # then
+  sudo systemctl stop gpsd.service gpsd.socket
+  sudo systemctl start gpsd.socket gpsd.service
+  ```
+
+  `FreeBind` lets gpsd take the address before Docker has created the network at start-up. The local network can't
+  reach that address; the computer and its containers can.
+- **Without changing gpsd**: a small relay beside MeshFu, on the computer's network, passes the gateway address on to
+  `127.0.0.1:2947`. It is part of MeshFu's own image (`meshfu.hostrelay`, from 0.99.3), so nothing more is
+  downloaded; add it to the compose file (or an override) and start it with `docker compose up -d host-relay`:
+
+  ```yaml
+  services:
+    host-relay:                         # passes 172.23.0.1:2947 on to gpsd at 127.0.0.1:2947
+      image: ghcr.io/meshfu-hq/meshfu:0.99-super      # the image MeshFu uses
+      network_mode: host
+      restart: unless-stopped
+      user: "1000:1000"
+      cap_drop: [ALL]
+      security_opt: ["no-new-privileges:true"]
+      entrypoint: ["python", "-m", "meshfu.hostrelay"]
+      command: ["172.23.0.1", "2947"]   # the container network's address on the computer, then the ports to pass on
+  ```
+
+  It listens only on a private address (it refuses any other), reads and changes nothing on the way, and waits for
+  the network's address if Docker has not made it yet. More ports can follow the first, for other services that
+  listen only on the computer's own `127.0.0.1`: `8001` for Dire Wolf's KISS port, `4403` for meshtasticd, `1883`
+  for a local MQTT broker. Those are then entered in MeshFu with the gateway address (`tcp:172.23.0.1:4403`).
+
+  With either way, the GPS address in MeshFu can stay `127.0.0.1:2947`: in a container on a network of its own,
+  MeshFu tries the same port on the computer by itself when `127.0.0.1` does not answer, and Settings, Location
+  says which address it used.
+
+  The gpsd drop-in is simpler and has one part less to keep running; the relay is for where gpsd's settings are not
+  yours to change.
+- **A cellular modem's GPS**: MeshFu's "cellular modem" source asks ModemManager, which answers over the computer's
+  system message bus (D-Bus), and from a container only to root. Without the message bus and root, or where gpsd on
+  the computer already reads the modem's GPS (its NMEA port, or NMEA that ModemManager passes on), use the GPS (gpsd)
+  source and switch the modem source off.
+- **A GPS on a serial port** can be passed into the container instead (`devices: ["/dev/ttyACM0:/dev/ttyACM0"]` in a
+  compose override) and read with the NMEA source, but only if nothing else on the computer, such as gpsd, has it open.
 
 ## What is in the image
 
 The server with its own optional parts (Bluetooth, pictures, time zones, map files) and its plugins in /app/plugins:
 the Meshtastic and MeshCore radio plugins in Lite, every official plugin in Super. Each plugin brings what it needs
 (the radio libraries, the translation engine...) in its own folder. Plugins added later are kept in data/plugins.
+Super also has the SDR decoders its Wireless sensors and Weather radio alerts radios run: rtl_433, rtl_fm and
+multimon-ng, from Debian's packages, each under its own license (GPL-2.0). A Lite install that adds those plugins
+reads a decoder running outside the container.
 The route planner's page (BRouter-Web) is not in the image: put a build of it in the Plan and print plugin's folder,
 `data/plugin-data/plan/site`.
 
-The container runs as a user without privileges (number 1000). The data folder must be writable by that user:
-`chown -R 1000:1000 data`.
+The image runs as a user without privileges (number 1000), and the data folder must be writable by that user:
+`chown -R 1000:1000 data`. `compose.yaml` runs it as root inside the container instead (with only a few
+capabilities), for serial devices whatever their group and for ModemManager.
+
+### Reticulum: Voice and Library
+
+The Reticulum radio plugin carries MeshFu Loom and both of its add-ons, Voice (calls, voice rooms, voicemail) and
+Library (ZIM archives served as Nomad Network pages), with Codec2 for voice notes. They are in Super, and in Lite once
+the Reticulum plugin is added, with no image change. Each is switched on in the node's own page (the radio's Node
+tab, Plugins), off at first.
+
+- **Voice** needs LXST, which MeshFu may not ship (its license forbids it): the Voice tab's "Get LXST" button
+  downloads the tested version and checks it, after showing its license.
+- **Library** reads the ZIM files in its folder: `data/reticulum/<radio>/loom/plugins/library/zim` by default. To use
+  archives kept elsewhere, mount their folder into the container read-only and give that path as the Library's
+  folder, for example in `compose.yaml`:
+
+      volumes:
+        - /srv/kiwix:/zim:ro
+
+  and `/zim` as the folder in the Library tab.
 
 ## Updating
 

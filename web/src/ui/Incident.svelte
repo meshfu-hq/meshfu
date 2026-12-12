@@ -2,6 +2,8 @@
   import NodeLink from './NodeLink.svelte'
   import { app, attempt, say, radioLabel, radioColor, nodeName, channelTitle, clock, ago, openConv } from '../lib/state.svelte'
   import { api } from '../lib/api'
+  import { sorter } from '../lib/sorting.svelte'
+  import SortPick from './SortPick.svelte'
 
   const can = $derived(app.me.role !== 'viewer')
   const SEV: [string, string][] = [['MAYDAY', '#c0392b'], ['URGENT', '#d35400'], ['SAFETY', '#b7950b'], ['ROUTINE', '#5d6b7a']]
@@ -20,11 +22,36 @@
     if (m) { composing = false; picked = []; text = ''; pax = null; severity = 3; say('Report sent.') }
   }
   const act = (id: number, action: string) => attempt(() => api(`/api/incidents/${id}/${action}`, 'POST'))
-  const open = $derived(app.incidents.filter((i) => i.state === 'open')), closed = $derived(app.incidents.filter((i) => i.state !== 'open').slice(0, 40))
+  // both lists sort by any of what they show; the server's order (worst first, then newest) is the first choice
+  const what = (i: any) => i.words.replace(/^[A-Z]+: /, '')
+  const sender = (i: any) => (i.mine ? null : nodeName(i.radio_id, i.from_id, i.from_name))
+  const openSort = sorter<any>('incident-open', {
+    severity: { label: 'Severity', get: (i) => 3 - i.severity, kind: 'number' },
+    drill: { label: 'Drill', get: (i) => !!i.drill, kind: 'flag' },
+    unseen: { label: 'Not seen', get: (i) => !i.seen && !i.drill, kind: 'flag' },
+    what: { label: 'Report', get: what },
+    radio: { label: 'Radio', get: (i) => radioLabel(i.radio_id) },
+    text: { label: 'Note', get: (i) => i.text },
+    from: { label: 'From', get: sender },
+    channel: { label: 'Channel', get: (i) => (i.peer ? null : channelTitle(i.radio_id, i.channel)) },
+    t: { label: 'Time', get: (i) => i.t, kind: 'time' },
+    acks: { label: 'Acknowledgements', get: (i) => i.acks, kind: 'number' },
+    status: { label: 'Status', get: (i) => i.note },
+    position: { label: 'With a position', get: (i) => i.lat != null, kind: 'flag' },
+  }, 'severity', 'desc')
+  const closedSort = sorter<any>('incident-resolved', {
+    severity: { label: 'Severity', get: (i) => 3 - i.severity, kind: 'number' },
+    drill: { label: 'Drill', get: (i) => !!i.drill, kind: 'flag' },
+    what: { label: 'Report', get: what },
+    from: { label: 'From', get: sender },
+    t: { label: 'Time', get: (i) => i.t, kind: 'time' },
+    status: { label: 'Status', get: (i) => i.note },
+  }, 'severity', 'desc')
+  const open = $derived(openSort.sort(app.incidents.filter((i) => i.state === 'open'))), closed = $derived(closedSort.sort(app.incidents.filter((i) => i.state !== 'open')).slice(0, 40))
 </script>
 
 <div class="page">
-  <div class="row"><h2 class="grow" style="margin:0">Incidents</h2>{#if can}<button class="danger" onclick={() => { composing = !composing; if (!conv && convs.length) conv = convs[0].key }}>🚨 Send emergency report…</button>{/if}</div>
+  <div class="row"><h2 class="grow" style="margin:0">Incidents</h2>{#if open.length > 1}<SortPick s={openSort} />{/if}{#if can}<button class="danger" onclick={() => { composing = !composing; if (!conv && convs.length) conv = convs[0].key }}>🚨 Send emergency report…</button>{/if}</div>
   <p class="small soft">Every MECP report received or sent is listed here until it is resolved. Treat a report as unverified: a sender's identity can be forged on a mesh. Drills are listed but never trigger an alarm. A MAYDAY or URGENT report sent from here is resent until someone acknowledges it, for about an hour.</p>
 
   {#if composing && words}
@@ -38,7 +65,7 @@
       <div class="row" style="flex-wrap:wrap"><input bind:value={text} placeholder="Short note (optional)" maxlength="150" class="grow" aria-label="Note" />
         <input type="number" min="1" bind:value={pax} placeholder="People" style="width:6em" aria-label="Number of people" />
         <label class="row" style="margin:0;color:var(--ink)"><input type="checkbox" bind:checked={position} disabled={!app.location?.fix} style="width:auto" /> Include this server's position</label></div>
-      <div class="small" class:bad={bytes > 200}><code>{line}</code> · {bytes}/200 bytes</div>
+      <div class="small" class:bad={bytes > 200}><code>{line}</code> · <span>{bytes}/200 bytes</span></div>
       <div class="row"><button class="primary" disabled={!picked.length || !conv || bytes > 200} onclick={send}>Send</button><button onclick={() => (composing = false)}>Cancel</button>
         <span class="small soft">To practice, add “This is a drill” from the Drill / Test group.</span></div>
     </div>
@@ -48,12 +75,14 @@
     <div class="card inc" style="border-left: 6px solid {SEV[i.severity][1]}" class:unseen={!i.seen && !i.drill}>
       <div class="row" style="flex-wrap:wrap">
         <strong style="color:{SEV[i.severity][1]}">{SEV[i.severity][0]}{i.drill ? ' (drill)' : ''}</strong>
-        <span class="grow">{i.words.replace(/^[A-Z]+: /, '')}</span>
+        <span class="grow">{what(i)}</span>
         <span class="chip" style="background:{radioColor(i.radio_id)}">{radioLabel(i.radio_id)}</span>
       </div>
       {#if i.text}<div>“{i.text}”</div>{/if}
-      <div class="small soft">{#if i.mine}Sent from here{:else}From <NodeLink radio={i.radio_id} node={i.from_id} name={i.from_name} />{/if} on {i.peer ? 'a direct message' : channelTitle(i.radio_id, i.channel)} · {clock(i.t)} ({ago(i.t)})
-        · {i.acks} acknowledgement{i.acks === 1 ? '' : 's'}{i.note ? ' · ' + i.note : ''}{i.lat != null ? ` · ${i.lat.toFixed(5)}, ${i.lon.toFixed(5)}` : ' · no position'}</div>
+      <div class="small soft">{#if i.mine}<span>Sent from here</span>{:else}<span>From</span> <NodeLink radio={i.radio_id} node={i.from_id} name={i.from_name} />{/if}
+        · <span>{i.peer ? 'a direct message' : channelTitle(i.radio_id, i.channel)}</span> · <span>{clock(i.t)} ({ago(i.t)})</span>
+        · <span>{i.acks === 1 ? '1 acknowledgement' : `${i.acks} acknowledgements`}</span>{#if i.note} · <span>{i.note}</span>{/if}
+        · <span>{i.lat != null ? `${i.lat.toFixed(5)}, ${i.lon.toFixed(5)}` : 'no position'}</span></div>
       <div class="row" style="flex-wrap:wrap; margin-top:0.4em">
         <button onclick={() => { app.tab = 'inbox'; openConv({ radio: i.radio_id, channel: i.peer ? null : i.channel, peer: i.peer }) }}>Open chat</button>
         {#if can}
@@ -67,9 +96,9 @@
   {:else}<p class="soft">No open incidents.</p>{/each}
 
   {#if closed.length}
-    <h3>Resolved</h3>
+    <div class="row"><h3 class="grow" style="margin:0">Resolved</h3>{#if closed.length > 1}<SortPick s={closedSort} />{/if}</div>
     {#each closed as i (i.id)}
-      <div class="small closed row"><span style="color:{SEV[i.severity][1]}">{SEV[i.severity][0]}{i.drill ? ' (drill)' : ''}</span><span class="grow ellipsis">{i.words.replace(/^[A-Z]+: /, '')} · {#if i.mine}sent from here{:else}<NodeLink radio={i.radio_id} node={i.from_id} name={i.from_name} />{/if} · {clock(i.t)}{i.note ? ' · ' + i.note : ''}</span>
+      <div class="small closed row"><span style="color:{SEV[i.severity][1]}">{SEV[i.severity][0]}{i.drill ? ' (drill)' : ''}</span><span class="grow ellipsis"><span>{what(i)}</span> · {#if i.mine}<span>sent from here</span>{:else}<NodeLink radio={i.radio_id} node={i.from_id} name={i.from_name} />{/if} · <span>{clock(i.t)}</span>{#if i.note} · <span>{i.note}</span>{/if}</span>
         {#if can}<button class="small" onclick={() => act(i.id, 'reopen')}>Reopen</button>{/if}</div>
     {/each}
   {/if}

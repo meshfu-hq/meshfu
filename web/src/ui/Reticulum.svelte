@@ -1,12 +1,16 @@
 <script lang="ts">
+  import VoiceNote from './VoiceNote.svelte'
   import { askForPlugin } from '../lib/needplugin.svelte'
   // The Reticulum plugin's pane: files, pages and the node that holds messages. All of it goes through the chosen
   // Reticulum radio; nothing here reaches the internet by itself.
   import { onDestroy } from 'svelte'
-  import { app, attempt, say, nodeName, ago, taps, listed } from '../lib/state.svelte'
+  import { app, attempt, say, nodeName, ago, taps, listed, clock } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import { micron, linkTarget, linkFields, type Line } from '../lib/micron'
   import { voiceAudio, startCallAudio, stopCallAudio } from '../lib/voice.svelte'
+  import { sorter } from '../lib/sorting.svelte'
+  import SortPick from './SortPick.svelte'
+  import SortTh from './SortTh.svelte'
 
   const radios = $derived(app.radios.filter((r) => r.protocol === 'reticulum'))
   let rid = $state('')
@@ -134,6 +138,39 @@
   }
   taps.add(tap)
   onDestroy(() => taps.delete(tap))
+
+  // every list here sorts by what it shows (the room log is a live conversation and stays as it comes)
+  const ifaceSort = sorter<any>('reticulum-interfaces', {
+    name: { label: 'Interface', get: (i) => i.name },
+    kind: { label: 'Type', get: (i) => i.kind },
+    up: { label: 'Up', get: (i) => !!i.online, kind: 'flag' },
+  }, 'name')
+  const hostSort = sorter<any>('reticulum-pages', {
+    t: { label: 'Heard', get: (h) => h.t, kind: 'time' },
+    name: { label: 'Name', get: (h) => h.name },
+    hops: { label: 'Hops', get: (h) => h.hops, kind: 'number' },
+  }, 't')
+  const fileSort = sorter<any>('reticulum-files', {
+    t: { label: 'Received', get: (f) => f.t, kind: 'time' },
+    name: { label: 'Name', get: (f) => f.name },
+    size: { label: 'Size', get: (f) => f.size, kind: 'number' },
+  }, 't')
+  const vmSort = sorter<any>('reticulum-voicemail', {
+    t: { label: 'Time', get: (m) => m.t, kind: 'time' },
+    new: { label: 'New', get: (m) => !m.heard, kind: 'flag' },
+    from: { label: 'From', get: (m) => m.name || nodeName(rid, m.from) },
+    seconds: { label: 'Duration', get: (m) => m.seconds, kind: 'number' },
+  }, 't')
+  const roomSort = sorter<any>('reticulum-rooms', {
+    name: { label: 'Room', get: (r) => r.name },
+    people: { label: 'Users', get: (r) => (Array.isArray(r.people) ? r.people.length : r.people), kind: 'number' },
+  }, 'name')
+  const propSort = sorter<any>('reticulum-propagation', {
+    t: { label: 'Heard', get: (h) => h.t, kind: 'time' },
+    name: { label: 'Name', get: (h) => h.name },
+    id: { label: 'Address', get: (h) => h.id },
+    hops: { label: 'Hops', get: (h) => h.hops, kind: 'number' },
+  }, 't')
 </script>
 
 <div class="page">
@@ -149,9 +186,9 @@
     <div class="card">
       {#if node}
         <div class="row"><h3 class="grow" style="margin:0">{node.name || 'This node'}</h3>{#if node.pending_restart?.length}<span class="small" style="color:var(--warn, #a16207)">Changes wait for a restart on the node page.</span>{/if}</div>
-        <p class="small soft">Address <code>{node.address}</code> · MeshFu Loom {node.version}{node.managed ? ', run by this server' : ', running elsewhere'}{node.public ? ' · on the public network' : ''}{node.transport ? ' · routes for others' : ''}</p>
-        <table class="small"><tbody>
-          {#each node.interfaces as i}<tr><td>{i.name}</td><td class="soft">{i.kind}</td><td>{i.online ? 'up' : 'down'}</td></tr>
+        <p class="small soft">Address <code>{node.address}</code>{' · '}<span>{`MeshFu Loom ${node.version}${node.managed ? ', run by this server' : ', running elsewhere'}${node.public ? ' · on the public network' : ''}${node.transport ? ' · routes for others' : ''}`}</span></p>
+        <table class="small ifaces">{#if node.interfaces.length}<thead><tr><SortTh s={ifaceSort} key="name" /><SortTh s={ifaceSort} key="kind" /><SortTh s={ifaceSort} key="up" /></tr></thead>{/if}<tbody>
+          {#each ifaceSort.sort(node.interfaces) as i}<tr><td>{i.name}</td><td class="soft">{i.kind}</td><td>{i.online ? 'up' : 'down'}</td></tr>
           {:else}<tr><td class="soft">No interfaces: this node reaches nobody.</td></tr>{/each}
         </tbody></table>
         <div class="row" style="margin-top:.6em">
@@ -172,8 +209,9 @@
     <div class="cols">
       <div class="card hosts">
         <h3>Nodes serving pages</h3>
-        {#each hosts as h (h.id)}
-          <button class="host" class:on={at?.node === h.id} onclick={() => { back = []; open(h.id, '/page/index.mu', false) }}><strong class="ellipsis">{h.name}</strong><span class="small soft">heard {ago(h.t)}{h.hops != null ? ` · ${h.hops} hop${h.hops === 1 ? '' : 's'}` : ''}</span></button>
+        {#if hosts.length}<div class="sortrow"><SortPick s={hostSort} /></div>{/if}
+        {#each hostSort.sort(hosts) as h (h.id)}
+          <button class="host" class:on={at?.node === h.id} onclick={() => { back = []; open(h.id, '/page/index.mu', false) }}><strong class="ellipsis">{h.name}</strong><span class="small soft">{h.hops == null ? `heard ${ago(h.t)}` : h.hops === 1 ? `heard ${ago(h.t)} · 1 hop` : `heard ${ago(h.t)} · ${h.hops} hops`}</span></button>
         {:else}<p class="soft small">None heard yet. A node appears here after it announces itself, which can take a while.</p>{/each}
       </div>
       <div class="card reader">
@@ -211,9 +249,10 @@
       </div>
     {/if}
     <div class="card">
-      <h3>Received and downloaded files</h3>
-      {#each files as f (f.id)}
+      <div class="row hd"><h3 class="grow">Received and downloaded files</h3>{#if files.length}<SortPick s={fileSort} />{/if}</div>
+      {#each fileSort.sort(files) as f (f.id)}
         <div class="row line"><span class="grow ellipsis">{f.name}</span><span class="small soft">{size(f.size)} · {ago(f.t)}</span>
+          {#if /^voice-note(-[0-9a-z]+)?\.(c2|ogg)$/.test(f.name)}<VoiceNote radio={rid} file={f.id} />{/if}
           <a class="button" href={`/api/radios/${rid}/files/${f.id}`} download={f.name}>Download</a>
           {#if can}<button class="danger" onclick={async () => { await attempt(() => api(`/api/radios/${rid}/files/${f.id}`, 'DELETE')); loadFiles() }}>Delete</button>{/if}</div>
       {:else}<p class="soft">No files yet.</p>{/each}
@@ -226,9 +265,9 @@
     {:else}
     {#if vm && (vm.settings?.on || vm.messages?.length)}
       <div class="card">
-        <h3>Voicemail</h3>
-        {#each vm.messages || [] as m (m.id)}
-          <div class="row line"><span class="grow">{new Date(m.t * 1000).toLocaleString()}{m.heard ? '' : ' · new'} · {m.name || nodeName(rid, m.from)} · {m.seconds} s</span>
+        <div class="row hd"><h3 class="grow">Voicemail</h3>{#if vm.messages?.length}<SortPick s={vmSort} />{/if}</div>
+        {#each vmSort.sort(vm.messages || []) as m (m.id)}
+          <div class="row line"><span class="grow">{clock(m.t)}{m.heard ? '' : ' · new'} · {m.name || nodeName(rid, m.from)} · {m.seconds} s</span>
             <button onclick={() => playVm(m.id)}>Play</button>
             <button class="danger" onclick={async () => { if (confirm('Delete this message?')) { await attempt(() => call('voicemail_delete', { mid: m.id })); loadVm() } }}>Delete</button></div>
         {:else}<p class="small soft">No messages. Voicemail answers calls nobody takes; it is set up on the node page (Voice).</p>{/each}
@@ -250,8 +289,8 @@
         {#if rooms?.motd}<p class="small soft">{rooms.motd}</p>{/if}
         {#if rooms?.mode === 'ptt'}<div class="row"><button class="ptt" class:on={talking} onpointerdown={(e) => { e.preventDefault(); ptt(true) }} onpointerup={() => ptt(false)} onpointerleave={() => ptt(false)}>Hold to talk</button>
           <span class="small soft">or hold the space bar</span>{#if rooms?.transmitting}<span class="small on-air">● on the air</span>{/if}</div>{/if}
-        <table class="small"><thead><tr><th>Room</th><th>Users</th><th></th></tr></thead><tbody>
-          {#each rooms?.rooms || [] as r (r.id)}<tr><td>{#if r.id === rooms.room}<b>{r.name}</b>{:else}{r.name}{/if}{r.locked ? ' 🔒' : ''} <span class="soft">{r.profile}</span></td><td>{r.people}</td>
+        <table class="small"><thead><tr><SortTh s={roomSort} key="name" /><SortTh s={roomSort} key="people" /><th></th></tr></thead><tbody>
+          {#each roomSort.sort(rooms?.rooms || []) as r (r.id)}<tr><td>{#if r.id === rooms.room}<b>{r.name}</b>{:else}{r.name}{/if}{r.locked ? ' 🔒' : ''} <span class="soft">{r.profile}</span></td><td>{r.people}</td>
             <td>{#if r.id === rooms.room}you are here{:else}<button onclick={async () => { await attempt(() => call('rooms_move', { room: r.name })); loadRooms() }}>Go here</button>{/if}</td></tr>{/each}
         </tbody></table>
         <p class="small"><b>Here:</b> {#each here as p, i (p.id)}{i ? ', ' : ''}<span class:on-air={p.talking}>{p.talking ? '🔊 ' : ''}{p.name}{p.me ? ' (you)' : ''}{p.muted ? ' 🔇' : ''}</span>{:else}nobody{/each}</p>
@@ -268,7 +307,8 @@
       <h3>Propagation node</h3>
       <p class="small soft">A propagation node stores messages for peers that are offline, and each peer retrieves its messages later. Use "Sync now" to retrieve messages waiting for this radio.</p>
       <p>{#if hold?.node}Selected: <code>{hold.node}</code> <button onclick={() => choose(null)}>Clear</button> <button class="primary" onclick={async () => { const t = await attempt(() => call('sync')); if (t) say(t) }}>Sync now</button>{:else}<span class="soft">None selected. Messages to offline peers will fail.</span>{/if}</p>
-      {#each hold?.heard || [] as h (h.id)}
+      {#if hold?.heard?.length}<div class="row"><span class="grow"></span><SortPick s={propSort} /></div>{/if}
+      {#each propSort.sort(hold?.heard || []) as h (h.id)}
         <div class="row line"><span class="grow ellipsis">{h.name} <code class="small soft">{h.id.slice(0, 12)}…</code></span><span class="small soft">heard {ago(h.t)}{h.hops != null ? ` · ${h.hops} hops` : ''}</span>
           <button onclick={() => choose(h.id)} disabled={hold?.node === h.id}>{hold?.node === h.id ? 'Selected' : 'Select'}</button></div>
       {:else}<p class="soft small">No propagation nodes heard yet.</p>{/each}
@@ -292,6 +332,7 @@
   .lnk { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; font: inherit; }
   .fld { width: auto; display: inline-block; padding: 0.1em 0.3em; font: inherit; }
   .line { padding: 0.3em 0; border-bottom: 1px solid var(--line); } .wrap { flex-wrap: wrap; }
+  .ifaces :global(th) { text-align: left; padding-right: 1em; } .sortrow { margin-bottom: 0.4em; } .hd { margin-bottom: 0.5em; } .hd h3 { margin: 0; }
   .button { border: 1px solid var(--line); border-radius: 6px; padding: 0.3em 0.7em; text-decoration: none; color: var(--ink); }
   @media (max-width: 800px) { .cols { flex-direction: column; } .hosts { width: 100%; } }
 </style>

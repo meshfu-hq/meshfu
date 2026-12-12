@@ -13,8 +13,9 @@ from .host import Ctx
 from . import scopes as S
 
 log = logging.getLogger("meshfu.plugins")
-CALLS = ("granted", "radios", "nodes", "tracks", "location", "messages", "metrics_latest", "metrics_series", "send", "alert", "audit", "options", "subscribe", "emit", "dark", "fetch", "call", "channels", "channel_members", "serial_ports", "connect", "metrics_since", "seal", "unseal", "stats", "server_stats", "offer", "use", "tile", "listen", "sign_in", "overlay", "places", "place_near", "layers", "deployment", "printers", "print_file", "containers", "has", "folder", "download")
+CALLS = ("granted", "radios", "nodes", "tracks", "location", "messages", "metrics_latest", "metrics_series", "send", "alert", "audit", "options", "subscribe", "emit", "dark", "fetch", "call", "channels", "channel_members", "serial_ports", "connect", "metrics_since", "seal", "unseal", "stats", "server_stats", "offer", "use", "tile", "layer_tile", "listen", "sign_in", "overlay", "overlay_remove", "places", "place_near", "layers", "deployment", "printers", "print_file", "containers", "has", "folder", "download", "contacts", "incidents")
 MEMORY = 2 << 30
+LINE_MAX = 64 << 20                 # the longest message a plugin's process may send: an answer with a map picture or a file in it
 DROP_HEADERS = ("cookie", "authorization", "host", "content-length")
 CLONE_NEWUSER, CLONE_NEWNET, PR_SET_NO_NEW_PRIVS = 0x10000000, 0x40000000, 38
 
@@ -98,7 +99,7 @@ class PluginProcess:
         harden(os.path.dirname(os.path.dirname(self.run_dir)), self.run_dir)
         if os.path.exists(self.sock_path):
             os.unlink(self.sock_path)
-        self.server = await asyncio.start_unix_server(self._connected, path=self.sock_path)
+        self.server = await asyncio.start_unix_server(self._connected, path=self.sock_path, limit=LINE_MAX)   # the default, 64 KB, lost any longer answer
         os.chmod(self.sock_path, 0o600)
         self._fd_start()
         await self._spawn()
@@ -172,7 +173,11 @@ class PluginProcess:
         except OSError:
             pass
         while True:
-            line = await reader.readline()
+            try:
+                line = await reader.readline()
+            except ValueError:                           # longer than LINE_MAX: dropped, and the plugin is still heard after it
+                log.warning("plugin %s sent a message of more than %d MB; it was dropped", self.pid, LINE_MAX >> 20)
+                continue
             if not line:
                 break
             try:
@@ -268,6 +273,9 @@ class PluginProcess:
                 result = await asyncio.get_running_loop().run_in_executor(None, lambda: self.ctx.use(args.get("service", ""), **(args.get("args") or {})))
             elif name == "tile":
                 data, kind = await self.ctx.tile(args.get("z"), args.get("x"), args.get("y"))
+                result = {"data": base64.b64encode(data).decode(), "type": kind}
+            elif name == "layer_tile":
+                data, kind = await self.ctx.layer_tile(args.get("layer_id"), args.get("z"), args.get("x"), args.get("y"))
                 result = {"data": base64.b64encode(data).decode(), "type": kind}
             elif name == "overlay":                    # its drawing functions are called in its process
                 oid, loop = str(args.get("id", "")), asyncio.get_running_loop()
@@ -368,12 +376,16 @@ class Processes:
             if p is None:
                 return Response('{"detail": "The plugin is not running."}', 503, media_type="application/json")
             who = who_of(request)
+            from ..api.simple_access import opened          # adult and kid accounts: only on a route it opens for them
+            if who is not None and who["role"] in ("adult", "kid") and not opened(who["role"], request.method, request.url.path):
+                return Response('{"detail": "This account cannot use this.", "code": "not_for_this_level"}', 403, media_type="application/json")
             if who is None and not S.find(self.host.granted(pid), "web:public"):
                 return Response('{"detail": "Not signed in."}', 401, media_type="application/json")
             req = {"method": request.method, "path": request.url.path, "query": request.url.query,
                    "headers": [[k, v] for k, v in request.headers.items() if k.lower() not in DROP_HEADERS],
                    "body": base64.b64encode(await request.body()).decode(),
-                   "who": {"name": who["name"], "role": who["role"]} if who else None}
+                   "who": dict({"name": who["name"], "role": who["role"]}, **({"opened": True} if who and who["role"] in ("adult", "kid") and opened(who["role"], request.method, request.url.path) else {}))
+                          if who else None}
             try:
                 res = await p.http(req)
             except asyncio.TimeoutError:

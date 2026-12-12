@@ -66,9 +66,12 @@ The package exposes `setup(ctx)`. `ctx` is the whole interface version 2, and th
 | `nodes(radio=None)`, `node(radio, id)` | nodes, positions blurred to the grant | `nodes:read`, `positions:read` |
 | `tracks(radio, id, since)` | trails | `tracks:read` |
 | `messages(...)`, `send(...)` | read and send | `messages:read`, `messages:send` with rates |
+| `contacts()` | the contacts: name, call signs, linked nodes and phone numbers (never e-mail addresses or notes); while the lock on contacts is closed, `locked: true` with only the nodes | `contacts:read` |
 | `on(event, fn)` | live events, filtered to the grants | the event's scope |
 | `location()` | this server's position | `location:read` |
 | `radios()` | the radios and their state | `radios:read` |
+| `call(radio, method, **args)` | one of a radio driver's own methods (settings, node tools); `set_channel` and `clear_channel` go through MeshFu's own path, so the channel list every page shows is current at once | `radios:control@<radio>` |
+| `incidents(state)` | the incident list (emergency reports heard or sent); events `incident` and `incidents` | `incidents:read` |
 | `http` | an HTTP client that reaches only the granted hosts | `internet:fetch` |
 | `connect(host, port)` | a TCP connection MeshFu opens and checks (an MQTT broker, for example); handed over to a plugin in its own process, which has no network of its own; refused while dark | `network:connect@local` (this machine and private networks) or `@any` |
 | `store` | the plugin's own small database (SQLite in its data folder) | its own |
@@ -114,6 +117,11 @@ interface version 2: the same calls as `ctx`, made through the server with the g
   today), talking to the page by messages.
 
 The six single-file plugins become folders with a `page/index.html` in place of `index.js`, run in the frame.
+
+Besides the calls of `ctx`, the page side has `me()`, `prefs()` (units, language, clock), `format` (dates, times,
+distances in the person's units), `map`, `bar`, `chat`, `settings` and `node`. `languages()` lists the languages this
+server has, and `usePrefs({lang, units})` switches the page to them; call it only after the person agreed on the page
+(the Household plugin does it when a card brings a household's settings).
 
 ## Loading and switching
 
@@ -161,6 +169,8 @@ high-security mode), where they travel by messages:
 | `bar(...)` | a strip above the main views (a call bar, a countdown) |
 | `settings(...)` | a section in Settings |
 | `on(event, fn)`, `get(...)` | live events and the state it was granted (nodes, positions blurred to its grant, ...) |
+| `on('granted', fn)` | a page part loaded as a module is told when an administrator changes what it may do (fn gets its permissions now); in a frame, `granted()` always answers with what it may do now. No reload needed |
+| `open({permissions: true})` | for an administrator: the Plugin manager, at this plugin's permissions (to ask for an optional one) |
 | `api(path, ...)` | its own server routes only |
 
 Each plugin's page part is built by the plugin with its own copy of Svelte (or none), so it never depends on MeshFu's

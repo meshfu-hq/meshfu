@@ -160,6 +160,16 @@ def attach(app, host, viewer, operator, admin, hub, restart):
         store.audit(who["name"], "plugin mode", m)
         return {"mode": m, "restart": True}
 
+    def optional_of(body):
+        """The optional permissions a request allows: a list of scopes, or nothing (anything else is refused, so a
+        mistaken body never withdraws every permission)."""
+        opt = body.get("optional")
+        if opt is None:
+            return []
+        if not isinstance(opt, list) or not all(isinstance(x, str) for x in opt):
+            raise HTTPException(400, "optional is a list of permissions.")
+        return opt
+
     @app.put("/api/plugins/v2/{pid}")
     async def v2_switch(pid: str, body: dict = Body(...), who=admin):
         """Switch a plugin on (with the optional permissions allowed) or off."""
@@ -169,7 +179,7 @@ def attach(app, host, viewer, operator, admin, hub, restart):
             if st in ("expired", "withdrawn"):
                 raise HTTPException(409, "This version %s; update it first." % ("was withdrawn because it is unsafe" if st == "withdrawn" else "is past its grace period"))
             try:
-                host.enable(pid, body.get("optional") or [], who["name"])
+                host.enable(pid, optional_of(body), who["name"])
             except ValueError as ex:
                 raise HTTPException(409, str(ex))
         else:
@@ -283,6 +293,19 @@ def attach(app, host, viewer, operator, admin, hub, restart):
             host.choose(pid, who["name"], body.get("scope", ""), bool(body.get("used")))
         except ValueError as ex:
             raise HTTPException(400, str(ex))
+        hub.publish(None, "plugins", None)
+        return view(host, pid, who)
+
+    @app.put("/api/plugins/v2/{pid}/permissions")
+    def v2_permissions(pid: str, body: dict = Body(...), who=admin):
+        """An administrator changes which optional permissions a plugin that is on may use: {optional: [scope, ...]},
+        the whole list of those allowed. In force at once; the plugin's page is told."""
+        entry(pid)
+        try:
+            host.set_optional(pid, optional_of(body), who["name"])
+        except ValueError as ex:
+            raise HTTPException(409, str(ex))
+        hub.publish(None, "plugins", None)
         return view(host, pid, who)
 
     @app.post("/api/plugins/v2/file")

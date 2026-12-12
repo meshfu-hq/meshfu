@@ -4,6 +4,8 @@
   import { onMount, onDestroy } from 'svelte'
   import { app, attempt, say, ago } from '../lib/state.svelte'
   import { api } from '../lib/api'
+  import { sorter } from '../lib/sorting.svelte'
+  import SortTh from './SortTh.svelte'
 
   // one screen for three plugins: `base` is the plugin's own address on the server, `title` its name
   let { base, title }: { base: string; title: string } = $props()
@@ -63,6 +65,50 @@
   }
   const size = (n: number) => (n < 1048576 ? Math.round(n / 1024) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB')
   const isAdminCert = (name: string) => people?.users.some((u: any) => u.name === name && u.admin)
+
+  // every table sorts by each column it shows. A server's parts start in the order listed (a database before
+  // what needs it), so that order is a column too, and the default.
+  const UNIT: Record<string, number> = { b: 1, k: 1024, m: 1048576, g: 1073741824, t: 1099511627776 }
+  const amount = (s: string) => { const m = /([\d.]+)\s*([kmgt]?)i?b/i.exec(s || ''); return m ? parseFloat(m[1]) * UNIT[m[2].toLowerCase() || 'b'] : null }
+  const percent = (s: string) => { const n = parseFloat(s || ''); return Number.isNaN(n) ? null : n }
+  // a certificate's end as openssl writes it ("Jun  5 12:00:00 2026 GMT"), which not every browser reads by itself
+  const when = (t: unknown) => {
+    if (typeof t === 'number' || !t) return t ?? null
+    const n = Date.parse(String(t)), m = /^(\w{3})\s+(\d+)\s+(\d+):(\d+):(\d+)\s+(\d{4})/.exec(String(t))
+    return !Number.isNaN(n) ? n : m ? Date.UTC(+m[6], 'JanFebMarAprMayJunJulAugSepOctNovDec'.indexOf(m[1]) / 3, +m[2], +m[3], +m[4], +m[5]) : null
+  }
+  const partSort = sorter<any>('takadmin-parts', {
+    order: { label: 'Start order', get: (c) => (status?.containers || []).indexOf(c), kind: 'order' },
+    name: { label: 'Part', get: (c) => c.name },
+    state: { label: 'State', get: (c) => c.state },
+    cpu: { label: 'Processor', get: (c) => percent(c.cpu), kind: 'number' },
+    mem: { label: 'Memory', get: (c) => amount(c.mem), kind: 'number' },
+  }, 'order')
+  const streamSort = sorter<any>('takadmin-streams', {
+    name: { label: 'Name', get: (st) => st.name },
+    ready: { label: 'Live', get: (st) => !!st.ready, kind: 'flag' },
+    readers: { label: 'Watching', get: (st) => st.readers, kind: 'number' },
+  }, 'name')
+  const userSort = sorter<any>('takadmin-users', {
+    name: { label: 'Name', get: (u) => u.name },
+    kind: { label: 'Kind', get: (u) => (u.admin ? 'Administrator' : 'User') },
+    groups: { label: 'Groups', get: (u) => u.groups.join(', ') },
+  }, 'name')
+  const certKind = (c: any) => (c.revoked ? 'Revoked' : isAdminCert(c.name) ? 'Administrator' : 'User')
+  const certSort = sorter<any>('takadmin-certs', {
+    name: { label: 'Name', get: (c) => c.name },
+    kind: { label: 'Kind', get: certKind },
+    until: { label: 'Good until', get: (c) => when(c.expires), kind: 'time' },
+    team: { label: 'Team', get: (c) => c.team },
+    device: { label: 'Device', get: (c) => (c.device === 'wintak' ? 'WinTAK' : 'Phone or tablet') },
+  }, 'name')
+  const clientSort = sorter<any>('takadmin-clients', {
+    callsign: { label: 'Callsign', get: (c) => c.callsign },
+    user: { label: 'User', get: (c) => c.user },
+    team: { label: 'Team', get: (c) => c.team },
+    app: { label: 'App', get: (c) => c.app },
+    last: { label: 'Last report', get: (c) => c.last, kind: 'time' },
+  }, 'callsign')
 </script>
 
 <div class="page">
@@ -104,12 +150,12 @@
             <button class="big" onclick={() => control('stop')} disabled={!!busy || status?.running === 0}>{busy === 'stop' ? 'Stopping…' : '■ Stop'}</button>
             <button class="big" onclick={() => control('restart')} disabled={!!busy}>{busy === 'restart' ? 'Restarting…' : '↻ Restart'}</button>
           </div>
-          <p class="small soft">Devices reach it at <span translate="no">{server.host || '(no address set)'}</span>: {portNames[0].toLowerCase()} {server.stream_port}{portNames[1] ? `, ${portNames[1].toLowerCase()} ${server.api_port}` : ''}{portNames[2] ? `, ${portNames[2].toLowerCase()} ${server.enroll_port}` : ''}. Stopped, it uses no processor or memory; started again, everything is as it was.</p>
+          <p class="small soft"><span>{`Devices reach it at ${server.host || '(no address set)'}: ${portNames[0].toLowerCase()} ${server.stream_port}${portNames[1] ? `, ${portNames[1].toLowerCase()} ${server.api_port}` : ''}${portNames[2] ? `, ${portNames[2].toLowerCase()} ${server.enroll_port}` : ''}.`}</span> Stopped, it uses no processor or memory; started again, everything is as it was.</p>
           {#if installs && missing}<p><button class="primary big" onclick={install} disabled={!!busy}>{busy === 'install' ? 'Installing… (the image is fetched the first time)' : 'Install'}</button> <span class="small soft">Fetches the image from its publisher and makes the container on the ports above.</span></p>{/if}
           <table class="small">
-            <thead><tr><th>Part</th><th>State</th><th>Processor</th><th>Memory</th><th></th></tr></thead>
-            <tbody>{#each status?.containers || [] as c (c.name)}
-              <tr><td translate="no">{c.name}</td><td><span class={c.state === 'running' ? 'ok' : 'bad'}>{c.state}</span> <span class="soft">{c.status}</span></td><td>{c.cpu || '–'}</td><td>{c.mem || '–'}</td>
+            <thead><tr><SortTh s={partSort} key="order" /><SortTh s={partSort} key="name" /><SortTh s={partSort} key="state" /><SortTh s={partSort} key="cpu" /><SortTh s={partSort} key="mem" /><th></th></tr></thead>
+            <tbody>{#each partSort.sort(status?.containers || []) as c (c.name)}
+              <tr><td class="soft">{status.containers.indexOf(c) + 1}</td><td translate="no">{c.name}</td><td><span class={c.state === 'running' ? 'ok' : 'bad'}>{c.state}</span> <span class="soft">{c.status}</span></td><td>{c.cpu || '–'}</td><td>{c.mem || '–'}</td>
                 <td class="row" style="gap:0.3em">{#if c.state === 'running'}<button class="mini" onclick={() => control('restart', c.name)} disabled={!!busy}>Restart</button><button class="mini" onclick={() => control('stop', c.name)} disabled={!!busy}>Stop</button>{:else if c.state !== 'missing'}<button class="mini" onclick={() => control('start', c.name)} disabled={!!busy}>Start</button>{/if}
                   <button class="mini" onclick={() => showLog(c.name)}>Log</button></td></tr>
             {/each}</tbody>
@@ -128,7 +174,7 @@
               <div class="row wrap" style="align-items:flex-start">
                 <img src={joining.qr} alt="QR code to join" width="200" height="200" style="background:#fff;border-radius:6px" />
                 <div class="grow small">
-                  <div>Address: <strong translate="no">{joining.host}</strong>, port <strong>{joining.port}</strong></div>
+                  <div>{`Address: ${joining.host}, port ${joining.port}`}</div>
                   <div>Password: <code translate="no">{joining.password}</code> <button class="mini" onclick={() => navigator.clipboard?.writeText(joining.password).then(() => say('Copied.'))}>Copy</button></div>
                   <p class="soft">Use any Mumble app (Mumble on a computer, Mumla on Android, Mumble on iPhone): add a server with this address, port and password, or scan the code. Each user picks their own name.</p>
                   <details><summary>For the administrator</summary><div>The "SuperUser" password, for making channels and rules from a Mumble app: <code translate="no">{joining.superuser}</code></div></details>
@@ -140,9 +186,9 @@
         {:else if v.kind === 'mediamtx'}
           <div class="card">
             <div class="row"><h3 class="grow" style="margin:0">Streams</h3><button class="mini" onclick={loadStreams} disabled={busy === 'streams'}>Refresh</button></div>
-            <p class="small">A camera, drone or phone publishes to <code translate="no">{streams?.publish || 'rtsp://ADDRESS:PORT/NAME'}</code>, with a name of its own in place of NAME. Anyone on the network can then play it. Publishing and playing are open to this network: there is no password yet.</p>
-            <table class="small"><thead><tr><th>Name</th><th>State</th><th>Watching</th><th>Play</th><th></th></tr></thead>
-              <tbody>{#each streams?.streams || [] as st (st.name)}
+            <p class="small"><span>{`A camera, drone or phone publishes to ${streams?.publish || 'rtsp://ADDRESS:PORT/NAME'}, with a name of its own in place of NAME.`}</span> Anyone on the network can then play it. Publishing and playing are open to this network: there is no password yet.</p>
+            <table class="small"><thead><tr><SortTh s={streamSort} key="name" /><SortTh s={streamSort} key="ready" label="State" /><SortTh s={streamSort} key="readers" /><th>Play</th><th></th></tr></thead>
+              <tbody>{#each streamSort.sort(streams?.streams || []) as st (st.name)}
                 <tr><td translate="no">{st.name}</td><td>{st.ready ? 'Live' : 'Waiting'} <span class="soft" translate="no">{st.tracks.join(', ')}</span></td><td>{st.readers}</td>
                   <td class="row" style="gap:0.3em"><a class="btn mini" href={st.hls} target="_blank" rel="noreferrer">In a browser</a><button class="mini" onclick={() => navigator.clipboard?.writeText(st.rtsp).then(() => say('Copied.'))}>Copy RTSP address</button></td>
                   <td><button class="mini" onclick={() => announce(st.name)} disabled={busy === 'announce'}>Announce to TAK</button></td></tr>
@@ -161,14 +207,14 @@
         {:else}
           {#if handout}
             <div class="card handout">
-              <div class="row"><h3 class="grow" style="margin:0">Give this to <span translate="no">{handout.name}</span></h3><button class="mini" onclick={() => (handout = null)}>Done</button></div>
+              <div class="row"><h3 class="grow" style="margin:0">{`Give this to ${handout.name}`}</h3><button class="mini" onclick={() => (handout = null)}>Done</button></div>
               <p class="small">The password is shown this once and is not kept by MeshFu.</p>
               <div class="row wrap" style="align-items:flex-start">
                 {#if handout.enroll}<img src={handout.enroll.qr} alt="Enrollment QR code" width="210" height="210" style="background:#fff;border-radius:6px" />{/if}
                 <div class="grow small">
                   <div>User name: <strong translate="no">{handout.name}</strong></div>
                   <div>Password: <code translate="no">{handout.password}</code> <button class="mini" onclick={() => navigator.clipboard?.writeText(handout.password).then(() => say('Copied.'))}>Copy</button></div>
-                  {#if handout.enroll}<div>Server: <span translate="no">{handout.enroll.host}</span>, enrollment port {handout.enroll.enroll_port}, stream port {handout.enroll.stream_port}</div>
+                  {#if handout.enroll}<div>{`Server: ${handout.enroll.host}, enrollment port ${handout.enroll.enroll_port}, stream port ${handout.enroll.stream_port}`}</div>
                     <p class="soft">In ATAK: scan the code, or add a TAK server with this address, choose "Enroll for client certificate" and enter the user name and password. iTAK and WinTAK take the same address, user name and password.</p>{/if}
                 </div>
               </div>
@@ -176,8 +222,8 @@
           {/if}
           {#if users}<div class="card">
             <h3>Users (sign in with a password to be issued a certificate)</h3>
-            <table class="small"><thead><tr><th>Name</th><th>Kind</th><th>Groups</th><th></th></tr></thead>
-              <tbody>{#each (people?.users || []).filter((u: any) => u.password) as u (u.name)}
+            <table class="small"><thead><tr><SortTh s={userSort} key="name" /><SortTh s={userSort} key="kind" /><SortTh s={userSort} key="groups" /><th></th></tr></thead>
+              <tbody>{#each userSort.sort((people?.users || []).filter((u: any) => u.password)) as u (u.name)}
                 <tr><td translate="no">{u.name}</td><td>{u.admin ? 'Administrator' : 'User'}</td><td translate="no">{u.groups.join(', ')}</td>
                   <td class="row" style="gap:0.3em"><button class="mini" onclick={() => newPassword(u.name)}>New password and code</button><button class="mini danger" onclick={() => dropUser(u.name)}>Delete</button></td></tr>
               {:else}<tr><td colspan="4" class="soft">{people ? 'No users with a password yet.' : 'Loading…'}</td></tr>{/each}</tbody></table>
@@ -190,8 +236,8 @@
           </div>{/if}
           {#if certs}<div class="card">
             <h3>{simple ? 'Users (each with a certificate and a ready-made package for one device)' : 'Certificates (a ready-made package for one device)'}</h3>
-            <table class="small"><thead><tr><th>Name</th><th>{simple ? 'Team' : 'Kind'}</th><th>{simple ? 'Device' : 'Good until'}</th><th></th></tr></thead>
-              <tbody>{#each people?.certs || [] as c (c.name)}
+            <table class="small"><thead><tr><SortTh s={certSort} key="name" />{#if simple}<SortTh s={certSort} key="team" /><SortTh s={certSort} key="device" />{:else}<SortTh s={certSort} key="kind" /><SortTh s={certSort} key="until" />{/if}<th></th></tr></thead>
+              <tbody>{#each certSort.sort(people?.certs || []) as c (c.name)}
                 <tr class:off={c.revoked}><td translate="no">{c.name}</td><td>{simple ? c.team : c.revoked ? 'Revoked' : isAdminCert(c.name) ? 'Administrator' : 'User'}</td><td>{simple ? (c.device === 'wintak' ? 'WinTAK' : 'Phone or tablet') : c.expires}</td>
                   <td class="row" style="gap:0.3em">{#if simple}{#if c.package}<a class="btn mini" href={`${base}/${sid}/certs/${c.uid}/package`} download>Data package</a>{/if}<button class="mini danger" onclick={() => certDo(c.uid, 'delete')}>Delete</button>
                   {:else if !c.revoked}<a class="btn mini" href={`${base}/${sid}/certs/${c.name}/package`} download>Data package</a>
@@ -221,8 +267,8 @@
               <span>Free disk</span><strong>{health.disk_free_kb != null ? size(health.disk_free_kb * 1024) : '–'}</strong>
               <span>Connected devices</span><strong>{health.clients ? health.clients.length : '–'}</strong></div>
             {#each health.notes as n}<p class="small warn">{n}</p>{/each}
-            {#if health.clients?.length}<table class="small"><thead><tr><th>Callsign</th><th>User</th><th>Team</th><th>App</th><th>Last report</th></tr></thead>
-              <tbody>{#each health.clients as c}<tr translate="no"><td>{c.callsign}</td><td>{c.user}</td><td>{c.team}</td><td>{c.app}</td><td>{c.last ? ago(c.last / 1000) : ''}</td></tr>{/each}</tbody></table>{/if}
+            {#if health.clients?.length}<table class="small"><thead><tr><SortTh s={clientSort} key="callsign" /><SortTh s={clientSort} key="user" /><SortTh s={clientSort} key="team" /><SortTh s={clientSort} key="app" /><SortTh s={clientSort} key="last" /></tr></thead>
+              <tbody>{#each clientSort.sort(health.clients) as c}<tr translate="no"><td>{c.callsign}</td><td>{c.user}</td><td>{c.team}</td><td>{c.app}</td><td>{c.last ? ago(c.last / 1000) : ''}</td></tr>{/each}</tbody></table>{/if}
           {/if}
         </div>
         {#if manage}<div class="card">
@@ -238,7 +284,7 @@
 
 <style>
   .page { flex: 1; overflow-y: auto; padding: 1em; display: flex; flex-direction: column; gap: 0.8em; max-width: 64em; min-width: 0; }
-  .wrap { flex-wrap: wrap; } table { width: 100%; border-collapse: collapse; margin-top: 0.5em; } th { text-align: left; color: var(--soft); font-weight: 600; } th, td { padding: 0.3em 0.6em 0.3em 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  .wrap { flex-wrap: wrap; } table { width: 100%; border-collapse: collapse; margin-top: 0.5em; } table :global(th) { text-align: left; color: var(--soft); font-weight: 600; } table :global(th), td { padding: 0.3em 0.6em 0.3em 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
   .big { padding: 0.5em 1.1em; font-size: 1.05em; } .ok { color: #16a34a; font-weight: 600; } .bad { color: #dc2626; font-weight: 600; } .warn { color: #d97706; font-weight: 600; }
   .log { max-height: 50vh; overflow: auto; background: var(--bg); padding: 0.6em; border-radius: 6px; font-size: 0.8em; white-space: pre-wrap; word-break: break-all; }
   .kv { display: grid; grid-template-columns: max-content 1fr; gap: 0.2em 1em; margin: 0.5em 0; } .handout { border-color: var(--accent); } tr.off { opacity: 0.55; }

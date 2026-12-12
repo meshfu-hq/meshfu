@@ -114,9 +114,11 @@ def test_people_prefs_export_and_hooks(client):
     rid, = add_demo(client)
     wait(lambda: len(client.get("/api/radios/%s/nodes" % rid, headers=H).json()) == 5)
     people = client.post("/api/people", json={"name": "Al", "nodes": [{"radio": rid, "node_id": "!demo0001"}]}, headers=H).json()
-    assert people[0]["nodes"] == [{"radio": rid, "node_id": "!demo0001"}]
+    assert people[0]["nodes"] == [{"radio": rid, "node_id": "!demo0001", "protocol": "demo"}]
     client.patch("/api/people/%d" % people[0]["id"], json={"remove": [{"radio": rid, "node_id": "!demo0001"}], "name": "Alan"}, headers=H)
-    assert client.get("/api/people", headers=H).json()[0] | {"created": 0, "id": 0} == {"id": 0, "name": "Alan", "color": None, "notes": None, "created": 0, "nodes": [], "prefer": None}
+    assert client.get("/api/people", headers=H).json()[0] | {"created": 0, "id": 0} == {"id": 0, "name": "Alan", "color": None, "notes": None, "created": 0, "nodes": [], "prefer": None,
+                                                                                "phones": [], "emails": [], "calls": [], "lxmf": [], "pending": [], "networks": [],
+                                                                                "gateway": {"sms": False, "email": False, "send": False, "limit": 6}}
     assert client.put("/api/prefs", json={"mine_color": "red"}, headers=H).status_code == 400
     assert client.put("/api/prefs", json={"mine_color": "#112233"}, headers=H).json()["mine_color"] == "#112233"
     assert client.get("/api/prefs", headers=H).json()["rnx_role"] == "admin"                 # remote commands: admins unless lowered
@@ -229,7 +231,12 @@ def test_messages_sent_later_and_repeating(client):
     client.portal.call(lambda: sch.tick(now + 3650 + 4000))          # more than an hour late: dropped, not sent
     assert "dropped" in {r["text"]: r for r in client.get("/api/scheduled", headers=H).json()}["net check-in"]["last_result"]
     assert client.delete("/api/scheduled/%d" % rows["once"]["id"], headers=H).json()[0]["text"] == "net check-in"
+    # a new server has the default quick responses; a saved list replaces them, and an emptied one stays empty
+    first = client.get("/api/macros", headers=H).json()
+    assert 8 <= len(first) <= 12 and "On my way." in first and any("{coords}" in m for m in first)
     assert client.put("/api/macros", json={"macros": ["On my way", " ", "At the hut"]}, headers=H).json() == ["On my way", "At the hut"]
+    assert client.get("/api/macros", headers=H).json() == ["On my way", "At the hut"]
+    assert client.put("/api/macros", json={"macros": []}, headers=H).json() == [] and client.get("/api/macros", headers=H).json() == []
 
 
 def test_waypoints_and_a_drivers_further_abilities(client):

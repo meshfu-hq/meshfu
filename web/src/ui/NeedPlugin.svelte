@@ -76,12 +76,14 @@
         <label class="row small" style="margin:0"><input type="checkbox" bind:checked={accepted} style="width:auto" /> I accept this license</label>
         {#if manual}
           <p class="small bad">{manual.detail}</p>
-          <p class="small">Download {c.file_type || 'the file'} of {a.name} {c.version} from <a href={c.site} target="_blank" rel="noopener noreferrer">{c.site}</a>, then choose it here:</p>
+          <p class="small">{`Download ${c.file_type || 'the file'} of ${a.name} ${c.version} from its site, then choose it here:`}</p>
+          <p class="small"><a href={c.site} target="_blank" rel="noopener noreferrer" translate="no">{c.site}</a></p>
           <div class="row"><input type="file" bind:this={file} /><button class="primary" onclick={installFile} disabled={a.busy || !accepted}>Install from file</button></div>
         {/if}
         {#if a.error}<p class="bad small">{a.error}</p>{/if}
         <div class="row">{#if !manual}<button class="primary" onclick={getPart} disabled={a.busy || !accepted || !c.downloadable}>{a.busy ? 'Getting it…' : 'Get it'}</button>{/if}<button onclick={() => a?.resolve(false)} disabled={a.busy}>Cancel</button></div>
-        {#if !c.downloadable && !manual}<p class="small soft">Its site needs you to sign in: download {c.file_type || 'the file'} from <a href={c.site} target="_blank" rel="noopener noreferrer">{c.site}</a> and <button class="mini" onclick={() => (manual = { detail: '' })}>install it from file</button>.</p>{/if}
+        {#if !c.downloadable && !manual}<p class="small soft">{`Its site needs you to sign in: download ${c.file_type || 'the file'} from it, then install it from the file.`}</p>
+          <p class="small"><a href={c.site} target="_blank" rel="noopener noreferrer" translate="no">{c.site}</a> <button class="mini" onclick={() => (manual = { detail: '' })}>Install from file</button></p>{/if}
       {:else}
         <p class="small soft">Only an administrator can install it. Ask one to get {a.name} for {c.plugin_name}.</p>
         <div class="row"><button onclick={() => a?.resolve(false)}>OK</button></div>

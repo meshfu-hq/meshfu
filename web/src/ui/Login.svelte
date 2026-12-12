@@ -28,7 +28,9 @@
       <label for="p">Password{setup ? ' (at least 8 characters)' : ''}</label>
       <input id="p" type="password" bind:value={password} autocomplete={setup ? 'new-password' : 'current-password'} required />
     {:else}
-      <p class="soft">An emergency code is generated on the server itself with <code>meshfu break-glass</code>. It works once, within 15 minutes, and its use is recorded in the audit log.</p>
+      <p class="soft">An emergency code is generated on the server itself with this command:</p>
+      <p><code translate="no">meshfu break-glass</code></p>
+      <p class="soft">It works once, within 15 minutes, and its use is recorded in the audit log.</p>
       <label for="c">Emergency code</label><input id="c" bind:value={code} placeholder="XXXX-XXXX-XXXX" autocapitalize="characters" required />
     {/if}
     {#if error}<p class="bad">{error}</p>{/if}

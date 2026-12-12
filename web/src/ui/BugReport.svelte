@@ -5,6 +5,8 @@
   import { api } from '../lib/api'
   import { prefs, dateText, timeText } from '../lib/prefs.svelte'
   import { trouble } from '../lib/bug'
+  import { sorter } from '../lib/sorting.svelte'
+  import SortPick from './SortPick.svelte'
 
   let what = $state(''), steps = $state(''), expected = $state(''), hide = $state(true), busy = $state(false), made: any = $state(null), list: any = $state(null), issue: any = $state(null), copied = $state(false)
   const admin = $derived(app.me.role === 'admin')
@@ -21,6 +23,13 @@
     busy = false
     if (out) { made = out; say('Report saved.'); load(); showIssue(out.id) }
   }
+  // the saved reports sort by anything they show, newest first to begin with
+  const reportSort = sorter<any>('bug-reports', {
+    title: { label: 'Title', get: (r) => r.title },
+    t: { label: 'Time', get: (r) => r.t, kind: 'time' },
+    ...(app.me.role === 'admin' ? { by: { label: 'Reported by', get: (r: any) => r.by } } : {}),     // only an administrator sees who
+    size: { label: 'Size', get: (r) => r.bytes, kind: 'number' },
+  }, 't')
   const stamp = (t: number) => { const x = new Date(t * 1000); return dateText(x) + ' ' + timeText(x) }
   const close = () => (app.showBug = false)
   async function showIssue(id: string) { copied = false; issue = await attempt(() => api(`/api/bugs/${id}/issue`)); if (issue) issue.id = id }
@@ -42,11 +51,11 @@
         <label class="row pick"><input type="checkbox" bind:checked={hide} /> Leave network addresses out of the report</label>
         <p class="small soft">With your words go: the server log, versions, the state of each radio, row counts and settings, and what this page knew (its build, your browser, the screen that was open, errors it ran into). Text that looks like a key, password, token, channel link or position is replaced first. No messages are included.</p>
         {#if admin}<p class="small soft">The log in memory starts again at every restart. To have the log from before a restart in a report, switch on the log file under Settings, Server.</p>{/if}
-        <p class="small soft">The report is saved on this server{admin ? '' : ' for the administrator'}. MeshFu sends it nowhere.</p>
+        <p class="small soft">{#if admin}The report is saved on this server. MeshFu sends it nowhere.{:else}The report is saved on this server for the administrator. MeshFu sends it nowhere.{/if}</p>
         <div class="row"><button class="primary" disabled={busy || what.trim().length < 10}>{busy ? 'Saving…' : 'Save the report'}</button><button type="button" onclick={close}>Cancel</button></div>
       </form>
     {:else}
-      <p><strong>Report <span translate="no">{made.id}</span> is saved.</strong></p>
+      <p><strong>Report {made.id} is saved.</strong></p>
       {#if !admin}<p class="small">The administrator of this MeshFu finds it under Settings, About. To post it yourself, use the document below.</p>{/if}
       <div class="row"><button onclick={() => { made = null; what = steps = expected = '' }}>Another report</button><button class="primary" onclick={close}>Done</button></div>
     {/if}
@@ -63,8 +72,8 @@
       <p class="small soft">Open a new issue fills in the title; paste the copied text as the description. It needs the internet and a GitHub account. The .zip has the whole log and can be attached to the issue.</p>
     {/if}
     {#if list?.reports.length}
-      <h3 style="margin-top:1em">{admin ? 'Reports on this server' : 'Your reports'}</h3>
-      {#each list.reports as r (r.id)}
+      <div class="row" style="margin:1em 0 0.5em"><h3 class="grow" style="margin:0">{admin ? 'Reports on this server' : 'Your reports'}</h3><SortPick s={reportSort} /></div>
+      {#each reportSort.sort(list.reports) as r (r.id)}
         <div class="row line small"><div class="grow"><span translate="no">{r.title}</span><div class="soft">{stamp(r.t)}{admin ? ' · ' + r.by : ''} · {Math.max(1, Math.round(r.bytes / 1024))} KB</div></div>
           <button onclick={() => showIssue(r.id)}>For GitHub</button>
           <a class="button" href={`/api/bugs/${r.id}.zip`} download>Download</a>

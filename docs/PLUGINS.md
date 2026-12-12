@@ -163,7 +163,8 @@ Every function returns a promise, except `on`, `distance` and `bearing`.
 | `distance(a, b)` | | meters between two `{lat, lon}` |
 | `bearing(a, b)` | | degrees from north, from `a` to `b` |
 
-A **node** is `{radio, id, name, short, mine, lat, lon, alt, exact, heard, snr, rssi, hops, battery, color}`.
+A **node** is `{radio, id, name, short, mine, lat, lon, alt, exact, heard, snr, rssi, hops, battery, color, starred}`
+(`starred`: the person looking has starred it in the map's node list, since 0.99.1.2).
 `lat` and `lon` are `null` when the node has given no position; `exact` is false when the position was given
 coarsely; `heard` is seconds since 1970; `mine` marks the server's own radios.
 

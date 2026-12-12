@@ -4,7 +4,12 @@
   import { app, attempt, say, nodeName, listed } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import NodeLink from './NodeLink.svelte'
-  import { dateText, timeText } from '../lib/prefs.svelte'
+  import { sorter } from '../lib/sorting.svelte'
+  import SortPick from './SortPick.svelte'
+  import ServicesCard from './ServicesCard.svelte'
+  import DevicesCard from './DevicesCard.svelte'
+  import BackupScheduleCard from './BackupScheduleCard.svelte'
+  import { dateText, timeText, locale } from '../lib/prefs.svelte'
   const stamp = (t: number) => { const x = new Date(t * 1000); return dateText(x) + ' ' + timeText(x) }
 
   let { part }: { part: 'server' | 'upkeep' | 'data' } = $props()
@@ -60,10 +65,17 @@
 
   // ---- the log
   let lines: any[] = $state([]), level = $state('info'), follow = $state(true), box: HTMLElement | undefined = $state()
+  // every list on these pages sorts by what it shows; the log starts as it is written, oldest line first
+  const logSort = sorter<any>('server-log', {
+    t: { label: 'Time', get: (x) => x.t, kind: 'time' },
+    source: { label: 'Source', get: (x) => x.source },
+    level: { label: 'Level', get: (x) => RANK[x.level], kind: 'number' },
+    text: { label: 'Text', get: (x) => x.text },
+  }, 't', 'asc')
   async function readLog() {
     if (part !== 'server' || !follow) return
     const more = await api(`/api/upkeep/log?after=${lines.length ? lines[lines.length - 1].n : 0}`).catch(() => [])
-    if (more.length) { lines = [...lines, ...more].slice(-600); setTimeout(() => box?.scrollTo(0, box.scrollHeight), 0) }
+    if (more.length) { lines = [...lines, ...more].slice(-600); setTimeout(() => box?.scrollTo(0, logSort.key === 't' && logSort.dir === 'desc' ? 0 : box.scrollHeight), 0) }
   }
   const timer = setInterval(readLog, 3000)
   readLog()
@@ -74,6 +86,13 @@
   // ---- kinds of radio: switched on one by one
   let kindsList: any[] = $state([]), kindBusy = $state('')
   api('/api/kinds').then((v) => (kindsList = v)).catch(() => {})
+  const kindSort = sorter<any>('server-kinds', {
+    order: { label: 'Usual order', get: (k) => kindsList.indexOf(k), kind: 'order' },
+    name: { label: 'Name', get: (k) => k.name },
+    radios: { label: 'Radios', get: (k) => k.radios || 0, kind: 'number' },
+    note: { label: 'Note', get: (k) => k.note },
+    on: { label: 'Turned on', get: (k) => !!k.on, kind: 'flag' },
+  }, 'order')
   async function kindOn(k: any) {
     if (k.accept && !confirm(k.accept + '\n\nSwitch this kind of radio on?')) return
     kindBusy = k.id
@@ -91,6 +110,13 @@
 
   // ---- adverts
   const advertRadios = $derived(app.radios.filter((r: any) => (r.about?.actions || []).some((a: string[]) => a[0] in ADVERTS)))
+  const advertSort = sorter<any>('server-adverts', {
+    order: { label: 'Usual order', get: (r) => app.radios.indexOf(r), kind: 'order' },
+    radio: { label: 'Radio', get: (r) => r.label || r.id },
+    type: { label: 'Advert', get: (r) => (d?.advert[r.id] ? ADVERTS[d.advert[r.id].name] : 'Off') },
+    every: { label: 'Interval', get: (r) => d?.advert[r.id]?.every_h, kind: 'number' },
+    last: { label: 'Last advert', get: (r) => (d?.advert[r.id] ? d.advert_last[r.id] : null), kind: 'time' },
+  }, 'order')
   function setAdvert(rid: string, name: string, hours: number) {
     const next = { ...d.advert }
     if (name && hours > 0) next[rid] = { name, every_h: hours }; else delete next[rid]
@@ -99,6 +125,10 @@
 
   // ---- saved locations
   let placeName = $state('')
+  const placeSort = sorter<any>('server-places', {
+    order: { label: 'Order added', get: (p) => d.places.indexOf(p), kind: 'order' },
+    name: { label: 'Name', get: (p) => p.name },
+  }, 'order')
   const fix = $derived(app.location?.fix)
   function keepPlace() {
     if (!fix || !placeName.trim()) return
@@ -121,18 +151,36 @@
 
   // ---- choosing a node (blocked nodes, blocked MECP senders)
   let pickRadio = $state(''), pickNode = $state(''), pickRadio2 = $state(''), pickNode2 = $state('')
-  const nodesOf = (rid: string) => (app.nodes[rid] || []).filter(listed).sort((a: any, b: any) => nodeName(rid, a.node_id).localeCompare(nodeName(rid, b.node_id)))
+  const radioOf = (key: string) => app.radios.find((x: any) => x.id === key.split('|')[0])?.label || key.split('|')[0]
+  const blockCols = (list: () => string[]) => ({
+    order: { label: 'Order added', get: (k: string) => list().indexOf(k), kind: 'order' as const },
+    node: { label: 'Node', get: (k: string) => nodeName(k.split('|')[0], k.split('|')[1]) },
+    radio: { label: 'Radio', get: (k: string) => radioOf(k) },
+  })
+  const blockedSort = sorter<string>('server-blocked', blockCols(() => d?.blocked || []), 'order')
+  const ignoredSort = sorter<string>('server-mecp-ignored', blockCols(() => d?.mecp.blocked || []), 'order')
+  const nodesOf = (rid: string) => (app.nodes[rid] || []).filter(listed).sort((a: any, b: any) => nodeName(rid, a.node_id).localeCompare(nodeName(rid, b.node_id), locale()))
 
   // ---- alerts
   let calls = $state(''), recent: any[] = $state([])
   $effect(() => { if (d && !calls) calls = (d.alerts.callsigns || []).join(', ') })
   $effect(() => { if (part === 'upkeep') api('/api/upkeep/alerts').then((v) => (recent = v)).catch(() => {}) })
   function saveAlerts() { d.alerts.callsigns = calls.split(/[,\s]+/).filter(Boolean); save(['alerts']) }
+  const alertSort = sorter<any>('server-alerts', {
+    t: { label: 'Time', get: (a) => a.t, kind: 'time' },
+    title: { label: 'Alert', get: (a) => a.title },
+    text: { label: 'Text', get: (a) => a.text },
+  }, 't')
 
   // ---- MECP rebroadcast targets
   let rbRadio = $state(''), rbChannel = $state(0)
   const chans = (rid: string) => (app.radios.find((r: any) => r.id === rid)?.channels || []) as any[]
   const chanName = (t: any) => { const r = app.radios.find((x: any) => x.id === t.radio); const c = chans(t.radio).find((x: any) => x.index === t.channel); return `${r?.label || t.radio} · ${c?.name || 'channel ' + t.channel}` }
+  const rebroadcastSort = sorter<any>('server-mecp-rebroadcast', {
+    order: { label: 'Order added', get: (t) => d.mecp.rebroadcast.indexOf(t), kind: 'order' },
+    radio: { label: 'Radio', get: (t) => app.radios.find((x: any) => x.id === t.radio)?.label || t.radio },
+    channel: { label: 'Channel', get: (t) => chans(t.radio).find((x: any) => x.index === t.channel)?.name || 'channel ' + t.channel },
+  }, 'order')
 
   // ---- data
   let days = $state(0), merging = $state(false), merged: any = $state(null), what = $state('messages'), clearRadio = $state(''), word = $state('')
@@ -159,10 +207,10 @@
     <h2>Server</h2>
     <p class="small soft">These settings apply to this server and every user.</p>
     <div class="card">
-      <h3>Radio types</h3>
+      <div class="row" style="margin-bottom:0.5em"><h3 class="grow" style="margin:0">Radio types</h3>{#if kindsList.length}<SortPick s={kindSort} />{/if}</div>
       <p class="small soft">Only the radio types turned on here can be used. A type that is off uses no memory or processor time. Turning a type off stops its radios; their history is kept.</p>
-      {#each kindsList as k (k.id)}
-        <div class="row line wrap"><span class="grow"><strong>{k.name}</strong> <span class="small soft">· {k.radios ? k.radios + (k.radios === 1 ? ' radio' : ' radios') : 'no radios'}{k.note ? ' · ' + k.note : ''}</span></span>
+      {#each kindSort.sort(kindsList) as k (k.id)}
+        <div class="row line wrap"><span class="grow"><strong>{k.name}</strong> <span class="small soft">· {k.radios === 1 ? '1 radio' : k.radios ? `${k.radios} radios` : 'no radios'}{k.note ? ' · ' + k.note : ''}</span></span>
           {#if k.on}<span class="small">On</span><button disabled={!!kindBusy} onclick={() => kindOff(k)}>Turn off</button>
           {:else}<button class="primary" disabled={!!kindBusy} onclick={() => kindOn(k)}>{k.accept ? 'Accept and turn on' : 'Turn on'}</button>{/if}</div>
         {#if k.accept && !k.on}<p class="small">{k.accept}</p>{/if}
@@ -174,22 +222,23 @@
         <label class="row pick">Log level <select bind:value={d.log_level} onchange={() => save(['log_level'])} style="width:auto"><option value="warning">Warnings only</option><option value="info">Normal</option><option value="debug">Debug (everything)</option></select></label>
         <label class="row pick"><input type="checkbox" bind:checked={d.log_file} onchange={() => save(['log_file'])} /> Also write the log to a file</label>
       </div>
-      {#if d.log_path}<p class="small soft">File: <code translate="no">{d.log_path}</code> (up to four 2 MB files; the oldest lines are removed).</p>{/if}
+      {#if d.log_path}<p class="small soft">File: {d.log_path} (up to four 2 MB files; the oldest lines are removed).</p>{/if}
       <div class="row wrap">
         <label class="row pick">Show <select bind:value={level} style="width:auto"><option value="warning">Warnings</option><option value="info">Normal</option><option value="debug">Everything</option></select></label>
         <label class="row pick"><input type="checkbox" bind:checked={follow} /> Auto-scroll</label>
         <a class="button" href="/api/upkeep/log.txt" download>Download</a>
         <button onclick={() => (lines = [])}>Clear view</button>
+        <SortPick s={logSort} />
       </div>
       <div class="log" bind:this={box} translate="no">
-        {#each shown as x (x.n)}<div class={x.level}><span class="soft">{stamp(x.t)}</span> <strong>{x.source}</strong> {x.text}</div>{:else}<div class="soft">Nothing recorded at this level since the server started.</div>{/each}
+        {#each logSort.sort(shown) as x (x.n)}<div class={x.level}><span class="soft">{stamp(x.t)}</span> <strong>{x.source}</strong> {x.text}</div>{:else}<div class="soft">Nothing recorded at this level since the server started.</div>{/each}
       </div>
       <p class="small soft">The last 3,000 lines are kept in memory. The log holds server and radio events, never message text.</p>
     </div>
     <div class="card">
-      <h3>Scheduled adverts</h3>
+      <div class="row" style="margin-bottom:0.5em"><h3 class="grow" style="margin:0">Scheduled adverts</h3>{#if advertRadios.length}<SortPick s={advertSort} />{/if}</div>
       <p class="small soft">Radios that can announce themselves can do it on a schedule (off by default). The first advert goes out one interval after saving. A flood advert is relayed across the whole mesh and uses everyone's airtime, so send it at most every 6 hours.</p>
-      {#each advertRadios as r (r.id)}
+      {#each advertSort.sort(advertRadios) as r (r.id)}
         {@const a = d.advert[r.id]}
         <div class="row line wrap"><span class="grow">{r.label || r.id}</span>
           <select value={a?.name || ''} aria-label="Advert type" style="width:auto" onchange={(e) => setAdvert(r.id, e.currentTarget.value, a?.every_h || 12)}>
@@ -201,12 +250,12 @@
       {#if advertRadios.length}<button class="primary" onclick={() => save(['advert'])}>Save schedule</button>{/if}
     </div>
     <div class="card">
-      <h3>Saved locations</h3>
+      <div class="row" style="margin-bottom:0.5em"><h3 class="grow" style="margin:0">Saved locations</h3>{#if d.places.length}<SortPick s={placeSort} />{/if}</div>
       <p class="small soft">Places the home base can be switched to with one click, for a server that moves between known locations.</p>
-      {#each d.places as p, i (i + p.name)}
+      {#each placeSort.sort(d.places) as p (d.places.indexOf(p) + p.name)}
         <div class="row line"><span class="grow" translate="no">{p.name}</span>
           <button onclick={() => usePlace(p)}>Use as home base</button>
-          <button class="danger" onclick={() => { d.places = d.places.filter((_: any, k: number) => k !== i); save(['places'], 'Removed.') }}>Delete</button></div>
+          <button class="danger" onclick={() => { d.places = d.places.filter((x: any) => x !== p); save(['places'], 'Removed.') }}>Delete</button></div>
       {:else}<p class="soft">None saved.</p>{/each}
       <form class="row" onsubmit={(e) => { e.preventDefault(); keepPlace() }}>
         <input bind:value={placeName} maxlength="80" placeholder="Name for the current home base position" aria-label="Name for the current home base position" disabled={!fix} /><button class="primary" disabled={!fix || !placeName.trim()}>Save current position</button></form>
@@ -214,6 +263,9 @@
       <label class="row pick" style="margin-top:0.8em">Update the position of radios that follow the server at most every
         <input type="number" min="1" max="1440" bind:value={d.follow_min} style="width:5em" onchange={() => save(['follow_min'])} /> minutes</label>
     </div>
+    <ServicesCard />
+    <DevicesCard />
+    <BackupScheduleCard />
   {:else if part === 'upkeep'}
     <h2>Upkeep and alerts</h2>
     <div class="card">
@@ -229,9 +281,9 @@
       {#if preview}<p class="small">{preview.dry_run ? 'Would forget' : 'Forgot'}: {preview.unnamed} unnamed nodes, {preview.unheard} unheard nodes, {preview.over_limit} nodes over the limit, {preview.messages} old messages.</p>{/if}
     </div>
     <div class="card">
-      <h3>Blocked nodes</h3>
+      <div class="row" style="margin-bottom:0.5em"><h3 class="grow" style="margin:0">Blocked nodes</h3>{#if d.blocked.length}<SortPick s={blockedSort} />{/if}</div>
       <p class="small soft">A blocked node's messages are not stored, shown or alerted on, and its emergency reports are ignored. It still appears in the node list and packet log. Messages already stored are kept.</p>
-      {#each d.blocked as key (key)}
+      {#each blockedSort.sort(d.blocked) as key (key)}
         <div class="row line"><span class="grow"><NodeLink radio={key.split('|')[0]} node={key.split('|')[1]} /> <span class="small soft" translate="no">· {app.radios.find((x: any) => x.id === key.split('|')[0])?.label || key.split('|')[0]}</span></span><button onclick={() => { d.blocked = d.blocked.filter((x: string) => x !== key); save(['blocked'], 'Unblocked.') }}>Unblock</button></div>
       {:else}<p class="soft">None.</p>{/each}
       <div class="row wrap">
@@ -251,8 +303,8 @@
       <p class="small soft">Alerts when a station with one of these callsigns is heard after 30 minutes or more of silence. Suffixes (-7, -12) match too.</p>
       <button class="primary" onclick={saveAlerts}>Save alerts</button>
       {#if recent.length}
-        <h3>Recent alerts</h3>
-        {#each recent.slice(0, 20) as a (a.t + a.key)}<div class="line small"><span class="soft">{stamp(a.t)}</span> <strong>{a.title}</strong> <span translate="no">{a.text}</span></div>{/each}
+        <div class="row" style="margin-bottom:0.5em"><h3 class="grow" style="margin:0">Recent alerts</h3><SortPick s={alertSort} /></div>
+        {#each alertSort.sort(recent).slice(0, 20) as a (a.t + a.key)}<div class="line small"><span class="soft">{stamp(a.t)}</span> <strong>{a.title}</strong> <span translate="no">{a.text}</span></div>{/each}
       {/if}
     </div>
     <div class="card">
@@ -260,8 +312,8 @@
       <label class="row pick"><input type="checkbox" bind:checked={d.mecp.buttons} /> Show the emergency report button in chats</label>
       <label class="row pick long"><input type="checkbox" bind:checked={d.mecp.ic} /> This is an Incident Command station: MAYDAY and URGENT reports keep sounding for every signed-in user until someone marks them seen, acknowledges or resolves them</label>
       <label class="row pick">Repeat the alarm every <input type="number" min="15" max="3600" bind:value={d.mecp.repeat_s} style="width:6em" aria-label="Seconds" /> seconds</label>
-      <h3>Senders whose reports are ignored</h3>
-      {#each d.mecp.blocked as key (key)}
+      <div class="row" style="margin-bottom:0.5em"><h3 class="grow" style="margin:0">Senders whose reports are ignored</h3>{#if d.mecp.blocked.length}<SortPick s={ignoredSort} />{/if}</div>
+      {#each ignoredSort.sort(d.mecp.blocked) as key (key)}
         <div class="row line"><span class="grow"><NodeLink radio={key.split('|')[0]} node={key.split('|')[1]} /> <span class="small soft" translate="no">· {app.radios.find((x: any) => x.id === key.split('|')[0])?.label || key.split('|')[0]}</span></span><button onclick={() => (d.mecp.blocked = d.mecp.blocked.filter((x: string) => x !== key))}>Remove</button></div>
       {:else}<p class="soft">None. Only emergency reports are ignored; regular messages still show.</p>{/each}
       <div class="row wrap">
@@ -269,10 +321,10 @@
         <select bind:value={pickNode2} aria-label="Node" style="max-width:20em" disabled={!pickRadio2} translate="no"><option value="">Node…</option>{#each nodesOf(pickRadio2) as n (n.node_id)}<option value={n.node_id}>{nodeName(pickRadio2, n.node_id)}</option>{/each}</select>
         <button disabled={!pickNode2} onclick={() => { d.mecp.blocked = [...new Set([...d.mecp.blocked, pickRadio2 + '|' + pickNode2])]; pickNode2 = '' }}>Add</button>
       </div>
-      <h3>Rebroadcast bridge</h3>
+      <div class="row" style="margin-bottom:0.5em"><h3 class="grow" style="margin:0">Rebroadcast bridge</h3>{#if d.mecp.rebroadcast.length}<SortPick s={rebroadcastSort} />{/if}</div>
       <p class="small soft">An emergency report heard on one radio is resent once, unchanged, on each channel listed here from another radio, so a report on one mesh reaches the others. This transmits, so choose channels where that is welcome. The same report is not resent within 15 minutes.</p>
-      {#each d.mecp.rebroadcast as t, i (t.radio + '|' + t.channel)}
-        <div class="row line"><span class="grow" translate="no">{chanName(t)}</span><button onclick={() => (d.mecp.rebroadcast = d.mecp.rebroadcast.filter((_: any, k: number) => k !== i))}>Remove</button></div>
+      {#each rebroadcastSort.sort(d.mecp.rebroadcast) as t (t.radio + '|' + t.channel)}
+        <div class="row line"><span class="grow" translate="no">{chanName(t)}</span><button onclick={() => (d.mecp.rebroadcast = d.mecp.rebroadcast.filter((x: any) => x !== t))}>Remove</button></div>
       {:else}<p class="soft">Off (no channels chosen).</p>{/each}
       <div class="row wrap">
         <select bind:value={rbRadio} aria-label="Radio" style="width:auto" onchange={() => (rbChannel = 0)}><option value="">Radio…</option>{#each app.radios.filter((r: any) => chans(r.id).length) as r (r.id)}<option value={r.id}>{r.label || r.id}</option>{/each}</select>
@@ -305,9 +357,9 @@
         {#if instText}<input type="password" bind:value={phraseIn} placeholder="Its passphrase, if it has secrets" autocomplete="off" style="width:16em" /><button onclick={previewInstance}>Check</button>{/if}</div>
       {#if instPreview}
         <div class="small preview">
-          <p><strong translate="no">{instName}</strong>: exported {instPreview.exported} from MeshFu {instPreview.meshfu}, {instPreview.secrets ? 'with its secrets' : 'without secrets'}.</p>
-          <p>{instPreview.radios.length} radio{instPreview.radios.length === 1 ? '' : 's'} ({instPreview.radios.map((r: any) => r.label).join(', ') || 'none'}), {instPreview.counts.accounts} accounts, {instPreview.counts.plugins} plugin settings, {instPreview.counts.hooks} hooks, {instPreview.counts.bridges} bridges, {instPreview.counts.scheduled} scheduled messages, {instPreview.counts.routes} routes, {instPreview.node_notes} node notes, {instPreview.files.length} files, {instPreview.settings.length} groups of settings.</p>
-          <p class="bad">Importing replaces this server's settings, radios and accounts with these. Messages and history stay. A full backup of this server is taken first, and MeshFu restarts; everyone signs in again.{instPreview.secrets ? '' : ' The file has no secrets: accounts keep this server\'s password where the name exists here, others cannot sign in until a password is set, and other secrets must be entered again.'}</p>
+          <p>{#if instPreview.secrets}{instName}: exported {instPreview.exported} from MeshFu {instPreview.meshfu}, with its secrets.{:else}{instName}: exported {instPreview.exported} from MeshFu {instPreview.meshfu}, without secrets.{/if}</p>
+          <p>{instPreview.radios.length === 1 ? '1 radio' : `${instPreview.radios.length} radios`} ({instPreview.radios.map((r: any) => r.label).join(', ') || 'none'}), {instPreview.counts.accounts} accounts, {instPreview.counts.plugins} plugin settings, {instPreview.counts.hooks} hooks, {instPreview.counts.bridges} bridges, {instPreview.counts.scheduled} scheduled messages, {instPreview.counts.routes} routes, {instPreview.node_notes} node notes, {instPreview.files.length} files, {instPreview.settings.length} groups of settings.</p>
+          <p class="bad">{instPreview.secrets ? "Importing replaces this server's settings, radios and accounts with these. Messages and history stay. A full backup of this server is taken first, and MeshFu restarts; everyone signs in again." : "Importing replaces this server's settings, radios and accounts with these. Messages and history stay. A full backup of this server is taken first, and MeshFu restarts; everyone signs in again. The file has no secrets: accounts keep this server's password where the name exists here, others cannot sign in until a password is set, and other secrets must be entered again."}</p>
           <div class="row wrap"><input bind:value={instConfirm} placeholder="Type IMPORT" style="width:9em" /><button class="danger" disabled={instConfirm.trim() !== 'IMPORT' || !!instBusy} onclick={importInstance}>{instBusy === 'import' ? 'Importing…' : instBusy === 'restart' ? 'Restarting…' : 'Replace the settings and restart'}</button></div>
         </div>
       {/if}

@@ -24,8 +24,12 @@ ARG VARIANT=lite
 # MeshFu's own optional parts; radios and features come as plugins, each with what it needs
 ARG EXTRAS="bluetooth,pictures,timezone,maps"
 # what MeshFu calls on the host's behalf, each optional at run time: lp (paper printing), mmcli (SMS through the host's
-# ModemManager), bluetoothctl (pairing through the host's BlueZ), docker (TAK server management through a socket you choose to share)
+# ModemManager), bluetoothctl (pairing through the host's BlueZ), docker (TAK server management through a socket you choose to share).
+# Super also has the decoders its SDR plugins run, from Debian's own packages: rtl_433 (Wireless sensors), rtl_fm and
+# multimon-ng (Weather radio alerts), each a program of its own under its own license (GPL-2.0); they reach an SDR
+# receiver only where the container is set up for it (compose.sdr.yaml)
 RUN apt-get update && apt-get install -y --no-install-recommends cups-client modemmanager bluez docker-cli ca-certificates tzdata \
+    && if [ "$VARIANT" = "super" ]; then apt-get install -y --no-install-recommends rtl-433 rtl-sdr multimon-ng; fi \
     && rm -rf /var/lib/apt/lists/*
 RUN groupadd -g 1000 meshfu && useradd -u 1000 -g 1000 -G dialout -m -d /home/meshfu meshfu
 WORKDIR /app
@@ -37,7 +41,10 @@ COPY LICENSE ./LICENSE
 COPY LICENSE ./meshfu/LICENSE
 COPY LICENSE-EXCEPTION ./LICENSE-EXCEPTION
 COPY LICENSE-EXCEPTION ./meshfu/LICENSE-EXCEPTION
-RUN pip install --no-cache-dir ".[${EXTRAS}]" && mkdir /data && chown meshfu:meshfu /data
+# Super also carries the offline translation engine (for the Translation plugin; its language models are fetched from
+# the plugin's page or come in data packs)
+RUN X="${EXTRAS}" && if [ "$VARIANT" = "super" ]; then X="${X},translate"; fi \
+    && pip install --no-cache-dir ".[${X}]" && mkdir /data && chown meshfu:meshfu /data
 # the plugin files are mounted for this one step only, so they take no room in the image
 RUN --mount=type=bind,from=plugins,source=/,target=/tmp/plugins \
     M=$([ "$TARGETARCH" = "arm64" ] && echo arm64 || echo x86_64) \

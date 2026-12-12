@@ -24,9 +24,9 @@
   <div class="dialog card" role="dialog" aria-modal="true" aria-labelledby="fsh">
     <h3 id="fsh">How should plugins run on this server?</h3>
     <label class="opt"><input type="radio" bind:group={choice} value="standard" />
-      <span><strong>Standard</strong> (recommended for most): official MeshFu plugins run inside MeshFu, using little memory. Plugins from other developers always run in their own locked-down process.</span></label>
+      <span><strong>Standard</strong> <span>(recommended for most)</span><br /><span>Official MeshFu plugins run inside MeshFu, using little memory. Plugins from other developers always run in their own locked-down process.</span></span></label>
     <label class="opt"><input type="radio" bind:group={choice} value="high" />
-      <span><strong>High security</strong>: every plugin, official or not, runs in its own locked-down process, with only the permissions it was granted. Uses more memory; best where a fault in one part must never reach the rest.</span></label>
+      <span><strong>High security</strong><br /><span>Every plugin, official or not, runs in its own locked-down process, with only the permissions it was granted. Uses more memory; best where a fault in one part must never reach the rest.</span></span></label>
     <p class="small soft">You can change this later in the Plugin manager. It takes effect after a restart.</p>
     <div class="row"><span class="grow"></span><button class="primary" onclick={save}>Continue</button></div>
   </div>

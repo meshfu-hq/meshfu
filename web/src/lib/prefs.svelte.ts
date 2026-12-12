@@ -9,8 +9,9 @@ export const ACCENTS: [string, string][] = [['', 'Default'], ['#1f6fd0', 'Blue']
 
 const KEY = 'meshfu-look'
 const first = {
-  lang: 'en-US',                             // the language of the page, and how dates and numbers are written
-  topClock: true,                            // the day, date and time are shown on the top bar
+  lang: 'en-US',                             // the language of the page, and how numbers are written and lists sorted
+  langChosen: false,                         // a language was picked on this device; until then the browser's own languages choose one
+  topClock: true,                           // the day, date and time are shown on the top bar
   tz: 'device' as string,                    // 'device', 'location' (from the server's position), 'UTC', or a zone name such as America/Chicago
   tzLocation: '',                            // the zone last found for the server's position
   hour12: true,                              // times as 3:05 PM (true) or 15:05 (false); dates are always YYYY-MM-DD
@@ -45,7 +46,7 @@ const first = {
   radioBar: true,                            // the strip of radios under the top bar
   panes: {} as Record<string, Record<string, boolean | string>>,   // per-panel choices (see lib/panes.ts)
   heat: 'off' as string,                         // on the map: off, node density, where packets were heard (wardrive), or each node's estimated reach (terrain and hardware)
-  mapShow: { nodes: true, waypoints: true, incidents: true, tak: true, home: true, drawings: true } as Record<string, boolean>,   // which kinds of marker the map draws
+  mapShow: { nodes: true, areas: false, waypoints: true, incidents: true, tak: true, home: true, drawings: true } as Record<string, boolean>,   // which kinds of marker the map draws
   darkMap: false,                            // the base map is shown inverted, for use at night
   pins: [] as { id: string; lat: number; lon: number; name: string; color: string }[],   // this device's own pins on the map
   baseLayer: '',                             // the base map chosen on this device ('' = the first one)
@@ -60,7 +61,13 @@ const first = {
 }
 let saved: Partial<typeof first> = {}
 try { saved = JSON.parse(localStorage.getItem(KEY) || '{}') } catch { /* start fresh */ }
+if (saved.langChosen === undefined && saved.lang && saved.lang !== 'en-US') saved.langChosen = true   // picked before the browser chose
 export const prefs = $state({ ...first, ...saved })
+
+/** The chosen language as a locale for Intl (numbers, sorting, zone names); US English if it is not one. */
+export function locale(): string {
+  try { return Intl.getCanonicalLocales(prefs.lang || 'en-US')[0] || 'en-US' } catch { return 'en-US' }
+}
 
 export function resetLook() { Object.assign(prefs, { theme: first.theme, accent: '', size: 15, order: [], hidden: [], pinned: [...first.pinned], listSide: 'usual', navOpen: true }) }
 
@@ -167,7 +174,7 @@ export function timeText(d: Date): string {
 export function zoneLabel(d: Date): string {
   const z = zone()
   if (z === 'UTC') return 'Z'
-  try { return new Intl.DateTimeFormat('en-US', { timeZone: z, timeZoneName: 'short' }).formatToParts(d).find((x) => x.type === 'timeZoneName')?.value || '' } catch { return '' }
+  try { return new Intl.DateTimeFormat(locale(), { timeZone: z, timeZoneName: 'short' }).formatToParts(d).find((x) => x.type === 'timeZoneName')?.value || '' } catch { return '' }
 }
 
 /** Switch every unit at once; each can still be set on its own afterwards. */

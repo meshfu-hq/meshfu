@@ -3,6 +3,8 @@ import asyncio, json, time
 
 
 class Hub:
+    redact = None
+
     def __init__(self):
         self.clients = set()
         self.listeners = []         # fn(radio_id, kind, data); must not block
@@ -13,6 +15,8 @@ class Hub:
                 fn(radio_id, kind, data)
             except Exception:
                 pass                # one listener's fault must not stop the others or the pages
+        if self.redact is not None:     # what the open pages may not see right now (core/lock.py: a message's words while locked)
+            data = self.redact(kind, data)
         msg = json.dumps({"radio": radio_id, "kind": kind, "data": data, "t": time.time()}, default=str)
         for q in list(self.clients):
             try:

@@ -92,6 +92,7 @@ A scope is `area:action`, optionally narrowed with `@` and a target:
 | `contacts:read`, `contacts:write` | the contact manager | group |
 | `history:read` | kept history | `dates` or `content`; contact, channel |
 | `alerts:raise` | raise an alert (for safety plugins) | kind |
+| `incidents:read` | read the incident list (emergency reports heard or sent) | |
 | `map:draw` | draw on the main map | |
 | `maps:use` | plan routes, print and export maps | |
 | `places:read` | look up stored place names | |

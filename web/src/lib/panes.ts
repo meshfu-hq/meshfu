@@ -11,11 +11,9 @@ export const PANES: Record<string, PaneOption[]> = {
   map: [
     { key: 'span', label: 'Default view', type: 'select', choices: [['10', '10 km across'], ['25', '25 km across'], ['50', '50 km across'], ['100', '100 km across'], ['250', '250 km across'], ['500', '500 km across'], ['fit', 'Fit every node']], default: '50', group: 'Behavior' },
     { key: 'list', label: 'Show the node list', type: 'bool', default: true, group: 'Behavior' },
-    { key: 'sort', label: 'Sort nodes by', type: 'select', choices: [['heard', 'Last heard'], ['name', 'Name'], ['distance', 'Distance from this server'], ['battery', 'Battery (lowest first)']], default: 'heard', group: 'Behavior' },
     { key: 'only', label: 'List only nodes with a position', type: 'bool', default: false, group: 'Behavior' },
   ],
   inbox: [
-    { key: 'sort', label: 'Sort conversations by', type: 'select', choices: [['recent', 'Most recent'], ['unread', 'Unread first'], ['name', 'Name']], default: 'recent', group: 'Behavior' },
     { key: 'empty', label: 'Show channels with no messages', type: 'bool', default: true, group: 'Behavior' },
     { key: 'preview', label: 'Show the last message under each conversation', type: 'bool', default: true, group: 'Behavior' },
   ],

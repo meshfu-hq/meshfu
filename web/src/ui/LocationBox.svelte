@@ -3,6 +3,8 @@
   import { app, attempt, say, ago, radioLabel } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import IconPicker from './IconPicker.svelte'
+  import { sorter } from '../lib/sorting.svelte'
+  import SortPick from './SortPick.svelte'
 
   const loc = $derived(app.location)
   const admin = $derived(app.me.role === 'admin'), can = $derived(app.me.role !== 'viewer')
@@ -43,20 +45,34 @@
   }
   onDestroy(() => { /* sharing goes on while the page is open, also with this box closed */ })
   const fmt = (f: any) => `${f.lat.toFixed(5)}, ${f.lon.toFixed(5)}` + (f.alt != null ? `, ${Math.round(f.alt)} m` : '') + (f.accuracy ? ` (±${Math.round(f.accuracy)} m)` : '')
+  // the sources sort by anything they show; their own order is the order they are tried, the only one the arrows change
+  const sourceSort = sorter<any>('location-sources', {
+    order: { label: 'Order tried', get: (s) => (loc?.sources || []).indexOf(s), kind: 'order' },
+    name: { label: 'Name', get: (s) => NAMES[s.kind]?.[0] || s.kind },
+    used: { label: 'In use', get: (s) => !!s.in_use, kind: 'flag' },
+    on: { label: 'Enabled', get: (s) => s.kind === 'fixed' || !!s.on, kind: 'flag' },
+    t: { label: 'Last position', get: (s) => s.fix?.t, kind: 'time' },
+  }, 'order')
+  const radioSort = sorter<any>('location-radios', {
+    order: { label: 'Usual order', get: (r) => app.radios.indexOf(r), kind: 'order' },
+    name: { label: 'Radio', get: (r) => r.label },
+    follow: { label: 'Following the server', get: (r) => !!loc?.follow?.[r.id], kind: 'flag' },
+  }, 'order')
   const radioPos = (rid: string, mode: string) => attempt(async () => { app.location = await api(`/api/radios/${rid}/position`, 'POST', { mode }); say(mode === 'off' ? 'Stopped following.' : 'Position saved to the radio.') })
 </script>
 
 <div class="veil" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) app.showLocation = false }}>
   <div class="card box" role="dialog" aria-label="Server location">
     <div class="row"><h2 class="grow" style="margin:0">Server location</h2><button onclick={() => (app.showLocation = false)} aria-label="Close">×</button></div>
-    <p>{#if loc?.fix}<strong>{fmt(loc.fix)}</strong> <span class="soft">from {NAMES[loc.fix.source][0].toLowerCase()}{loc.fix.who ? ' (' + (loc.fix.source === 'radio' ? radioLabel(loc.fix.who) : loc.fix.who) + ')' : ''}</span>{:else}<span class="soft">Unknown. Enable a source or set a fixed location.</span>{/if}</p>
-    <p class="small soft">Sources are tried from the top down. The first one with a current position is used.</p>
-    {#each loc?.sources || [] as s, i (s.kind)}
+    <p>{#if loc?.fix}<strong>{fmt(loc.fix)}</strong> <span class="soft">· source: {NAMES[loc.fix.source][0]}{loc.fix.who ? ' (' + (loc.fix.source === 'radio' ? radioLabel(loc.fix.who) : loc.fix.who) + ')' : ''}</span>{:else}<span class="soft">Unknown. Enable a source or set a fixed location.</span>{/if}</p>
+    <div class="row"><p class="small soft grow">Sources are tried from the top down. The first one with a current position is used.</p>{#if loc?.sources?.length}<SortPick s={sourceSort} />{/if}</div>
+    {#if admin && !sourceSort.natural() && loc?.sources?.length}<p class="small soft">Sort by order tried to move items.</p>{/if}
+    {#each sourceSort.sort(loc?.sources || []) as s, i (s.kind)}
       <div class="src" class:used={s.in_use}>
         <div class="row">
           {#if admin && s.kind !== 'fixed'}<input type="checkbox" checked={s.on} onchange={(e) => put({ [s.kind]: { on: e.currentTarget.checked } })} style="width:auto" aria-label={'Use ' + NAMES[s.kind][0]} />{/if}
           <strong class="grow">{NAMES[s.kind][0]}{s.in_use ? ' · in use' : ''}</strong>
-          {#if admin}<button onclick={() => move(s.kind, -1)} disabled={i === 0} aria-label="Move up">↑</button><button onclick={() => move(s.kind, 1)} disabled={i === loc.sources.length - 1} aria-label="Move down">↓</button>{/if}
+          {#if admin && sourceSort.natural()}<button onclick={() => move(s.kind, -1)} disabled={i === 0} aria-label="Move up">↑</button><button onclick={() => move(s.kind, 1)} disabled={i === loc.sources.length - 1} aria-label="Move down">↓</button>{/if}
         </div>
         <div class="small soft">{NAMES[s.kind][1]}</div>
         <div class="small">{#if s.fix}{fmt(s.fix)} · {s.kind === 'fixed' ? (s.fix.who || 'set manually') : ago(s.fix.t)}{:else if !s.on}<span class="soft">Disabled</span>{:else}<span class="soft">{s.note || 'No position yet'}</span>{/if}</div>
@@ -81,9 +97,9 @@
       <IconPicker icon={app.prefs?.home_icon || ''} picture={app.prefs?.home_picture || ''} canEdit={app.me.role === 'admin'} uploadTo="/api/home/picture"
         onIcon={(i) => attempt(async () => { app.prefs = await api('/api/prefs', 'PUT', { home_icon: i }) })}
         onPicture={(name) => attempt(async () => { app.prefs = name === null ? await api('/api/prefs', 'PUT', { home_picture: null }) : await api('/api/prefs') })} />
-      <h3 style="margin-top:1em">Radios</h3>
+      <div class="row" style="margin:1em 0 0.5em"><h3 class="grow" style="margin:0">Radios</h3><SortPick s={radioSort} /></div>
       <p class="small soft">A radio shares its position with the mesh only if you set it here.</p>
-      {#each app.radios as r (r.id)}
+      {#each radioSort.sort(app.radios) as r (r.id)}
         <div class="row small" style="margin:0.3em 0">
           <span class="grow">{r.label}{loc?.follow?.[r.id] ? ' · following the server' : ''}</span>
           <button onclick={() => radioPos(r.id, 'once')} disabled={!loc?.fix || r.status?.state !== 'connected'}>Set once</button>

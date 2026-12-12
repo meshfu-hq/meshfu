@@ -17,13 +17,17 @@ services:
     restart: unless-stopped
     init: true                          # a small first process that passes on stop signals and clears away finished helpers
     stop_grace_period: 30s
-    user: "0:0"                         # root inside the container only, to open the serial devices whatever their group
+    user: "0:0"                         # root inside the container only: to open serial devices whatever their group, and
+                                        # because ModemManager (SMS, a modem's position) answers only root over the message bus
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, NET_BIND_SERVICE]
     security_opt: ["no-new-privileges:true"]
     device_cgroup_rules:                # USB serial radios, also plugged in after the start: ttyUSB (188) and ttyACM (166)
       - "c 188:* rmw"
       - "c 166:* rmw"
+      # - "c 4:64 rmw"                  # the computer's own serial port ttyS0 (4:65 is ttyS1...); never "c 4:*", which is also the text consoles
+      # - "c 204:* rmw"                 # a Raspberry Pi's serial port (ttyAMA), for a GPS or radio wired to its pins
+      # - "c 216:* rmw"                 # Bluetooth serial ports (rfcomm)
     network_mode: host                  # radios on the network, UDP feeds and Reticulum work as they do without a container
     environment:
       MESHFU_PORT: "8200"

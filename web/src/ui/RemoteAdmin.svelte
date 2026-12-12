@@ -24,7 +24,7 @@
 </script>
 
 <h3>Remote settings (over the air)</h3>
-<p class="small soft">Works only if that node lists this radio's key as an administrator. Each section is requested separately; the response can take a minute. Not yet tested on real radios.</p>
+<p class="small soft">Works only if that node lists this radio's key as an administrator. Each section is requested separately; the response can take a minute.</p>
 <div class="row" style="flex-wrap:wrap">
   <select bind:value={section} style="width:auto" aria-label="Section"><option value="">Section…</option>{#each sections as [id, title]}<option value={id}>{title}</option>{/each}</select>
   <button onclick={load} disabled={!section || busy}>{busy ? 'Loading…' : 'Load'}</button>

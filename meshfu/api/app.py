@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .. import __version__
-from ..core.auth import Auth, AuthError, rank
+from ..core.auth import SIMPLE_ROLES, Auth, AuthError, rank
 from ..core.hub import Hub
 from ..core.radios import Radios
 from ..core.secrets import Vault
@@ -19,17 +19,30 @@ from ..drivers.base import RadioError
 from ..drivers.host import DriverHost
 from ..services.bridges import Bridges
 from ..services.hooks import Hooks
+from ..services import netcheck, devices
 from ..services.library import Library, key_of
 from ..services.location import Location
+from ..services.station_id import StationId, StationIdError
+from ..services.voice_bridges import VoiceBridges
 from ..services.tak import Tak
 from ..services.scheduler import Scheduler
 from ..services.incidents import Incidents
 from ..services.upkeep import Upkeep, CLEARS
+from ..services.history import History
+from ..services.contact_codes import ContactCodes
+from ..services.gateway import Gateway, allowance as gateway_allowance
+from . import history_routes, sharing_routes, hearme_routes, simple_access
+from . import lock_routes
 from ..services.plugins import Plugins, PluginError
 from ..services.dark import Dark
 from ..services.takserver import TakServer, TakServerError
 from ..services.places import Places
 from ..services.layers import Layers, LayerError, CATALOG, TYPES as LAYER_TYPES
+from ..services.offline_maps import OfflineMaps
+from ..services.backup_schedule import BackupSchedule
+from . import offline_routes, backup_routes, voice_bridge_routes
+from . import view_routes
+from ..services.views import Views
 from ..core import backup as install_backup, pictures
 from .. import mecp
 from ..services import bluetooth, diagnostics
@@ -44,7 +57,9 @@ PROTOCOLS = {"demo": "Demo"}      # the only radio kind built in; every other co
 
 def create_app(cfg, host_options=None):
     store = Store(cfg.db_path)
+    services = netcheck.Services(cfg, store)    # map tiles, route engine, print service: start-up values, or set in the page
     auth = Auth(store, cfg.token)
+    views = Views(store)                         # the simple view and the kids' screen (services/views.py)
     hub = Hub()
 
     def on_packet(radio_id, pkt):
@@ -58,6 +73,12 @@ def create_app(cfg, host_options=None):
         if kind == "channels":                  # the host just read a radio's list (with keys); the pages get none of it
             radios.learned(radio_id, host.get(radio_id).channels)
             data = None
+        if kind == "alert":                     # a radio's own alert (a weather radio's warning): into MeshFu's list of alerts
+            if isinstance(data, dict) and data.get("title"):
+                upkeep.alert("radio|%s|%s" % (radio_id, str(data.get("key") or data["title"])[:200]), str(data.get("kind") or "radio")[:24],
+                             data.get("level") if data.get("level") in ("info", "attention", "urgent") else "attention",
+                             str(data["title"])[:80], str(data.get("text") or "")[:300], radio_id, data.get("node_id"))
+            return
         hub.publish(radio_id, kind, data)
 
     dark = {"on": bool((store.pref("dark") or {}).get("on"))}        # go dark: no radio, no outside request (services/dark.py)
@@ -68,6 +89,7 @@ def create_app(cfg, host_options=None):
     library = Library(store, vault)
     radios.on_channels.append(library.remember)
     bridges = Bridges(store, radios)
+    gateway = Gateway(store, radios)                  # the email and SMS gateway (off until switched on)
     hooks = Hooks(store, hub, vault)
     location = Location(store, radios)
     class PlanService:
@@ -92,8 +114,22 @@ def create_app(cfg, host_options=None):
     tak = Tak(cfg, store, radios, location)
     scheduler = Scheduler(store, radios)
     incidents = Incidents(store, radios)
+    codes = ContactCodes(store, host, radios, hub)       # contact codes: a link or QR code with a node's key (services/contact_codes.py)
+    station_id = StationId(store, radios)
+    radios.identify = station_id.text
+    radios.licensed = lambda rid: bool(station_id._conf(rid))     # a radio under a license sends only with identification on
+
+    async def loom_endpoint(rid):
+        return await radios.proc(rid).call("loom_endpoint", timeout=15)
+    voice_bridges = VoiceBridges(store, radios, licensed=radios.licensed, loom=loom_endpoint)   # services/voice_bridges.py
     upkeep = Upkeep(store, radios, cfg.data_dir if cfg.db_path != ":memory:" else "", lambda: dark["on"])
+    history = History(store, hub.publish, me_of=lambda rid: ((host.get(rid).status or {}).get("me") if host.get(rid) else None),
+                      here=lambda: location.best, about_of=lambda rid: (host.get(rid).about if host.get(rid) else {}) or {},
+                      channel_title=lambda rid, ch: next((c.get("name") or c.get("title") or "" for c in radios.channels(rid) if c.get("index") == ch), ""))
     incidents.options, incidents.blocked = (lambda: upkeep.conf["mecp"]), upkeep.mecp_blocked
+    from ..core.lock import Lock, Locked
+    lock = store.lock = Lock(store, hub.publish)       # the optional lock on contacts and history (docs/LOCK.md)
+    hub.redact = lock.redact
     location.follow_s = lambda: upkeep.conf["follow_min"] * 60
     plugins = Plugins(store, cfg.data_dir)
     from ..services import sysstats
@@ -156,6 +192,19 @@ def create_app(cfg, host_options=None):
             raise RuntimeError("No map tiles are set up on this server.")
         return await layers.tile("server", z, x, y)
 
+    async def plugin_layer_tile(layer_id, z, x, y):
+        """A tile of one of MeshFu's own map layers (Map layers), through its store of tiles so what was viewed or
+        downloaded before also works offline, for a plugin (maps:use). A layer a plugin offers is drawn by that plugin."""
+        if not 0 <= int(z) <= 20:
+            raise RuntimeError("No such zoom level.")
+        lid = str(layer_id)
+        if "." in lid:
+            o = phost.overlay(lid)
+            if o["tile"] is None:
+                raise RuntimeError("That layer has no tiles.")
+            return await asyncio.get_running_loop().run_in_executor(None, o["tile"], int(z), int(x), int(y))
+        return await layers.tile(lid, int(z), int(x), int(y))
+
     phost = plugin_web.make_host(store, __version__, cfg)          # interface version 2 (plugin_host/)
     phost.activate_paths()
     host.resolve = phost.driver_spec                            # radio kinds provided by plugins
@@ -170,6 +219,8 @@ def create_app(cfg, host_options=None):
         return out
     places = Places(cfg.data_dir)
     layers = Layers(store, cfg, lambda: dark["on"], lambda: phost.overlay_rows())
+    offline_maps = OfflineMaps(layers, cfg.data_dir, lambda: dark["on"])        # offline maps in one press (services/offline_maps.py)
+    backup_schedule = BackupSchedule(store, cfg, vault, lambda: dark["on"], store.audit)
     sticks = Sticks(store, host, hub, load_profile(cfg.sticks_path), cfg.usb_root)
     pairing = None
 
@@ -222,15 +273,20 @@ def create_app(cfg, host_options=None):
                 p.start()
         hooks.is_dark = lambda: dark["on"]
         hooks.start()
+        offline_maps.kick()                          # an offline map cut off by a restart goes on where it got to
+        backup_schedule.start()
         location.start()
         if not dark["on"]:
             await tak.start()
         scheduler.start()
         incidents.start()
+        station_id.start()
+        voice_bridges.start()
         phost.providers["loop"] = loop
         await plugin_web.start_processes(app)          # plugins that run in their own process
         await phost.run_starts()                       # start hooks of plugins inside MeshFu (not while dark)
         upkeep.start()
+        history.start()
 
         async def tidy_feeds():
             while True:
@@ -245,10 +301,27 @@ def create_app(cfg, host_options=None):
                     pass
                 await asyncio.sleep(1800)
         tidy = asyncio.get_running_loop().create_task(tidy_feeds())
+
+        async def lock_idle():
+            while True:
+                await asyncio.sleep(30)
+                try:
+                    lock.tick()
+                except Exception:
+                    logging.getLogger("meshfu").exception("the lock's idle check failed")
+        relock = asyncio.get_running_loop().create_task(lock_idle())
+        keys_ahead = asyncio.get_running_loop().create_task(radios.collect_keys_forever())     # keys for direct messages, ahead of time (off unless a radio is set to it)
         yield
+        relock.cancel()
+        keys_ahead.cancel()
         tidy.cancel()
+        offline_maps.close()
+        backup_schedule.close()
         await upkeep.close()
+        await history.close()
         await incidents.close()
+        await station_id.close()
+        await voice_bridges.close()
         await scheduler.close()
         await tak.close()
         try:
@@ -320,6 +393,19 @@ def create_app(cfg, host_options=None):
     async def auth_error(request, exc):
         return JSONResponse({"detail": str(exc)}, 400)
 
+    @app.exception_handler(Locked)
+    async def locked(request, exc):
+        return JSONResponse({"detail": str(exc), "code": "locked", "what": exc.what}, 423)
+
+    USES = re.compile(r"^/api/(people|history|search|inbox|radios/[^/]+/(messages|conversations))")
+
+    @app.middleware("http")
+    async def lock_use(request: Request, call_next):
+        """Someone using MeshFu's page keeps the lock open until the idle time (reading or changing, not a page left open)."""
+        if lock.on and not lock.locked and request.url.path.startswith("/api/") and (request.method != "GET" or USES.match(request.url.path)):
+            lock.used()
+        return await call_next(request)
+
     # ---- who is asking
     def token_of(conn):
         a = conn.headers.get("authorization", "")
@@ -336,12 +422,21 @@ def create_app(cfg, host_options=None):
             who = auth.who(token_of(request))
             if not who:
                 raise HTTPException(401, "Not signed in.")
+            if who["role"] in SIMPLE_ROLES:            # adult and kid: only on a route api/simple_access.py opens for them
+                if role in ("viewer", "simple") and simple_access.opened(who["role"], request.method, request.url.path, simple_checks):
+                    return who
+                raise HTTPException(403, simple_access.REFUSED % simple_access.WHERE[who["role"]])
+            if role == "simple":
+                raise HTTPException(403, "These are for accounts of the simple view's and the kids' screen's levels.")
             if rank(who["role"]) < rank(role):
                 raise HTTPException(403, "This requires the %s role. You are signed in as %s." % (role, who["role"]))
             return who
         return dep
 
     viewer, operator, admin = Depends(need("viewer")), Depends(need("operator")), Depends(need("admin"))
+    need_simple = Depends(need("simple"))
+    # a base map's tiles are open to the simplified levels; an overlay's are not
+    simple_checks = {"base_layer": lambda hit: any(l["id"] == hit.group("layer") and l.get("role") == "base" for l in layers.list(False))}
 
     def radio_or_404(radio_id):
         r = store.radio(radio_id)
@@ -373,7 +468,10 @@ def create_app(cfg, host_options=None):
             if svc:
                 return {"how": "online service: " + svc["name"], "note": (svc.get("credit", "") + " Connected means the service answers. Nothing is "
                         "received over the air here; the service is told the home base's area (rounded), not its exact position.").strip()}
-        if protocol in ("meshcom", "lora-sdr", "adsb", "ais"):
+        if protocol in ("rtl433", "same") and c.split(":")[1:2] == ["sdr"]:
+            return {"how": "SDR receiver on this server", "note": "Connected means MeshFu runs %s and it has opened the receiver. It does not mean anything is being heard." % (
+                "rtl_433" if protocol == "rtl433" else "rtl_fm and multimon-ng")}
+        if protocol in ("meshcom", "lora-sdr", "adsb", "ais", "rtl433", "same"):
             return {"how": "feed from a receiver or decoder", "note": "Connected means MeshFu is listening for the feed. It does not mean anything is arriving."}
         if protocol == "sms":
             return {"how": "cellular modem", "note": ""}
@@ -427,9 +525,10 @@ def create_app(cfg, host_options=None):
 
     @app.get("/api/me")
     def me(who=viewer):
-        """The signed-in account: name, role and how the session ends."""
+        """The signed-in account: name, role, how the session ends, and its view (full, simple or the kids' screen)."""
         offer = who["role"] == "admin" and not store.pref("installer_offered") and not (store.pref("takadmin") or {}).get("servers")      # the TAK installer, offered once
-        return dict(who, glass_unreviewed=(store.pref("glass_unreviewed") or 0) if who["role"] == "admin" else None, tak_offer=bool(offer))
+        return dict(who, glass_unreviewed=(store.pref("glass_unreviewed") or 0) if who["role"] == "admin" else None, tak_offer=bool(offer),
+                    view=simple_access.forced_view(who["role"]) or views.of(who["name"]))
 
     @app.get("/api/accounts")
     def accounts(who=admin):
@@ -613,6 +712,20 @@ def create_app(cfg, host_options=None):
     def channel_positions(radio_id: str, slot: int, who=viewer):
         return store.channel_positions(radio_id, slot)
 
+    @app.get("/api/radios/{radio_id}/nodes/{node_id}/positions/by-channel")
+    def node_channel_positions(radio_id: str, node_id: str, who=viewer):
+        """A node's latest position on each channel it gave one, newest first, each with the precision it was given
+        at (bits: 32 exact, fewer is rounded to a grid cell; none when not said), so the map can say where each came from."""
+        return store.node_channel_positions(radio_id, node_id)
+
+    # ---- the MeshFu channel (services/meshfu_channel.py): its published key and the phone apps' links
+    @app.get("/api/meshfu-channel")
+    def meshfu_channel(who=viewer):
+        """The public MeshFu channel: its key (hex and base64), and for Meshtastic ("MeshFu", slots 1 to 7) and MeshCore
+        ("#meshfu") the name, the app's add-channel link and its QR code."""
+        from ..services import meshfu_channel as MC
+        return MC.info()
+
     # ---- the key library
     @app.get("/api/library")
     def library_list(who=admin):
@@ -656,41 +769,85 @@ def create_app(cfg, host_options=None):
         bridges.remove(bridge_id)
         return {"ok": True}
 
+    from ..services import contacts as C
+
+    def people_view():
+        """Contacts with the networks each is on (from linked nodes and the details kept)."""
+        titles = kinds()
+        out = store.people()
+        for p in out:
+            p["networks"] = C.networks(p, titles)
+            p["gateway"] = gateway_allowance(p)
+        return out
+
+    def details_of(body):
+        try:
+            d = C.details(body)
+            if "prefer" in body:
+                pr = C.prefer_of(body["prefer"])
+                d["prefer"] = json.dumps(pr) if pr else None
+            if "pending" in body:                          # nodes not heard yet: only ones already kept may stay (removing one)
+                d["pending"] = [r for r in body["pending"] or [] if isinstance(r, dict) and C.NODE.match("%s:%s" % (r.get("protocol"), r.get("node_id")))]
+            return d
+        except C.ContactError as e:
+            raise HTTPException(400, str(e))
+
     @app.get("/api/people")
     def people(who=viewer):
-        return store.people()
+        return people_view()
 
     @app.post("/api/people")
     def person_add(body: dict = Body(...), who=operator):
         if not (body.get("name") or "").strip():
             raise HTTPException(400, "Enter a name for the person.")
-        store.add_person(body["name"].strip(), body.get("nodes") or ())
+        extra = details_of(body)
+        notes = (body.get("notes") or "").strip()[:2000]
+        store.add_person(body["name"].strip()[:60], body.get("nodes") or (), **extra, **({"notes": notes} if notes else {}))
         hub.publish(None, "people", None)
-        return store.people()
+        return people_view()
 
     def ways_to(person_id):
-        """A person's nodes on every radio, best way first: the one they prefer if its radio is connected, then the
-        ones on connected radios heard most recently, then the rest."""
+        """A person's ways on every radio, best first: the one they prefer if it can be used now, then the ones on
+        connected radios heard most recently, then the rest. Besides linked nodes, a phone number is a way through an SMS
+        modem, a call sign through an APRS radio that may send, and a Reticulum address through a Reticulum radio."""
         person = store.person(person_id)
         if not person:
             raise HTTPException(404, "No such person.")
         prefer = json.loads(person.get("prefer") or "null") or {}
         out = []
-        for w in store.ways(person_id):
-            p = host.get(w["radio_id"])
+
+        def add(radio_id, node_id, name, kind, last_heard=None, hops=None):
+            p = host.get(radio_id)
+            r = store.radio(radio_id)
             connected = bool(p and p.status.get("state") == "connected")
             direct = bool(p and "direct" in (p.about.get("capabilities") or ()))
-            out.append({"radio": w["radio_id"], "radio_label": w["label"] or w["radio_id"], "protocol": w["protocol"], "node_id": w["node_id"],
-                        "name": w["nickname"] or w["long_name"], "last_heard": w["last_heard"], "hops": w["hops"], "connected": connected,
-                        "can_send": connected and direct,
-                        "preferred": prefer.get("radio") == w["radio_id"] and prefer.get("node_id") == w["node_id"]})
+            out.append({"radio": radio_id, "radio_label": (r or {}).get("label") or radio_id, "protocol": (r or {}).get("protocol") or (p.about.get("protocol") if p else ""),
+                        "node_id": node_id, "name": name, "kind": kind, "last_heard": last_heard, "hops": hops, "connected": connected, "can_send": connected and direct,
+                        "preferred": (prefer.get("radio") == radio_id and prefer.get("node_id") == node_id)
+                        or any(prefer.get(k) == node_id and kind == w for k, w in (("phone", "phone"), ("call", "callsign"), ("lxmf", "reticulum")))})
+        for w in store.ways(person_id):
+            add(w["radio_id"], w["node_id"], w["nickname"] or w["long_name"], "node", w["last_heard"], w["hops"])
+        by_kind = {}
+        for r in store.radios():
+            by_kind.setdefault(r["protocol"], []).append(r["id"])
+        for ph in person["phones"]:
+            for rid in by_kind.get("sms", []):
+                add(rid, ph["number"], "%s (%s)" % (ph["number"], ph["label"]), "phone")
+        for call in person["calls"]:
+            for rid in by_kind.get("aprs", []):
+                add(rid, call, call, "callsign")
+        for a in person["lxmf"]:
+            for rid in by_kind.get("reticulum", []):
+                add(rid, a, a[:8] + "…", "reticulum")
         out.sort(key=lambda w: (not w["can_send"], not w["preferred"], -(w["last_heard"] or 0)))
         return person, out
 
     @app.get("/api/people/{person_id}/ways")
     def person_ways(person_id: int, who=viewer):
-        """How a person can be reached, best first (see "reach a person")."""
-        return {"ways": ways_to(person_id)[1]}
+        """How a person can be reached, best first (see "reach a person"), and the ways this server cannot use itself
+        (email, a phone number with no SMS modem here) to show."""
+        person, ways = ways_to(person_id)
+        return {"ways": ways, "emails": person["emails"], "phones": person["phones"], "prefer": json.loads(person.get("prefer") or "null")}
 
     @app.post("/api/people/{person_id}/send")
     async def person_send(person_id: int, body: dict = Body(...), who=operator):
@@ -705,7 +862,7 @@ def create_app(cfg, host_options=None):
                 raise HTTPException(400, "That is not one of %s's ways." % person["name"])
         way = next((w for w in ways if w["can_send"]), None)
         if not way:
-            raise HTTPException(409, "%s cannot be reached now: none of their radios here is connected." % person["name"])
+            raise HTTPException(409, "%s cannot be reached now: none of their ways goes through a radio connected here." % person["name"])
         try:
             msg = await radios.send_text(way["radio"], text, peer=way["node_id"])
         except RadioError as e:
@@ -714,20 +871,89 @@ def create_app(cfg, host_options=None):
 
     @app.patch("/api/people/{person_id}")
     def person_edit(person_id: int, body: dict = Body(...), who=operator):
+        if not store.person(person_id):
+            raise HTTPException(404, "No such person.")
         fields = {k: body[k] for k in ("name", "color", "notes") if k in body}
-        if "prefer" in body:
-            pr = body["prefer"]
-            fields["prefer"] = json.dumps({"radio": str(pr["radio"]), "node_id": str(pr["node_id"])}) if pr else None
+        if "name" in fields and not str(fields["name"] or "").strip():
+            raise HTTPException(400, "Enter a name for the person.")
+        fields.update(details_of(body))
         store.edit_person(person_id, **fields)
         store.link_person(person_id, body.get("add"), body.get("remove"))
         hub.publish(None, "people", None)
-        return store.people()
+        return people_view()
 
     @app.delete("/api/people/{person_id}")
     def person_remove(person_id: int, who=operator):
         store.remove_person(person_id)
         hub.publish(None, "people", None)
         return {"ok": True}
+
+    # ---- contacts in and out (services/contacts.py): vCard and CSV, the CSV template, an import previewed first
+    @app.post("/api/people/import")
+    def people_import(body: dict = Body(...), who=operator):
+        """{format: "vcf" | "csv", text, apply, skip: [row, ...]}. Without apply: what would happen, row by row (new,
+        update with what it adds, skip with the reason). With apply: done, except the rows in skip; only adds."""
+        try:
+            rows = C.parse(str(body.get("format") or ""), str(body.get("text") or ""))
+        except C.ContactError as e:
+            raise HTTPException(400, str(e))
+        planned = C.plan(rows, store.people())
+        if not body.get("apply"):
+            return {"rows": [C.view(x) for x in planned]}
+        skip = {int(x) for x in body.get("skip") or [] if str(x).lstrip("-").isdigit()}
+        done = {"new": 0, "update": 0, "skip": 0}
+        for item in planned:
+            if item["action"] == "skip" or item["row"] in skip:
+                done["skip"] += 1
+                continue
+            d = item["data"]
+            if item["action"] == "new":
+                pid = store.add_person(d["name"])
+                cur = {"phones": [], "emails": [], "calls": [], "lxmf": [], "pending": [], "notes": ""}
+            else:
+                pid = item["id"]
+                cur = store.person(pid)
+            add = item["adds"]
+            fields = {k: (cur.get(k) or []) + add[k] for k in ("phones", "emails", "calls", "lxmf") if add.get(k)}
+            if add.get("notes"):
+                fields["notes"] = ((cur.get("notes") or "") + "\n" + add["notes"]).strip()
+            pending = list(cur.get("pending") or [])
+            for ref in add.get("nodes") or []:
+                if ref not in pending:
+                    pending.append(ref)
+            if pending != (cur.get("pending") or []):
+                fields["pending"] = pending[:C.LIMITS["pending"]]
+            pr = (d.get("preferred") or "").strip()
+            if pr and item["action"] == "new":           # a new contact's preferred email or phone; a node is chosen once it is linked
+                if C.clean_email(pr):
+                    fields["prefer"] = json.dumps({"email": C.clean_email(pr)})
+                elif C.clean_lxmf(pr):
+                    fields["prefer"] = json.dumps({"lxmf": C.clean_lxmf(pr)})
+                elif C.clean_call(pr):
+                    fields["prefer"] = json.dumps({"call": C.clean_call(pr)})
+                elif ":" not in pr and C.clean_phone(pr):
+                    fields["prefer"] = json.dumps({"phone": C.clean_phone(pr)})
+            store.edit_person(pid, **fields)
+            done[item["action"]] += 1
+        store.link_pending()
+        store.audit(who["name"], "contacts imported", "%d new, %d updated, %d skipped" % (done["new"], done["update"], done["skip"]))
+        hub.publish(None, "people", None)
+        return {"done": done, "people": people_view()}
+
+    @app.get("/api/people/export")
+    def people_export(format: str = "vcf", ids: str = "", who=operator):
+        """All contacts, or those in ids (1,2,3), as vCards (.vcf) or CSV in MeshFu's columns."""
+        lock.need("export")
+        want = {int(x) for x in ids.split(",") if x.strip().isdigit()}
+        rows = [p for p in store.people() if not want or p["id"] in want]
+        if format == "csv":
+            return Response(C.to_csv(rows), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="meshfu-contacts.csv"'})
+        return Response(C.to_vcards(rows), media_type="text/vcard; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="meshfu-contacts.vcf"'})
+
+    @app.get("/api/people/template")
+    def people_template(who=viewer):
+        """The CSV columns MeshFu reads, with one example row: a starting point for a list made in a spreadsheet."""
+        return Response(C.template_csv(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="meshfu-contacts-template.csv"'})
 
     # ---- where the server is
     @app.get("/api/location")
@@ -819,10 +1045,17 @@ def create_app(cfg, host_options=None):
     def scheduled_remove(sid: int, who=operator):
         return scheduler.remove(sid)
 
+    # the shared quick responses a server starts with, until someone saves its own list (an emptied list stays empty);
+    # fields in braces are filled in when one is inserted (see Chat.svelte)
+    DEFAULT_MACROS = ["Copy, thanks.", "On my way.", "I'm OK.", "Need help. I'm at {coords}", "Where are you?", "Stand by.",
+                      "Arrived safely at {time}.", "Checking in from {municipality} at {time}.", "Heard you: {snr}, {hops}.",
+                      "Can't talk now, will reply later.", "Returning to base.", "Message received."]
+
     @app.get("/api/macros")
     def macros_get(who=viewer):
-        """Ready-made lines for the chat box, shared by everyone."""
-        return store.pref("macros") or []
+        """Ready-made lines for the chat box, shared by everyone. A server that never saved its own has the default set."""
+        saved = store.pref("macros")
+        return list(DEFAULT_MACROS) if saved is None else saved
 
     @app.put("/api/macros")
     def macros_put(body: dict = Body(...), who=operator):
@@ -872,6 +1105,38 @@ def create_app(cfg, host_options=None):
             raise HTTPException(400, str(e))
         store.audit(who["name"], "emergency report sent", m["text"][:120])
         return m
+
+    # ---- station identification for radios used under an amateur licence (services/station_id.py)
+    @app.get("/api/radios/{radio_id}/station-id")
+    def station_id_get(radio_id: str, who=viewer):
+        """Station identification for a radio used under an amateur license: on, call sign, how (each message or a
+        short identification of its own), and the time of the last identification."""
+        radio_or_404(radio_id)
+        return station_id.get(radio_id)
+
+    @app.put("/api/radios/{radio_id}/station-id")
+    def station_id_set(radio_id: str, body: dict = Body(...), who=admin):
+        """Switch station identification on or off for a radio: {on, call, how: "each" | "timer"}."""
+        radio_or_404(radio_id)
+        try:
+            out = station_id.set(radio_id, body)
+        except StationIdError as e:
+            raise HTTPException(400, str(e))
+        store.audit(who["name"], "station identification", "%s: %s%s" % (radio_id, "on, " + out["call"] if out["on"] else "off", ", " + out["how"] if out["on"] else ""))
+        return out
+
+    @app.get("/api/radios/{radio_id}/station-log")
+    def station_log(radio_id: str, days: int = 30, who=operator):
+        """What MeshFu sent on a radio with identification on, newest first (kept 400 days)."""
+        radio_or_404(radio_id)
+        return station_id.log(radio_id, days)
+
+    @app.get("/api/radios/{radio_id}/station-log.csv")
+    def station_log_csv(radio_id: str, who=operator):
+        """The same log as CSV, times in UTC."""
+        radio_or_404(radio_id)
+        return Response(station_id.csv(radio_id), media_type="text/csv",
+                        headers={"Content-Disposition": 'attachment; filename="transmissions-%s.csv"' % re.sub(r"[^A-Za-z0-9_-]", "", radio_id)})
 
     @app.post("/api/incidents/{incident_id}/{action}")
     async def incident_act(incident_id: int, action: str, who=operator):
@@ -1352,6 +1617,23 @@ def create_app(cfg, host_options=None):
         return Response(base64.b64decode(f["data_b64"]), media_type="application/octet-stream",
                         headers={"Content-Disposition": 'attachment; filename="%s"' % f["name"].replace('"', "_"), "X-Content-Type-Options": "nosniff"})
 
+    @app.get("/api/radios/{radio_id}/voice-note")
+    async def voice_note(radio_id: str, file: str | None = None, packet: str | None = None, i: int = 0, who=viewer):
+        """A voice note received on a Reticulum radio, as sound for the page: WAV (Codec2, turned into sound on this
+        server) or Ogg (Opus, as received). Named by its file id, or by the message it came with (packet) and its place
+        among that message's files (i). X-Voice-Note-Guessed: 1 when the note's Codec2 mode was not kept with it."""
+        import base64
+        p = files_radio(radio_id)
+        if "file_audio" not in (p.about.get("extras") or ()):
+            raise HTTPException(404, "This radio does not play voice notes.")
+        if not file and not packet:
+            raise HTTPException(400, "Name a file or a message.")
+        a = await p.call("file_audio", timeout=60, file_id=file, packet_id=packet, index=i)
+        kind = a.get("type") if a.get("type") in ("audio/wav", "audio/ogg") else "application/octet-stream"
+        return Response(base64.b64decode(a["data_b64"]), media_type=kind,
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox",
+                                 "X-Voice-Note-Guessed": "1" if a.get("guessed") else "0"})
+
     @app.delete("/api/radios/{radio_id}/files/{file_id}")
     async def files_forget(radio_id: str, file_id: str, who=operator):
         await files_radio(radio_id).call("forget_file", file_id=file_id)
@@ -1365,8 +1647,10 @@ def create_app(cfg, host_options=None):
         method = str(body.get("method") or "")
         if method not in (p.about.get("extras") or ()):
             raise HTTPException(400, "This radio does not support that.")
-        if method in ("loom_endpoint", "voicemail_audio"):   # server-side only: the Loom token, and sound served by /voicemail/<id>
+        if method in ("loom_endpoint", "voicemail_audio", "file_audio"):   # server-side only: the Loom token, and sound served by /voicemail and /voice-note
             raise HTTPException(403, "Not available from the page.")
+        if method == "ptt_begin" and "licensed" in (p.about.get("capabilities") or ()) and not radios.licensed(radio_id):
+            raise HTTPException(403, "This radio transmits under a license. Switch on station identification for it, with your call sign, first.")
         if (method.startswith("voice_") or method.startswith("rooms_")) and method not in ("voice_status", "rooms_status", "rooms_servers") and rank(who["role"]) < rank("operator"):
             raise HTTPException(403, "Calls require the operator role.")
         if method in ("remote_command", "remote_login", "flood_scope", "sync_time", "remote_settings", "remote_set", "remote_action") and rank(who["role"]) < rank("admin"):
@@ -1667,6 +1951,84 @@ def create_app(cfg, host_options=None):
         peer, channel = body.get("peer"), int(body.get("channel") or 0)
         return await radios.send_text(radio_id, text, channel=channel, peer=peer, reply_to=body.get("reply_to"), emoji=bool(body.get("emoji")))
 
+    @app.post("/api/radios/{radio_id}/keys/ready")
+    async def keys_ready(radio_id: str, body: dict = Body(...), who=operator):
+        """A conversation with one node ({"peer"}) was opened: MeshFu sees that the radio has that node's key before
+        the first message is written, putting in a key it already holds or asking the node for it (at most once an
+        hour; a node may answer only now and then). {needed, ready, asked, from}; needed is false on radios that use
+        no keys for direct messages; from says where a key not heard over the air came from ("code" or "mqtt")."""
+        radio_or_404(radio_id)
+        return await radios.prepare_key(radio_id, str(body.get("peer") or ""))
+
+    @app.get("/api/radios/{radio_id}/keys")
+    def keys_mode(radio_id: str, who=viewer):
+        """How this radio gets other nodes' keys: {"mode": "off" | "contacts" | "direct" (fetched ahead of time),
+        "mqtt": keys that came over MQTT are used too, "mqtt_sources": how many MQTT connections here hear keys for it,
+        "applies": the radio uses keys for direct messages, "code": it has a contact code of its own}."""
+        radio_or_404(radio_id)
+        p = host.get(radio_id)
+        extras = (p.about.get("extras") or ()) if p else ()
+        return {"mode": radios.key_mode(radio_id), "mqtt": radios.key_mqtt(radio_id), "mqtt_sources": radios.mqtt_sources(radio_id),
+                "applies": "has_key" in extras, "code": "contact_code" in extras}
+
+    @app.put("/api/radios/{radio_id}/keys")
+    def keys_mode_set(radio_id: str, body: dict = Body(...), who=admin):
+        """{"mode"}: fetch keys ahead of time for "off" (only when a conversation is opened), "contacts" (the nodes of
+        people in Contacts) or "direct" (every node heard directly); one node at most every 5 minutes, each once a day.
+        {"mqtt": true}: also use keys that came over MQTT (less sure: anyone who can send to the broker can send a
+        false key; a key heard over the air takes its place). Either or both."""
+        radio_or_404(radio_id)
+        out = {}
+        try:
+            if "mode" in body:
+                out["mode"] = radios.set_key_mode(radio_id, body.get("mode"))
+                store.audit(who["name"], "keys ahead of time", "%s: %s" % (radio_id, out["mode"]))
+        except RadioError as e:
+            raise HTTPException(400, str(e))
+        if "mqtt" in body:
+            out["mqtt"] = radios.set_key_mqtt(radio_id, bool(body.get("mqtt")))
+            store.audit(who["name"], "keys over MQTT", "%s: %s" % (radio_id, "on" if out["mqtt"] else "off"))
+        return dict(keys_mode(radio_id, who), **out)
+
+    # ---- contact codes (services/contact_codes.py): a link or QR code that carries a node's key
+    @app.get("/api/radios/{radio_id}/contact-code")
+    async def contact_code_own(radio_id: str, who=viewer):
+        """This radio's own contact code: {link, qr (an SVG picture), node_id, name}. Someone who reads it has this
+        radio's key without any radio traffic."""
+        radio_or_404(radio_id)
+        try:
+            return await codes.own(radio_id)
+        except RadioError as e:
+            raise HTTPException(409, str(e))
+
+    @app.post("/api/contact-code/read")
+    async def contact_code_read(body: dict = Body(...), who=operator):
+        """What a contact code says ({"text": the link, or the text of a QR code}): {kind, title, node_id, long_name,
+        short_name, public_key, radios: [{id, label, connected, own, has: none | same | other}], person}. Nothing is
+        changed."""
+        try:
+            return await codes.read(body.get("text"))
+        except RadioError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/contact-code/add")
+    async def contact_code_add(body: dict = Body(...), who=operator):
+        """Add the contact a code names ({"text", "radios": [ids] (all of its kind when left out), "name"}): its key
+        goes into those radios, so a private message to it can go at once, and the node goes into Contacts."""
+        try:
+            out = await codes.add(body.get("text"), [str(x) for x in body.get("radios") or []], body.get("name"))
+        except RadioError as e:
+            raise HTTPException(400, str(e))
+        store.audit(who["name"], "contact code added", "%s on %s" % (out["node_id"], ", ".join(r["id"] for r in out["radios"])))
+        return out
+
+    @app.post("/api/radios/{radio_id}/messages/{message_id}/ask-again")
+    async def ask_again(radio_id: str, message_id: int, who=operator):
+        """A direct message that waited in vain for the other node's key (or was refused for want of it): sent now if
+        the key is there, otherwise the node is asked again and the message waits another while."""
+        radio_or_404(radio_id)
+        return await radios.ask_again(radio_id, message_id)
+
     @app.post("/api/radios/{radio_id}/seen")
     def seen(radio_id: str, body: dict = Body(...), who=viewer):
         store.mark_seen(radio_id, body.get("channel"), body.get("peer"))
@@ -1681,8 +2043,33 @@ def create_app(cfg, host_options=None):
         return {"deleted": n}
 
     @app.get("/api/search")
-    def search(q: str, radio: str | None = None, who=viewer):
-        return store.search(q, radio) if q.strip() else []
+    def search(q: str = "", radio: str | None = None, channel: int | None = None, peer: str | None = None, person: int | None = None,
+               network: str | None = None, since: float | None = None, until: float | None = None, route: str | None = None,
+               relay: str | None = None, direction: str | None = None, limit: int = 200, who=viewer):
+        """Kept messages, newest first: every word of q in the text, narrowed by radio, channel or peer, person, network
+        (the kind of radio), since and until (seconds), route (direct, relayed, mqtt, bridged), relay (a node id) and direction."""
+        if not (q.strip() or peer or channel is not None or person is not None or network or since or until or route or relay or direction):
+            return []
+        return history.search(q, radio, channel, peer, person, network, since, until, route, relay, direction, limit)
+
+    history_routes.attach(app, store, hub, history, viewer, admin)
+    view_routes.attach(app, views, auth.accounts, viewer, admin, store.audit, lambda: hub.publish(None, "views", None),
+                       view_of=lambda who: simple_access.forced_view(who["role"]) or views.of(who["name"]))
+
+    # the simplified levels, adult and kid (api/simple_access.py): an adult's circles come from the Safety plugin
+    def safety_service(name):
+        fn = phost.services.get(("safety", name))
+        return fn if fn is not None and phost.enabled("safety") else None
+    simple = simple_access.SimpleAccess(store, circles=lambda account: (safety_service("circles") or (lambda a: []))(account))
+    app.state.simple_access = simple
+    simple_access.attach(app, store, simple, radios, location, lambda: layers.list(False), lambda: safety_service("status"),
+                         need_simple, admin, auth.accounts, store.audit, hub)
+    lock_routes.attach(app, store, lock, viewer, admin)
+    sharing_routes.attach(app, store, hub, radios, gateway, kinds, people_view, ways_to, viewer, operator, admin)
+    from ..services.hearme import HearMe
+    hearme = HearMe(store, radios, history, me_of=history.me_of, channels=radios.channels)
+    app.state.hearme = hearme
+    hearme_routes.attach(app, store, hearme, viewer, operator, RadioError)
 
     # ---- live events
     @app.websocket("/ws")
@@ -1694,7 +2081,12 @@ def create_app(cfg, host_options=None):
         q = asyncio.Queue(maxsize=500)
         q.dropped = False
         hub.clients.add(q)
+        who = auth.who(token_of(sock))
         try:
+            if who["role"] in SIMPLE_ROLES:              # adult and kid: only the events they may see (api/simple_access.py)
+                await simple_access.filtered_socket(sock, q, who, simple)
+                await sock.close(1013)
+                return
             for rid, p in host.radios.items():
                 await sock.send_text(json.dumps({"radio": rid, "kind": "status", "data": p.status, "t": time.time()}))
             while not q.dropped:
@@ -1734,7 +2126,7 @@ def create_app(cfg, host_options=None):
     @app.get("/api/lang")
     def lang_list():
         """The languages on offer. No sign-in: the sign-in page is in a language too."""
-        out = {"en-US": "English (United States)"}
+        out = {"en-US": "English (US)"}
         for folder in LANG_DIRS:
             for n in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
                 code = n[:-5]
@@ -1798,8 +2190,74 @@ def create_app(cfg, host_options=None):
                 "tile_cache": layers.cache_size(), "dark": dark["on"], "position": {"source": fix.get("source"), "age_s": int(now - (fix.get("t") or now))} if fix else None,
                 "plugins_enabled": sum(1 for p in plugins.list() if p["enabled"]), "schema": store.version(), "checks": checks}
 
+    # ---- the other services MeshFu uses, and a check of this server's network (services/netcheck.py)
+    def services_changed(who_name, what, before):
+        after = services.view()
+        if before.get("tiles", {}).get("value") != after["tiles"]["value"]:
+            layers.clear_cache("server")                    # tiles kept from the tile server used before
+            hub.publish(None, "layers", None)
+        hub.publish(None, "services", None)
+        store.audit(who_name, "service settings", what)
+        return after
+
+    @app.get("/api/services")
+    def services_get(who=admin):
+        """The map tiles, route engine and map print service in use: each with its start-up value and where the one in
+        force comes from (startup, here, none)."""
+        return services.view()
+
+    @app.put("/api/services/{name}")
+    def services_put(name: str, body: dict = Body(...), who=admin):
+        """Set a service's address here, in force at once: {value, attribution?}. An empty value means none."""
+        before = services.view()
+        try:
+            services.set(name, body.get("value"), body.get("attribution"))
+        except netcheck.ServiceError as e:
+            raise HTTPException(400 if name in netcheck.NAMES else 404, str(e))
+        return services_changed(who["name"], "%s set to %s" % (name, services.view()[name]["value"] or "none"), before)
+
+    @app.delete("/api/services/{name}")
+    def services_reset(name: str, who=admin):
+        """Back to the start-up value (or none) for one service."""
+        before = services.view()
+        try:
+            services.reset(name)
+        except netcheck.ServiceError as e:
+            raise HTTPException(404, str(e))
+        return services_changed(who["name"], "%s back to the default" % name, before)
+
+    @app.delete("/api/services")
+    def services_reset_all(who=admin):
+        """Every service back to its start-up value (or none)."""
+        before = services.view()
+        services.reset()
+        return services_changed(who["name"], "all back to the defaults", before)
+
+    @app.post("/api/services/{name}/test")
+    async def services_test(name: str, body: dict = Body(default={}), who=admin):
+        """Whether a service answers, at the address given ({value}) or the one in force: {ok, ms, status, why}."""
+        try:
+            return await asyncio.to_thread(services.test, name, body.get("value"), 5.0, dark["on"])
+        except netcheck.ServiceError as e:
+            raise HTTPException(400 if name in netcheck.NAMES else 404, str(e))
+
+    @app.get("/api/network-check")
+    async def network_check(who=admin):
+        """This server's addresses and way out, and whether each radio with a network address and each service
+        answers, from which address, and why not."""
+        return await asyncio.to_thread(netcheck.network_check, store.radios(), services.view())
+
+    @app.get("/api/devices-check")
+    async def devices_check(who=admin):
+        """What MeshFu can reach of the computer it runs on: serial ports, Bluetooth, the cellular modem, GPS, printers,
+        Docker and SDR receivers, each with what to do where it is out of reach (services/devices.py). Opens no port."""
+        rs = [{"label": r["label"], "conn": r["conn"], "state": ((host.get(r["id"]).status or {}).get("state") if host.get(r["id"]) else None)}
+              for r in store.radios()]
+        return await devices.check(rs, location.conf)
+
     # ---- the server's own settings and upkeep (services/upkeep.py)
     app.state.upkeep = upkeep
+    app.state.station_id = station_id
 
     def about_view():
         return upkeep.about(__version__, page_build(), API_LEVEL, started_at)
@@ -2805,6 +3263,9 @@ def create_app(cfg, host_options=None):
         store.audit(who["name"], "map area downloaded ahead", "%s, %d tiles" % (layer_id, job["total"]))
         return job
 
+    offline_routes.attach(app, offline_maps, viewer, admin, store.audit)
+    voice_bridge_routes.attach(app, voice_bridges, viewer, admin, store.audit)
+
     @app.get("/api/layers/jobs/{job_id}")
     def layers_job(job_id: str, who=viewer):
         return layer_job(lambda: layers.job(job_id))
@@ -2859,7 +3320,9 @@ def create_app(cfg, host_options=None):
             raise HTTPException(404, str(e))
         return Response(data, media_type=kind, headers={"Cache-Control": "private, max-age=300"})
 
-    # ---- a copy of the whole install (core/backup.py)
+    # ---- a copy of the whole install (core/backup.py), and scheduled ones with a restore test (services/backup_schedule.py)
+    backup_routes.attach(app, backup_schedule, admin, lambda: dark["on"], store.audit)
+
     @app.get("/api/backup")
     def backup_download(who=admin):
         """Everything that makes this install, in one file. It holds keys and password hashes."""
@@ -2883,6 +3346,10 @@ def create_app(cfg, host_options=None):
     async def plugin_call(radio, method, args):
         if method == "node_tool":
             radios.gate.ok(radio, False)                 # a node tool goes out over the air: it counts like a message sent
+        if method == "set_channel":                      # channels through MeshFu's own path: the list everyone sees is kept current
+            return radios._public(await radios.set_channel(radio, int(args.get("index")), str(args.get("name") or ""), str(args.get("key_b64") or ""), args.get("precision")))
+        if method == "clear_channel":
+            return radios._public(await radios.clear_channel(radio, int(args.get("index"))))
         return await host.get(radio).call(method, **args)
 
     phost.providers.update(
@@ -2891,9 +3358,10 @@ def create_app(cfg, host_options=None):
         send=lambda radio, text, **kw: radios.send_text(radio, text, **kw), location=lambda: location.best,
         link_kind=plugin_web.link_kind_of(store), options=phost.options,
         dark=lambda: dark["on"], call=plugin_call, radio_state=radio_state, channels=radios.channels, ports=lambda: ports(),
-        seal=vault.seal, unseal=vault.open, tile=plugin_tile,
+        seal=vault.seal, unseal=vault.open, tile=plugin_tile, layer_tile=plugin_layer_tile,
         check_password=lambda name, pw, how: auth.check(name, pw, how, exact=False), listen_host=lambda: cfg.host,
         raise_alert=lambda *a: upkeep.alert(*a),
+        incidents=lambda state=None: incidents.list(state),
         places=lambda q, limit: places.search(q, limit=limit), place_near=lambda lat, lon: (places.near(lat, lon, limit=1) or [None])[0],
         layers=lambda: layers.list(False), deployment=lambda: {"router": cfg.router, "printer": cfg.printer, "tiles": bool(cfg.tiles), "tiles_attribution": cfg.tiles_attribution,
                                                                "planner_site": cfg.planner_site, "planner_profiles": getattr(cfg, "planner_profiles", "")},
@@ -2998,4 +3466,6 @@ def create_app(cfg, host_options=None):
                 raise HTTPException(404, "Not found.")
             return FileResponse(os.path.join(static, name), media_type=ROOT[name], headers={"Cache-Control": "no-cache"})
 
+    # added last, so it is the first to meet a request: adult and kid accounts reach only what api/simple_access.py opens
+    simple_access.install_gate(app, lambda request: auth.who(token_of(request)), simple_checks)
     return app

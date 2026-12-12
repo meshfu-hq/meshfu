@@ -74,10 +74,13 @@ def test_languages(tmp_path):
     (tmp_path / "lang" / "nope.txt").write_text("x")
     with TestClient(create_app(Config(data_dir=str(tmp_path), demo=True, token="tok"))) as c:
         langs = {x["code"]: x["name"] for x in c.get("/api/lang").json()}                 # no sign-in needed
-        assert list(langs)[0] == "en-US" and langs["en-GB"] == "English (United Kingdom)" and langs["en-ZZ"] == "Test English" and "nope" not in langs
+        assert list(langs)[0] == "en-US" and langs["en-ZZ"] == "Test English" and "nope" not in langs
+        assert langs["en-US"] == "English (US)" and langs["en-GB"] == "English (UK)" and langs["en-CA"] == "English (Canada)"
         assert langs["es"] == "Español" and langs["fr"] == "Français" and c.get("/api/lang/fr").json()["Save"] == "Enregistrer"
         assert c.get("/api/lang/en-ZZ").json() == {"Map": "Chart"}
-        assert c.get("/api/lang/en-GB").json()["Colors"] == "Colours"
+        gb, ca = c.get("/api/lang/en-GB").json(), c.get("/api/lang/en-CA").json()
+        assert gb["Colors"] == ca["Colors"] == "Colours" and gb["Customize"] == "Customise" and "Customize" not in ca
+        assert "Save" not in gb                                                    # what is spelled the same stays US English
         assert c.get("/api/lang/xx").status_code == 404 and c.get("/api/lang/..%2Fx").status_code == 404
 
 

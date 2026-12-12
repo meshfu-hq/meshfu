@@ -66,7 +66,7 @@
         </div>
         {#if r.timeline?.length}
           <div class="bars" aria-label="Reports sent and received each second">{#each r.timeline as t}<div class="sec" title={`second ${t[0]}: ${t[1]} sent, ${t[2]} back`}><div class="s" style="height:{(t[1] / peak) * 100}%"></div><div class="g" style="height:{(t[2] / peak) * 100}%"></div></div>{/each}</div>
-          <div class="small soft"><span class="key s"></span> sent <span class="key g"></span> came back, each second</div>
+          <div class="small soft"><span class="key s"></span> <span>Sent each second</span> <span class="key g"></span> <span>Came back each second</span></div>
         {/if}
       </div>
     {/if}

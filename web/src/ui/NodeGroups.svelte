@@ -3,6 +3,8 @@
   // are in each. Stored on the server, the same for everyone; administrators change them.
   import { app, attempt, groups, tagsOf, STANDARD_TAGS, nodeName, radioLabel, type NodeGroups } from '../lib/state.svelte'
   import { api } from '../lib/api'
+  import { sorter } from '../lib/sorting.svelte'
+  import SortPick from './SortPick.svelte'
 
   const admin = $derived(app.me?.role === 'admin')
   const all = $derived(Object.values(app.nodes).flat() as any[])
@@ -11,6 +13,21 @@
   let newTag = $state(''), newColor = $state('#b7791f'), open = $state('')
   const tagsInUse = $derived([...new Set(all.flatMap((n) => tagsOf(n)).concat(STANDARD_TAGS))].sort())
   const members = (key: string) => all.filter((n) => (key === 'personal' ? !!n.owned : key === 'team' ? !!n.team : tagsOf(n).some((t) => t.toLowerCase() === key.toLowerCase())))
+  // the members of a group sort by node or radio; the tags by anything they show, first by priority: the first tag
+  // that matches gives a node its color
+  const memberSort = sorter<any>('groups-members', {
+    node: { label: 'Node', get: (n) => nodeName(n.radio_id, n.node_id) },
+    radio: { label: 'Radio', get: (n) => radioLabel(n.radio_id) },
+  }, 'node')
+  // a color's place around the color wheel, so colors sort as a rainbow (grays first)
+  const hue = (c: string) => { const x = /^#?([0-9a-f]{6})$/i.exec(c || ''); if (!x) return null; const n = parseInt(x[1], 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255, hi = Math.max(r, g, b), d = hi - Math.min(r, g, b); return !d ? -1 : (((hi === r ? (g - b) / d : hi === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60) + 360) % 360 }
+  type Tag = { tag: string; color: string; i: number }
+  const tagSort = sorter<Tag>('groups-tags', {
+    priority: { label: 'Priority', get: (l) => l.i, kind: 'order' },
+    tag: { label: 'Tag', get: (l) => l.tag },
+    color: { label: 'Color', get: (l) => hue(l.color), kind: 'number' },
+    nodes: { label: 'Nodes', get: (l) => members(l.tag).length, kind: 'number' },
+  }, 'priority')
   const unmark = (n: any, key: string) => attempt(async () => {
     const body = key === 'personal' ? { owned: 0 } : key === 'team' ? { team: 0 } : { tags: tagsOf(n).filter((t) => t.toLowerCase() !== key.toLowerCase()) }
     await api(`/api/radios/${encodeURIComponent(n.radio_id)}/nodes/${encodeURIComponent(n.node_id)}`, 'PATCH', body)
@@ -19,10 +36,11 @@
 
 {#snippet list(key: string)}
   {@const m = members(key)}
-  <button class="mini" onclick={() => (open = open === key ? '' : key)} disabled={!m.length}>{m.length} node{m.length === 1 ? '' : 's'}{m.length ? (open === key ? ' ▴' : ' ▾') : ''}</button>
+  <button class="mini" onclick={() => (open = open === key ? '' : key)} disabled={!m.length}>{m.length === 1 ? '1 node' : `${m.length} nodes`}{#if m.length}<span aria-hidden="true">{open === key ? ' ▴' : ' ▾'}</span>{/if}</button>
   {#if open === key}
     <div class="members">
-      {#each m as n (n.radio_id + '|' + n.node_id)}
+      {#if m.length > 1}<div class="row"><span class="grow"></span><SortPick s={memberSort} /></div>{/if}
+      {#each memberSort.sort(m) as n (n.radio_id + '|' + n.node_id)}
         <div class="row small"><span class="grow ellipsis">{nodeName(n.radio_id, n.node_id)} <span class="soft">· {radioLabel(n.radio_id)}</span></span>
           {#if admin || app.me?.role === 'operator'}<button class="mini" onclick={() => unmark(n, key)}>Take out</button>{/if}</div>
       {/each}
@@ -56,9 +74,10 @@
   </div>
 
   <div class="card">
-    <h3>Tags with a color</h3>
+    <div class="row" style="margin-bottom:0.5em"><h3 class="grow" style="margin:0">Tags with a color</h3>{#if groups().labels.length}<SortPick s={tagSort} />{/if}</div>
     <p class="small soft">Any tag can be a group: a node with the tag takes its color (after personal and team). Tags are set in a node's details.</p>
-    {#each groups().labels as l, i (l.tag)}
+    {#each tagSort.sort(groups().labels.map((l, i) => ({ ...l, i }))) as l (l.tag)}
+      {@const i = l.i}
       <div class="grp">
         <span class="dot" style="background:{l.color}"></span><strong>{l.tag}</strong><span class="grow"></span>
         {@render list(l.tag)}

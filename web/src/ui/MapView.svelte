@@ -6,15 +6,23 @@
   import { chooseEmoji } from '../lib/emoji'
   import { api } from '../lib/api'
   import { prefs, coords, filteredOut, trackKey, toggleTrack, dist as inUnits, showRadio, paneOpt } from '../lib/prefs.svelte'
+  import { sorter } from '../lib/sorting.svelte'
+  import SortPick from './SortPick.svelte'
+  import BackToCar from './BackToCar.svelte'
+  import Friends from './Friends.svelte'
+  import { car } from '../lib/car.svelte'
+  import { distance as metresTo } from '../lib/sun'
 
   let el: HTMLDivElement
   let map: maplibregl.Map | undefined
   import { slots, mapAccess } from '../lib/pluginsdk.svelte'
+  import { addPlaceActions, placeName } from '../lib/placeinfo'
+  import { travelMap, clearTravel } from '../lib/history.svelte'
   let markers = new Map<string, maplibregl.Marker>()
   let fitted = false
   let scaleBar: maplibregl.ScaleControl | undefined
   $effect(() => { void ready; scaleBar?.setUnit(prefs.units) })
-  let layersOpen = $state(false)
+  let layersOpen = $state(false), carOpen = $state(false), friendsOpen = $state(false)
   let ready = $state(false)                        // the map has loaded: effects that draw on it wait for this
   let hours = $state(0)
   const hidden = $derived(Object.fromEntries(prefs.hiddenRadios.map((id) => [id, true])) as Record<string, boolean>)
@@ -43,7 +51,7 @@
   }
   // the list beside the map draws this many rows at first: thousands of rows made the page slow
   let rows = $state(200)
-  $effect(() => { void hours; void tagFilter; void chan; void JSON.stringify(hidden); void paneOpt('map', 'sort'); void paneOpt('map', 'only'); rows = 200 })
+  $effect(() => { void hours; void tagFilter; void chan; void JSON.stringify(hidden); void nodeSort.key; void nodeSort.dir; void paneOpt('map', 'only'); rows = 200 })
   // the tag filter's values: "group:personal", "group:team" or "tag:<the tag>", so a tag named like a group stays apart
   const hasTag = (n: any) => !tagFilter || (tagFilter === 'group:team' ? isTeam(n) : tagFilter === 'group:personal' ? isPersonal(n) : tagFilter.startsWith('tag:') ? tagsOf(n).includes(tagFilter.slice(4)) : true)
   const shown = $derived.by(() => {
@@ -55,14 +63,23 @@
       for (const n of app.nodes[r.id] || [])
         if ((n.last_heard || 0) >= since && (!chan || !chanPrivate || members?.has(n.node_id) || app.my[r.id]?.id === n.node_id) && hasTag(n) && listed(n) && !filteredOut(n, app.location?.fix)) out.push(n)
     }
-    const how = paneOpt('map', 'sort'), here = app.location?.fix
-    const far = (n: any) => { const at = place(n); return at && here ? dist({ lat: here.lat, lon: here.lon }, { lat: at[1], lon: at[0] }) : 1e9 }
-    const list = paneOpt('map', 'only') ? out.filter((n) => place(n)) : out
-    return list.sort(how === 'name' ? (a, b) => nodeName(a.radio_id, a.node_id).localeCompare(nodeName(b.radio_id, b.node_id))
-      : how === 'distance' ? (a, b) => far(a) - far(b)
-      : how === 'battery' ? (a, b) => (a.battery ?? 999) - (b.battery ?? 999)
-      : (a, b) => (b.last_heard || 0) - (a.last_heard || 0))
+    return nodeSort.sort(paneOpt('map', 'only') ? out.filter((n) => place(n)) : out)
   })
+  // the node list sorts by any of what it shows (its "Sort" choice, which also orders the markers drawn)
+  const far = (n: any) => { const at = place(n), here = app.location?.fix; return at && here ? dist({ lat: here.lat, lon: here.lon }, { lat: at[1], lon: at[0] }) : null }
+  const tracking = (n: any) => prefs.tracked.includes(trackKey(n.radio_id, n.node_id))
+  const nodeSort = sorter<any>('map-nodes', {
+    heard: { label: 'Last heard', get: (n) => n.last_heard, kind: 'time' },
+    name: { label: 'Name', get: (n) => nodeName(n.radio_id, n.node_id) },
+    distance: { label: 'Distance', get: far, kind: 'number' },
+    battery: { label: 'Battery', get: (n) => (batteryKnown(n.battery) ? n.battery : null), kind: 'number' },
+    radio: { label: 'Radio', get: (n) => radioLabel(n.radio_id) },
+    personal: { get label() { return nodeGroups().personal.name }, get: (n) => isPersonal(n), kind: 'flag' },
+    team: { get label() { return nodeGroups().team.name }, get: (n) => isTeam(n), kind: 'flag' },
+    tag: { label: 'Tag', get: (n) => tagsOf(n)[0] },
+    trail: { label: 'Trail length', get: (n) => (tracking(n) ? trailInfo[trackKey(n.radio_id, n.node_id)]?.km : null), kind: 'number' },
+    tracked: { label: 'Tracked', get: tracking, kind: 'flag' },
+  }, 'heard')
   let tagFilter = $state('')
   // the groups first (as values that can't be a tag), then the tags
   const groupChoices = $derived([...(Object.values(app.nodes).flat().some(isPersonal) ? [['group:personal', nodeGroups().personal.name]] : []),
@@ -90,7 +107,7 @@
     if (!map || !ready) return
     const run = ++drawRun
     for (const id of extra.layers) if (map.getLayer(id)) map.removeLayer(id)
-    for (const id of drawn) { for (const suffix of ['', '-fill', '-line', '-dot']) if (map.getLayer(id + suffix)) map.removeLayer(id + suffix); if (map.getSource(id)) map.removeSource(id) }
+    for (const id of drawn) { for (const suffix of ['', '-fill', '-line', '-dot', '-icon']) if (map.getLayer(id + suffix)) map.removeLayer(id + suffix); if (map.getSource(id)) map.removeSource(id) }
     for (const id of extra.sources) if (map.getSource(id)) map.removeSource(id)
     drawn = []; extra = { layers: [], sources: [] }
     map.setPaintProperty('bg', 'background-color', BG)
@@ -105,8 +122,11 @@
         map.addLayer({ id: id + '-fill', type: 'fill', source: id, filter: ['in', ['geometry-type'], ['literal', ['Polygon', 'MultiPolygon']]], paint: { 'fill-color': lc, 'fill-opacity': 0.2 * op } }, above)
         map.addLayer({ id: id + '-line', type: 'line', source: id, filter: ['!', ['in', ['geometry-type'], ['literal', ['Point', 'MultiPoint']]]], paint: { 'line-color': '#fff', 'line-width': 5 * wm, 'line-opacity': 0.7 * op } }, above)
         map.addLayer({ id, type: 'line', source: id, filter: ['!', ['in', ['geometry-type'], ['literal', ['Point', 'MultiPoint']]]], paint: { 'line-color': lc, 'line-width': 2.5 * wm, 'line-opacity': op } }, above)
-        map.addLayer({ id: id + '-dot', type: 'circle', source: id, filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 5 * Math.sqrt(wm), 'circle-color': lc, 'circle-opacity': op, 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5, 'circle-stroke-opacity': op } }, above)
-        for (const part of [id + '-dot', id, id + '-fill']) featurePopup(part)
+        // a point with an "icon" property (one emoji, set by the plugin) is drawn as that emoji on a disc of its colour
+        map.addLayer({ id: id + '-dot', type: 'circle', source: id, filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': ['case', ['has', 'icon'], 11 * Math.sqrt(wm), 5 * Math.sqrt(wm)], 'circle-color': lc, 'circle-opacity': op, 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5, 'circle-stroke-opacity': op } }, above)
+        map.addLayer({ id: id + '-icon', type: 'symbol', source: id, filter: ['all', ['==', ['geometry-type'], 'Point'], ['has', 'icon']],
+          layout: { 'icon-image': ['concat', 'emoji:', ['get', 'icon']], 'icon-allow-overlap': true, 'icon-ignore-placement': true }, paint: { 'icon-opacity': op } }, above)
+        for (const part of [id + '-icon', id + '-dot', id, id + '-fill']) featurePopup(part)
         drawn.push(id); liveSoon(); continue
       }
       if (l.type === 'geojson' || l.type === 'kml' || l.type === 'gpx') {
@@ -206,16 +226,63 @@
   const isContours = (l: any) => (l.vector_layers || []).includes('contours')
   const flipOverlay = (id: string, on: boolean) => { prefs.overlays = on ? [...prefs.overlays.filter((x) => x !== id), id] : prefs.overlays.filter((x) => x !== id) }
 
+  // A Meshtastic position given at fewer than 32 bits is cut to a grid cell 2^(32 - bits) × 1e-7 degrees on a side, and
+  // the firmware then moves it to the cell's middle: the true spot is anywhere in the cell, up to half a cell away
+  // north-south and east-west (a box, not a circle). Distances are given north-south (a degree of latitude, 111.32 km);
+  // east-west the cell is narrower by the cosine of the latitude.
+  const halfCell = (bits: number) => 2 ** (31 - bits) * 1e-7
+  const approx = (p: any) => p != null && p > 0 && p < 32
+  const chanName = (rid: string, idx: number) => { const c = app.radios.find((r) => r.id === rid)?.channels.find((x: any) => x.index === idx); return c?.name || c?.title || `Channel ${idx}` }
+  // what each channel was told, newest first, and which of them the map shows
+  function fillChannels(box: HTMLElement, n: any, rows: any[]) {
+    box.replaceChildren()
+    if (!rows?.length) return
+    const add = (t: string, cls = '') => { const p = document.createElement('div'); p.textContent = t; if (cls) p.className = cls; box.append(p); return p }
+    add('Location by channel', 'pop-head')
+    const shownCh = chan && chanRadio === n.radio_id ? +chan.split('|')[1] : null
+    for (const r of rows) {
+      // each a whole sentence, so a translation never mixes languages
+      const d = approx(r.precision) ? inUnits(halfCell(r.precision) * 111320) : '', b = r.precision, when = ago(r.t)
+      let text: string
+      if (r.channel != null) { const where = chanName(n.radio_id, r.channel); text = d ? `On ${where}: within about ${d} (${b} bits), ${when}` : `On ${where}: exact, ${when}` }
+      else if (r.source === 'nodedb') text = d ? `From the radio's node list: within about ${d} (${b} bits), ${when}` : `From the radio's node list: exact, ${when}`
+      else if (r.source === 'advert') text = d ? `From its advert: within about ${d} (${b} bits), ${when}` : `From its advert: exact, ${when}`
+      else text = d ? `From a report: within about ${d} (${b} bits), ${when}` : `From a report: exact, ${when}`
+      const shown = n.pin_lat == null && (shownCh != null ? r.channel === shownCh : r.lat === n.lat && r.lon === n.lon && r.t === n.pos_time)
+      const p = add(text)
+      if (shown) { const s = document.createElement('span'); s.className = 'pop-shown'; s.textContent = 'Shown on the map'; p.append(' ', s) }
+    }
+  }
+
+  // a node whose public key the radio has not received: newer Meshtastic firmware sends it no private message until
+  // then, so MeshFu keeps those back (radios that use keys for direct messages say so; never this server's own node)
+  const noKey = (n: any) => !n.public_key && app.my[n.radio_id]?.id !== n.node_id &&
+    !!(app.radios.find((r) => r.id === n.radio_id) as any)?.status?.me?.pki
+
   function popup(n: any): HTMLElement {
     const d = document.createElement('div')
     const line = (t: string, cls = '') => { const p = document.createElement('div'); p.textContent = t; p.className = cls; d.append(p) }
     if (n.picture) { const im = document.createElement('img'); im.src = '/api/pictures/' + n.picture; im.className = 'pop-pic'; im.alt = ''; d.append(im) }
     line((n.icon ? n.icon + ' ' : '') + nodeName(n.radio_id, n.node_id), 'pop-name')
     line(radioLabel(n.radio_id) + ' · heard ' + ago(n.last_heard))
-    if (batteryKnown(n.battery)) line('Battery ' + batteryText(n.battery) + (batteryLow(n.battery) ? ' (low)' : ''))
-    if (n.hops != null) line(n.hops === 0 ? 'Heard directly' : n.hops + ' hop' + (n.hops > 1 ? 's' : '') + ' away')
+    if (batteryKnown(n.battery)) line(batteryLow(n.battery) ? `Battery ${batteryText(n.battery)} (low)` : `Battery ${batteryText(n.battery)}`)
+    if (n.hops != null) line(n.hops === 0 ? 'Heard directly' : n.hops === 1 ? '1 hop away' : `${n.hops} hops away`)
+    if (noKey(n)) line('No key yet: private messages to it wait for its key.', 'small soft')
     if (n.pin_lat != null) line('Position corrected manually')
-    else if (n.precision != null && n.precision < 32 && n.precision > 0) line('Position is approximate')
+    else if (approx(n.precision)) line(`Position is approximate: within about ${inUnits(halfCell(n.precision) * 111320)}`)
+    // where each channel's position came from, and at what precision (asked for when the popup opens)
+    const byCh = document.createElement('div')
+    byCh.className = 'small pop-chans'
+    d.append(byCh)
+    api(`/api/radios/${n.radio_id}/nodes/${encodeURIComponent(n.node_id)}/positions/by-channel`).then((rows: any[]) => fillChannels(byCh, n, rows)).catch(() => {})
+    // this server's own radio: the precision it sends at on each channel, to compare with what others receive
+    if (app.my[n.radio_id]?.id === n.node_id) {
+      const own = (app.radios.find((r) => r.id === n.radio_id)?.channels || []).filter((c: any) => c.used !== false && c.precision != null)
+      for (const c of own) {
+        const nm = c.name || c.title || `Channel ${c.index}`
+        line(c.precision <= 0 ? `You do not share your position on ${nm}.` : approx(c.precision) ? `You share your position on ${nm} within about ${inUnits(halfCell(c.precision) * 111320)} (${c.precision} bits).` : `You share your exact position on ${nm}.`, 'small')
+      }
+    }
     if (app.my[n.radio_id]?.id !== n.node_id) {
       const b = document.createElement('button')
       b.textContent = 'Message'
@@ -269,6 +336,24 @@
     more.style.marginLeft = '0.4em'
     more.onclick = () => { app.nodeBox = { radio: n.radio_id, node: n.node_id } }
     d.append(more)
+    if (app.me.role !== 'viewer') {              // a node's location put right by hand: click the map where it really is
+      const loc = document.createElement('button')
+      loc.textContent = n.pin_lat != null ? 'Move location…' : 'Set location…'
+      loc.title = 'Click the map where this node really is. MeshFu keeps the correction; the node itself is not changed.'
+      loc.style.marginLeft = '0.4em'
+      loc.onclick = () => { app.placing = { radio: n.radio_id, node: n.node_id, name: nodeName(n.radio_id, n.node_id) }; closePopups() }
+      d.append(loc)
+      if (n.pin_lat != null) {
+        const back = document.createElement('button')
+        back.textContent = 'Use reported location'
+        back.style.marginLeft = '0.4em'
+        back.onclick = async () => {
+          const saved = await attempt(() => api(`/api/radios/${n.radio_id}/nodes/${encodeURIComponent(n.node_id)}`, 'PATCH', { pin: null }))
+          if (saved) { say('Back to the location the node reports.'); markers.get(n.radio_id + '|' + n.node_id)?.getPopup()?.setDOMContent(popup(saved)) }
+        }
+        d.append(back)
+      }
+    }
     for (const b of slots.popups) {                // buttons plugins add to a node's popup (lib/pluginsdk.svelte.ts)
       if ((b.positioned && !place(n)) || b.rolesNot.includes(n.role)) continue
       const x = document.createElement('button')
@@ -295,6 +380,7 @@
         dot.addEventListener('click', () => {
           const node = findNode(n.radio_id, n.node_id) || n, here = place(node)
           closePopups(key)
+          peek = trackKey(node.radio_id, node.node_id)        // the node last clicked: its trail and its position's area show
         })
       }
       const dot = m.getElement()
@@ -315,9 +401,9 @@
       // a popup's contents are made when it opens, and made again while open only when the node changed
       if (!pop) {
         const p = new maplibregl.Popup({ offset: 14, closeOnClick: false, maxWidth: '300px' }).setDOMContent(document.createElement('div'))
-        p.on('open', () => p.setDOMContent(popup(untrack(() => findNode(n.radio_id, n.node_id)) || n)))
+        p.on('open', () => { p.setDOMContent(popup(untrack(() => findNode(n.radio_id, n.node_id)) || n)); keepInView(p) })
         m.setPopup(p)
-      } else if ((dot as any)._sig !== sig && pop.isOpen() && !pop.getElement()?.contains(document.activeElement)) pop.setDOMContent(untrack(() => popup(n)))
+      } else if ((dot as any)._sig !== sig && pop.isOpen() && !pop.getElement()?.contains(document.activeElement)) { pop.setDOMContent(untrack(() => popup(n))); keepInView(pop) }
       ;(dot as any)._sig = sig
     }
     for (const [key, m] of markers) if (!want.has(key)) { m.remove(); markers.delete(key) }
@@ -328,6 +414,29 @@
   // Nodes that lie on top of each other on the screen fan out around a small central point (their shared spot), each
   // on a thin leg from it: a ring for up to 8, a spiral for more. Worked out again after every zoom and every update.
   let hubs: maplibregl.Marker[] = []
+  // A node's popup is filled in only once it is open, so the map library places it by its empty size: a tall one could
+  // then hang off the edge of the screen. Once it has its contents it is kept inside the part of the map that can be
+  // seen (the map moves to make room), and it scrolls inside itself when it is taller than that.
+  function keepInView(p: maplibregl.Popup, again = true) {
+    requestAnimationFrame(() => {
+      const el = p.getElement()
+      if (!el || !map || !p.isOpen()) return
+      const box = map.getContainer().getBoundingClientRect(), M = 8
+      const view = { top: Math.max(box.top, 0), bottom: Math.min(box.bottom, window.visualViewport?.height ?? window.innerHeight), left: Math.max(box.left, 0), right: Math.min(box.right, window.innerWidth) }
+      const content = el.querySelector('.maplibregl-popup-content') as HTMLElement | null
+      if (content) { content.style.maxHeight = Math.max(140, view.bottom - view.top - 2 * M - 40) + 'px'; content.style.overflowY = 'auto' }
+      const r = el.getBoundingClientRect()
+      let dx = 0, dy = 0
+      if (r.bottom > view.bottom - M) dy = r.bottom - (view.bottom - M)
+      if (r.top - dy < view.top + M) dy = r.top - (view.top + M)
+      if (r.right > view.right - M) dx = r.right - (view.right - M)
+      if (r.left - dx < view.left + M) dx = r.left - (view.left + M)
+      if (!dx && !dy) return
+      map.panBy([dx, dy], { duration: 200 })
+      if (again) map.once('moveend', () => keepInView(p, false))      // the library may turn it to the other side as it moves
+    })
+  }
+
   const POP = 14
   function popOffset(x: number, y: number): any {
     const d = POP * 0.7
@@ -344,15 +453,14 @@
     for (let i = 0; i < n; i++) { out.push([r * Math.cos(a), r * Math.sin(a)]); a += gap / r; r = gap * 1.6 + b * a }
     return out
   }
-  function fan() {
-    if (!map) return
-    for (const h of hubs) h.remove()
-    hubs = []
+  // Piles: dots that would cover much of each other where they really are, found through a grid of the screen (so it
+  // stays quick with many nodes). Dots that only touch are left where they are.
+  const COVER = 0.6
+  function piles() {
     const items = [...markers.values()].filter((m) => (m as any)._at).map((m) => {
       const at = (m as any)._at as [number, number], p = map!.project(at), el = m.getElement()
       return { m, at, x: p.x, y: p.y, size: Math.min(40, Math.max(14, el.offsetWidth || 14)), group: -1 }
     })
-    // piles: dots closer than most of their size, found through a grid of the screen (so it stays quick with many nodes)
     const CELL = 40, grid = new Map<string, number[]>()
     items.forEach((it, i) => { const k = Math.floor(it.x / CELL) + ',' + Math.floor(it.y / CELL); (grid.get(k) || grid.set(k, []).get(k)!).push(i) })
     const parent = items.map((_, i) => i)
@@ -362,12 +470,28 @@
       for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const j of grid.get(cx + dx + ',' + (cy + dy)) || []) {
         if (j <= i) continue
         const o = items[j]
-        if (Math.hypot(it.x - o.x, it.y - o.y) < ((it.size + o.size) / 2) * 0.8) parent[root(j)] = root(i)
+        if (Math.hypot(it.x - o.x, it.y - o.y) < ((it.size + o.size) / 2) * COVER) parent[root(j)] = root(i)
       }
     })
-    const piles = new Map<number, typeof items>()
-    items.forEach((it, i) => { const r = root(i); (piles.get(r) || piles.set(r, []).get(r)!).push(it) })
-    for (const pile of piles.values()) {
+    const out = new Map<number, typeof items>()
+    items.forEach((it, i) => { const r = root(i); (out.get(r) || out.set(r, []).get(r)!).push(it) })
+    return [...out.values()]
+  }
+  // which markers lie in which pile, as one string: while zooming the fan is worked out again only when this changes
+  const pileSig = (ps: ReturnType<typeof piles>) =>
+    ps.filter((p) => p.length > 1).map((p) => p.map((it) => it.m.getElement().title + '@' + it.at.join(',')).sort().join('|')).sort().join('/')
+  let fanSig = '', fanFrame = 0
+  function fanWhileZooming() {
+    if (fanFrame || !map) return
+    fanFrame = requestAnimationFrame(() => { fanFrame = 0; if (map && pileSig(piles()) !== fanSig) fan() })
+  }
+  function fan() {
+    if (!map) return
+    for (const h of hubs) h.remove()
+    hubs = []
+    const all = piles()
+    fanSig = pileSig(all)
+    for (const pile of all) {
       if (pile.length < 2) {
         const { m, at } = pile[0]
         m.setLngLat(at)
@@ -451,7 +575,7 @@
       }
       mk.getElement().title = u.callsign + ' (TAK)'
       const d = document.createElement('div')
-      d.textContent = `${u.callsign} · TAK user${u.team ? ' · team ' + u.team : ''} · ${ago(u.t)}`
+      d.textContent = u.team ? `${u.callsign} · TAK user · team ${u.team} · ${ago(u.t)}` : `${u.callsign} · TAK user · ${ago(u.t)}`
       mk.setLngLat([u.lon, u.lat]).setPopup(new maplibregl.Popup({ offset: 12 }).setDOMContent(d))
     }
     for (const [k, mk] of takMarks) if (!want.has(k)) { mk.remove(); takMarks.delete(k) }
@@ -475,6 +599,7 @@
         const d = document.createElement('div'), a = document.createElement('div'), b = document.createElement('div')
         a.className = 'pop-name'; a.textContent = p.name; b.textContent = 'Drawn in TAK' + (p.note ? ' · ' + p.note : '')
         d.append(a, b)
+        addPlaceActions(d, { lat: e.lngLat.lat, lon: e.lngLat.lng }, p.name || '', p, Object.values(slots.menus), say)
         new maplibregl.Popup({ offset: 8 }).setLngLat(e.lngLat).setDOMContent(d).addTo(map!)
       })
     }
@@ -503,7 +628,7 @@
       const line = (t: string, cls = '') => { const p = document.createElement('div'); p.textContent = t; p.className = cls; d.append(p) }
       line(w.name || 'Waypoint', 'pop-name')
       if (w.description) line(w.description)
-      line(`${radioLabel(w.radio_id)} · from ${nodeName(w.radio_id, w.from_id)}${w.expire ? ' · until ' + clock(w.expire) : ''}`)
+      line(w.expire ? `${radioLabel(w.radio_id)} · from ${nodeName(w.radio_id, w.from_id)} · until ${clock(w.expire)}` : `${radioLabel(w.radio_id)} · from ${nodeName(w.radio_id, w.from_id)}`)
       if (app.me.role !== 'viewer') {
         const b = document.createElement('button'); b.textContent = 'Remove for everyone'
         b.onclick = () => attempt(() => api(`/api/radios/${w.radio_id}/waypoints/${w.wp_id}?channel=${w.channel || 0}`, 'DELETE'))
@@ -595,6 +720,56 @@
         paint: { 'circle-radius': 3, 'circle-color': ['get', 'color'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 1 } })
     }
   }
+  // where an approximate position could really be: its grid cell, faint and dashed, for the node last clicked, or for
+  // every node with "Areas of approximate positions" ticked; on a channel's map, the precision given on that channel
+  let areaTimer: ReturnType<typeof setTimeout> | null = null
+  function areasSoon(ms = 200) { if (areaTimer) clearTimeout(areaTimer); areaTimer = setTimeout(drawAreas, ms) }
+  function drawAreas() {
+    areaTimer = null
+    if (!map || !map.isStyleLoaded()) { areasSoon(500); return }
+    const every = prefs.mapShow.areas === true, feats: any[] = []
+    for (const n of prefs.mapShow.nodes === false ? [] : placed) {
+      if (n.pin_lat != null || (!every && trackKey(n.radio_id, n.node_id) !== peek)) continue
+      const p = chan ? chanPos[n.node_id]?.precision ?? null : n.precision
+      const at = place(n)
+      if (!at || !approx(p)) continue
+      const h = halfCell(p), [lon, lat] = at
+      feats.push({ type: 'Feature', properties: { color: nodeColor(n) },
+        geometry: { type: 'Polygon', coordinates: [[[lon - h, lat - h], [lon + h, lat - h], [lon + h, lat + h], [lon - h, lat + h], [lon - h, lat - h]]] } })
+    }
+    const data: any = { type: 'FeatureCollection', features: feats }
+    const src = map.getSource('precision-areas') as maplibregl.GeoJSONSource | undefined
+    if (src) src.setData(data)
+    else {
+      map.addSource('precision-areas', { type: 'geojson', data })
+      map.addLayer({ id: 'precision-areas-fill', type: 'fill', source: 'precision-areas', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.1 } })
+      map.addLayer({ id: 'precision-areas-line', type: 'line', source: 'precision-areas', paint: { 'line-color': ['get', 'color'], 'line-width': 1.5, 'line-dasharray': [2, 2], 'line-opacity': 0.8 } })
+    }
+  }
+  $effect(() => { void placed; void chan; void chanPos; void peek; void prefs.mapShow.areas; void prefs.mapShow.nodes; areasSoon() })
+  // one message's way here, from Packet travel (ui/Travel.svelte): the sender, the hops known, the radio that heard it
+  function drawTravel() {
+    if (!map || !map.isStyleLoaded()) { setTimeout(drawTravel, 500); return }
+    const pts = travelMap.points
+    const data: any = { type: 'FeatureCollection', features: [
+      ...(pts.length > 1 ? [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: pts.map((p) => [p.lon, p.lat]) } }] : []),
+      ...pts.map((p) => ({ type: 'Feature', properties: { kind: p.kind }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } }))] }
+    const src = map.getSource('travel') as maplibregl.GeoJSONSource | undefined
+    if (src) src.setData(data)
+    else {
+      map.addSource('travel', { type: 'geojson', data })
+      map.addLayer({ id: 'travel-line', type: 'line', source: 'travel', filter: ['==', '$type', 'LineString'], paint: { 'line-color': '#e8590c', 'line-width': 3, 'line-dasharray': [2, 1] } })
+      map.addLayer({ id: 'travel-points', type: 'circle', source: 'travel', filter: ['==', '$type', 'Point'],
+        paint: { 'circle-radius': ['match', ['get', 'kind'], 'hop', 5, 7], 'circle-color': ['match', ['get', 'kind'], 'sender', '#e8590c', 'radio', '#1f6fd0', '#f59f00'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } })
+    }
+    if (travelMap.fit && pts.length) {
+      travelMap.fit = false
+      const b = new maplibregl.LngLatBounds()
+      for (const p of pts) b.extend([p.lon, p.lat])
+      map.fitBounds(b, { padding: 80, maxZoom: 14, duration: 600 })
+    }
+  }
+  $effect(() => { void travelMap.n; if (ready) untrack(drawTravel) })
   // drawn again when the choice changes, and a little after a tracked node reports a new place
   const trailSig = $derived(wanted.join(',') + '@' + prefs.trailHours + '@' + wanted.map((k) => { const n = findNode(k.split('|')[0], k.slice(k.indexOf('|') + 1)); return n ? n.lat + ',' + n.lon : '' }).join(';'))
   $effect(() => { void trailSig; trailsSoon() })
@@ -780,6 +955,8 @@
         const line = (t: string, cls = '') => { const x = document.createElement('div'); x.textContent = t; x.className = cls; d.append(x) }
         line(p.name, 'pop-name'); line(p.kind_name + ' · drawn by ' + (p.who || 'someone') + ' · ' + clock(Number(p.updated || p.t)))
         if (p.note) line(p.note)
+        const g = f.geometry?.type === 'Point' ? (f.geometry as any).coordinates : null           // a drawn point: getting there
+        if (g) addPlaceActions(d, { lat: g[1], lon: g[0] }, p.name || '', p, Object.values(slots.menus), say)
         if (canDraw) {
           const ren = document.createElement('button'); ren.textContent = 'Rename'
           ren.onclick = async () => { const n = prompt('Name', p.name); if (n) await attempt(() => api('/api/drawings/' + p.id, 'PATCH', { name: n })) }
@@ -847,13 +1024,19 @@
     if (popped.has(layer)) return
     popped.add(layer)
     map.on('click', layer, (e: any) => {
-      const f = e.features?.find((x: any) => x.properties?.title)
-      if (!f || !map) return
+      // a plugin's place ("title" and "lines") or a map layer's feature (its "name", as GeoJSON, KML and GPX files have it)
+      const f = e.features?.find((x: any) => placeName(x.properties || {}))
+      if (!f || !map || drawing || app.placing) return
       let lines: string[] = []
       try { lines = typeof f.properties.lines === 'string' ? JSON.parse(f.properties.lines) : f.properties.lines || [] } catch { lines = [] }
+      if (!lines.length) for (const k of ['description', 'desc', 'note', 'notes', 'comment']) if (typeof f.properties[k] === 'string' && f.properties[k].trim()) lines.push(f.properties[k].replace(/<[^>]*>/g, ' ').trim().slice(0, 300))
       const el = document.createElement('div')
-      const t = document.createElement('strong'); t.textContent = String(f.properties.title); el.appendChild(t)
+      const name = placeName(f.properties)
+      const t = document.createElement('strong'); t.textContent = name; el.appendChild(t)
       for (const l of lines) { const d = document.createElement('div'); d.className = 'small'; d.textContent = String(l); el.appendChild(d) }
+      const g = f.geometry?.type === 'Point' ? f.geometry.coordinates : null
+      const at = g ? { lat: g[1], lon: g[0] } : { lat: e.lngLat.lat, lon: e.lngLat.lng }
+      addPlaceActions(el, at, name, f.properties, Object.values(slots.menus), say)
       new maplibregl.Popup({ offset: 8, maxWidth: '280px' }).setLngLat(e.lngLat).setDOMContent(el).addTo(map)
     })
     map.on('mouseenter', layer, () => { if (map) map.getCanvas().style.cursor = 'pointer' })
@@ -907,7 +1090,22 @@
     map.addControl(new maplibregl.NavigationControl(), 'top-right')
     scaleBar = new maplibregl.ScaleControl({ unit: prefs.units })
     map.addControl(scaleBar)
-    map.on('load', () => { draw(); drawServer(); drawTak(); drawWaypoints(); drawIncidents(); trailsSoon(0); ready = true })
+    map.on('load', () => { draw(); drawServer(); drawTak(); drawWaypoints(); drawIncidents(); trailsSoon(0); areasSoon(0); ready = true })
+    // an emoji is drawn into an image the first time a layer asks for it: map text cannot show emoji without a glyph
+    // server on the internet, while the browser's own emoji font is always here
+    map.on('styleimagemissing', (e: any) => {
+      const name = String(e?.id || '')
+      if (!name.startsWith('emoji:') || !map || map.hasImage(name)) return
+      const px = 2, size = 18 * px, c = document.createElement('canvas')
+      c.width = c.height = size
+      const g = c.getContext('2d')
+      if (!g) return
+      g.font = `${Math.round(size * 0.8)}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`
+      g.textAlign = 'center'; g.textBaseline = 'middle'
+      g.shadowColor = 'rgba(0, 0, 0, 0.5)'; g.shadowBlur = 1.5 * px
+      g.fillText(name.slice(6), size / 2, size / 2 + px)
+      map.addImage(name, g.getImageData(0, 0, size, size), { pixelRatio: px })
+    })
     // the map's credits (the ⓘ button) start closed: MapLibre opens the box when the first credit arrives (once a map
     // layer is drawn) and closes it only on the first drag, so it is closed here the moment it first opens
     const attrib = el.querySelector('.maplibregl-ctrl-attrib')
@@ -917,15 +1115,24 @@
     }
     const seen = () => { if (map) { const b = map.getBounds(), c = map.getCenter(); app.mapView = { bounds: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], zoom: map.getZoom(), center: [c.lng, c.lat], bearing: map.getBearing(), pitch: map.getPitch() } } }
     map.on('moveend', () => { seen(); liveSoon(); if (plugHeat?.follow) heatSoon() }); map.on('load', seen)
-    map.on('zoomend', fan); map.on('rotateend', fan); map.on('pitchend', fan)     // what lies on top of what changes with the view
+    // what lies on top of what changes with the view: a pile opens or closes as soon as zooming makes it so, and is
+    // placed exactly once the view settles
+    map.on('zoom', fanWhileZooming)
+    map.on('zoomend', fan); map.on('rotateend', fan); map.on('pitchend', fan); map.on('resize', fan)
     map.on('dragstart', () => { prefs.follow = '' })           // moving the map by hand ends following
     map.on('click', (e) => { if (drawing) { drawing.pts = drawing.shape === 'Point' ? [[e.lngLat.lng, e.lngLat.lat]] : [...drawing.pts, [e.lngLat.lng, e.lngLat.lat]] } })
     map.on('dblclick', (e) => { if (drawing && drawing.shape !== 'Point') { e.preventDefault(); drawing.pts = drawing.pts.slice(0, -1); finishDrawing() } })
-    map.on('click', async (e) => {              // "Set on the map": the next click plants the home base flag
-      if (!app.placing) return
+    map.on('click', async (e) => {              // "Set on the map": the next click plants the home base flag, or a node
+      const what = app.placing
+      if (!what) return
       app.placing = false
-      const v = await attempt(() => api('/api/location', 'PUT', { lat: e.lngLat.lat, lon: e.lngLat.lng, name: 'Set on the map' }))
-      if (v) { app.location = v; say('Home base set here.') }
+      if (what === true) {
+        const v = await attempt(() => api('/api/location', 'PUT', { lat: e.lngLat.lat, lon: e.lngLat.lng, name: 'Set on the map' }))
+        if (v) { app.location = v; say('Home base set here.') }
+        return
+      }
+      const saved = await attempt(() => api(`/api/radios/${what.radio}/nodes/${encodeURIComponent(what.node)}`, 'PATCH', { pin: { lat: +e.lngLat.lat.toFixed(6), lon: +e.lngLat.lng.toFixed(6) } }))
+      if (saved) say(`${what.name}: location set here. "Use reported location" in its popup undoes it.`)
     })
     map.on('contextmenu', (e) => { e.preventDefault(); ctx = { x: e.point.x, y: e.point.y, lat: e.lngLat.lat, lon: e.lngLat.lng } })
     map.on('click', (e) => { ctx = null; if (!(e.originalEvent.target as HTMLElement)?.closest?.('.maplibregl-marker, .maplibregl-popup')) closePopups() }); map.on('movestart', () => { ctx = null })
@@ -965,11 +1172,17 @@
         {#if prefs.pins.length > 1 && !pin}<button role="menuitem" class="danger" onclick={() => { if (confirm(`Remove all ${prefs.pins.length} pins from this device?`)) prefs.pins = []; ctx = null }}>Remove all pins</button>{/if}
       </div>
     {/if}
-    {#if app.placing}<div class="placing">🚩 Click the map where the home base is. <button onclick={() => (app.placing = false)}>Cancel</button></div>{/if}
+    {#if app.placing === true}<div class="placing">🚩 <span>Click the map where the home base is.</span> <button onclick={() => (app.placing = false)}>Cancel</button></div>
+    {:else if app.placing}<div class="placing">📍 <span translate="no">{app.placing.name}</span>: <span>click the map where it really is.</span> <button onclick={() => (app.placing = false)}>Cancel</button></div>
+    {:else if travelMap.points.length}<div class="placing"><span>{travelMap.title ? `Packet travel of a message from ${travelMap.title}` : 'Packet travel'}</span> <button onclick={clearTravel}>Close</button></div>{/if}
     <div class="mapctl">
       <button class="ctl" onclick={() => homeView()} title="Back to the default view" aria-label="Default view">🏠</button>
       {#if canDraw}<button class="ctl" class:on={!!drawing} onclick={() => (drawing = drawing ? null : { shape: 'Polygon', kind: 'flood', name: '', pts: [] })} aria-label="Draw a boundary or mark" title="Draw a boundary, a line or a mark for everyone to see">✏️ Draw</button>{/if}
       <button class="ctl" class:on={layersOpen} onclick={() => (layersOpen = !layersOpen)} aria-expanded={layersOpen} aria-label="Map layers">🗺️ Layers</button>
+      <button class="ctl" class:on={carOpen} onclick={() => (carOpen = !carOpen)} aria-expanded={carOpen} aria-label="Back to the car" title="Mark the car or the tent, and find the way back">🚗{car.mark && car.here ? ' ' + inUnits(metresTo(car.here, car.mark)) : ''}</button>
+      {#if carOpen || car.mark}<BackToCar {map} open={carOpen} onclose={() => (carOpen = false)} />{/if}
+      <button class="ctl" class:on={friendsOpen} onclick={() => (friendsOpen = !friendsOpen)} aria-expanded={friendsOpen} aria-label="Where are my friends" title="Your friends on the map, and the way to each">👥</button>
+      {#if friendsOpen}<Friends {map} open={friendsOpen} onclose={() => (friendsOpen = false)} />{/if}
       {#if drawing}
         <div class="layers small" role="dialog" aria-label="Draw on the map">
           <div class="head">Draw on the map</div>
@@ -991,6 +1204,7 @@
 
           <div class="head">Overlays</div>
           <label class="row pick"><input type="checkbox" bind:checked={prefs.mapShow.nodes} /> Node markers</label>
+          <label class="row pick" title="A node that shares a rounded position could be anywhere in its box. The node you click always shows its box."><input type="checkbox" bind:checked={prefs.mapShow.areas} /> Areas of approximate positions</label>
           <label class="row pick"><input type="checkbox" checked={prefs.trails !== 'off'} onchange={(e) => (prefs.trails = e.currentTarget.checked ? 'tracked' : 'off')} /> Movement paths
             {#if prefs.trails !== 'off'}<select bind:value={prefs.trails} class="sub" aria-label="Whose paths"><option value="tracked">tracked nodes</option><option value="all">every node</option></select>
               <select bind:value={prefs.trailHours} class="sub" aria-label="Path length"><option value={1}>1 h</option><option value={6}>6 h</option><option value={24}>24 h</option><option value={72}>3 d</option><option value={168}>7 d</option><option value={720}>30 d</option></select>{/if}</label>
@@ -1056,17 +1270,18 @@
         {/if}
       {/each}
     </div>
-    <div class="small soft count">{shown.length} {shown.length === 1 ? 'node' : 'nodes'}, {placed.length} with a position{#if app.tak?.units?.length} · {app.tak.units.length} TAK user{app.tak.units.length > 1 ? 's' : ''}{/if}{#if !base} · no map tiles are configured, so only nodes are shown{/if}</div>
+    <div class="small soft count"><span>{shown.length === 1 ? `1 node, ${placed.length} with a position` : `${shown.length} nodes, ${placed.length} with a position`}</span>{#if app.tak?.units?.length} · <span>{app.tak.units.length === 1 ? '1 TAK user' : `${app.tak.units.length} TAK users`}</span>{/if}{#if !base} · <span>no map tiles are configured, so only nodes are shown</span>{/if}</div>
     {#if wpAt}
       <form class="filters small wp" onsubmit={addWaypoint}>
-        <strong>New waypoint</strong> at {wpAt.lat.toFixed(5)}, {wpAt.lon.toFixed(5)}
+        <strong>{`New waypoint at ${wpAt.lat.toFixed(5)}, ${wpAt.lon.toFixed(5)}`}</strong>
         <input bind:value={wpName} placeholder="Name" required maxlength="29" aria-label="Waypoint name" />
         <div class="row"><select bind:value={wpRadio} aria-label="Radio to send it on">{#each wpRadios as r}<option value={r.id}>{r.label}</option>{/each}</select>
           <select bind:value={wpHours} style="width:auto" aria-label="Expires after"><option value={2}>2 h</option><option value={24}>1 day</option><option value={168}>1 week</option><option value={8760}>1 year</option></select></div>
         <div class="row"><button class="primary">Send to channel</button><button type="button" onclick={() => (wpAt = null)}>Cancel</button></div>
-        <div class="soft">It is sent to everyone on {chan && chanChoices.find((c) => c.key === chan) ? chanChoices.find((c) => c.key === chan)!.label : 'the first channel of that radio'}.</div>
+        <div class="soft">{chan && chanChoices.find((c) => c.key === chan) ? `It is sent to everyone on ${chanChoices.find((c) => c.key === chan)!.label}.` : 'It is sent to everyone on the first channel of that radio.'}</div>
       </form>
     {:else if app.me.role !== 'viewer' && wpRadios.length}<div class="filters small soft">Right-click (or long-press) the map to share a waypoint.</div>{/if}
+    {#if shown.length > 1}<div class="row listhead small"><span class="grow"></span><SortPick s={nodeSort} /></div>{/if}
     <div class="nodes">
       {#each shown.slice(0, rows) as n (n.radio_id + '|' + n.node_id)}
         {@const key = trackKey(n.radio_id, n.node_id)}
@@ -1074,7 +1289,7 @@
         <div class="noderow" class:tracked>
           <button class="node grow" onclick={() => (place(n) ? show(n) : (app.nodeBox = { radio: n.radio_id, node: n.node_id }))}>
             <span class="row"><span class="dot" style="background:{nodeColor(n)}"></span><strong class="grow ellipsis">{n.icon ? n.icon + ' ' : ''}<NodeLink radio={n.radio_id} node={n.node_id} /></strong>{#if isTeam(n)}<span class="tag">{nodeGroups().team.name}</span>{/if}{#if isPersonal(n)}<span class="tag mine">{nodeGroups().personal.name}</span>{/if}{#each tagsOf(n).slice(0, 2) as t}<span class="tag other">{t}</span>{/each}</span>
-            <span class="small soft">{ago(n.last_heard)}{#if !place(n)}{' · no position'}{/if}{#if batteryKnown(n.battery)}{' · ' + batteryText(n.battery)}{/if}{#if tracked && trailInfo[key]}{' · '}trail {inUnits(trailInfo[key].km * 1000)}, {trailInfo[key].points} point{trailInfo[key].points === 1 ? '' : 's'}{/if}</span>
+            <span class="small soft">{ago(n.last_heard)}{#if !place(n)} · <span>no position</span>{/if}{#if noKey(n)} · <span title="Private messages to it wait for its key">no key yet</span>{/if}{#if batteryKnown(n.battery)} · <span>{batteryText(n.battery)}</span>{/if}{#if tracked && trailInfo[key]} · <span>{trailInfo[key].points === 1 ? `trail ${inUnits(trailInfo[key].km * 1000)}, 1 point` : `trail ${inUnits(trailInfo[key].km * 1000)}, ${trailInfo[key].points} points`}</span>{/if}</span>
           </button>
           {#if tracked}
             <button class="mini" class:on={prefs.follow === key} onclick={() => (prefs.follow = prefs.follow === key ? '' : key)} disabled={!place(n)} aria-pressed={prefs.follow === key}
@@ -1098,7 +1313,8 @@
   .offline { margin-left: 1.4em; font-size: 0.92em; }
   .radios label { margin: 0.2em 0; color: var(--ink); }
   .nodes { flex: 1; overflow-y: auto; margin-top: 0.5em; border-top: 1px solid var(--line); }
-  aside.nolist .nodes { display: none; } aside.nolist { height: auto; }
+  aside.nolist .nodes, aside.nolist .listhead { display: none; } aside.nolist { height: auto; }
+  .listhead { padding: 0.5em 0.7em 0; }
   .tag { font-size: 0.7em; border: 1px solid var(--accent); color: var(--accent); border-radius: 999px; padding: 0 0.45em; } .tag.mine { border-color: var(--ok); color: var(--ok); } .tag.other { border-color: var(--soft); color: var(--soft); }
   .noderow { display: flex; align-items: center; border-bottom: 1px solid var(--line); } .noderow.tracked { background: color-mix(in srgb, var(--accent) 8%, transparent); }
   .node { display: flex; flex-direction: column; text-align: left; border: 0; border-radius: 0; background: none; padding: 0.45em 0.3em 0.45em 0.7em; }
@@ -1123,6 +1339,10 @@
   :global(.wp-dot) { font-size: 22px; line-height: 1; cursor: pointer; filter: drop-shadow(0 0 2px #fff); }
   .wp { display: flex; flex-direction: column; gap: 0.3em; border-top: 1px solid var(--line); padding-top: 0.5em; }
   :global(.pop-name) { font-weight: 600; }
+  :global(.pop-chans) { margin-top: 0.3em; } :global(.pop-head) { font-weight: 600; margin-top: 0.2em; }
+  :global(.pop-shown) { font-size: 0.85em; padding: 0 0.4em; border-radius: 999px; background: color-mix(in srgb, var(--accent) 18%, transparent); white-space: nowrap; }
+  :global(.pop-actions) { display: flex; gap: 0.3em 0.6em; flex-wrap: wrap; align-items: center; margin-top: 0.4em; }
+  :global(.pop-actions button) { margin-top: 0 !important; } :global(.pop-link) { white-space: nowrap; } :global(.pop-addr) { margin-top: 0.3em; }
   :global(.pop-row) { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; margin-top: 0.35em; } :global(.pop-lbl) { width: 4.2em; color: var(--soft); font-size: 12px; }
   :global(.maplibregl-popup-content .pop-sw) { width: 20px; height: 20px; padding: 0; margin: 0; border-radius: 50%; font-size: 11px; line-height: 1; }
   :global(.maplibregl-popup-content .pop-ic) { padding: 0 3px; margin: 0; font-size: 15px; border-color: transparent; background: none; }
@@ -1135,6 +1355,7 @@
   :global(.node-dot.ico) { width: auto; height: auto; border: 0; box-shadow: none; font-size: 22px; line-height: 1; filter: drop-shadow(0 0 2px #fff) drop-shadow(0 0 1px #000); }
   :global(.node-dot.pic.home) { outline: 2px solid #111; outline-offset: 1px; }
   :global(.node-dot.ico) { border-radius: 0; outline: none; }
+  .placing button { color: var(--ink); }
   .placing { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 4; background: var(--accent); color: #fff; padding: 0.5em 0.9em; border-radius: 8px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4); display: flex; gap: 0.8em; align-items: center; }
   .ctxmenu { position: absolute; z-index: 6; width: 220px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 0.35em; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35); display: flex; flex-direction: column; gap: 0.1em; }
   .ctxmenu > button { text-align: left; border-color: transparent; background: none; padding: 0.3em 0.6em; } .ctxmenu > button:hover { background: var(--bg); } .ctxmenu .soft { padding: 0.2em 0.6em; } .ctxmenu .sw { padding: 0.2em 0.6em; gap: 0.3em; }

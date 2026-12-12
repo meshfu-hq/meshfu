@@ -4,7 +4,7 @@
   import { onDestroy } from 'svelte'
   import { app, say, nodeName, nodeColor, radioLabel, taps, openConv, setChip } from '../lib/state.svelte'
   import { api } from '../lib/api'
-  import { look, themeVars, prefs, zone } from '../lib/prefs.svelte'
+  import { look, themeVars, prefs, zone, trackKey } from '../lib/prefs.svelte'
   import { frameDoc, MAY } from '../lib/plugins'
   import { lang } from '../lib/i18n.svelte'
   import OptionsForm from './OptionsForm.svelte'
@@ -34,6 +34,7 @@
     radio: n.radio_id, id: n.node_id, name: nodeName(n.radio_id, n.node_id), short: n.short_name || '', mine: !!n.owned || app.my[n.radio_id]?.id === n.node_id,
     lat: n.pin_lat ?? n.lat ?? null, lon: n.pin_lon ?? n.lon ?? null, alt: n.alt ?? null, exact: n.pin_lat != null || n.precision == null || n.precision >= 32,
     heard: n.last_heard || null, snr: n.snr ?? null, rssi: n.rssi ?? null, hops: n.hops ?? null, battery: n.battery ?? null, color: nodeColor(n),
+    starred: prefs.tracked.includes(trackKey(n.radio_id, n.node_id)),        // the ★ of the map's node list (tracked)
   })
   const hereOut = () => { const f = app.location?.fix; return f ? { lat: f.lat, lon: f.lon, alt: f.alt ?? null, source: f.source, t: f.t ?? null, speed: f.speed ?? null, course: f.track ?? f.course ?? null } : null }
   const KIND_NEED: Record<string, string> = { node: 'nodes', location: 'location', message: 'messages', packet: 'packets' }

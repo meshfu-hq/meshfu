@@ -122,8 +122,81 @@
     <div class="plain"><p>Needs and offers (&ldquo;need generator fuel&rdquo;, &ldquo;have water filters&rdquo;), sorted by distance, sent in short form over the mesh and matched with the people nearby.</p></div>
     <h3 class="sub">4. Coverage planner</h3>
     <div class="plain"><p>Predicts from the terrain what a repeater would cover at a spot you pick, and compares that with what nodes actually report, so weak spots and good repeater sites show on the map.</p></div>
+    <h3 class="sub">6. Teams and incidents</h3>
+    <div class="cols">
+      <div><h3>Team status board</h3><p>People and vehicles marked available, deployed or out of service, with their position and last check-in, on one board and on the map. <em>Contacts and the map.</em></p></div>
+      <div><h3>ICS forms</h3><p>The ICS-205 radio plan made from MeshFu's own radios and channels; ICS-213 messages filled in, sent in short form and printed; and the ICS-214 activity log kept by itself. <em>Plan and print, with Short forms.</em></p></div>
+      <div><h3>Triage tags</h3><p>START triage colors and patient tracking over the mesh for a mass-casualty incident: who, which color, where, and where they were taken. <em>Incidents.</em></p></div>
+    </div>
+    <h3 class="sub">7. Maps and radio planning</h3>
+    <div class="cols">
+      <div><h3>Offline maps in one press</h3><p>A region's whole base map downloaded once and kept, instead of tiles cached only as they are viewed. <em>Map layers.</em></p></div>
+      <div><h3>Link planner</h3><p>The terrain between two spots, the radio path's clearance, and whether a link will work, for placing repeaters and RadioHeads. <em>Coverage plugin.</em></p></div>
+      <div><h3>Power forecast</h3><p>Each solar node's battery from its telemetry and the solar forecast, with a warning for repeaters likely to go dark tonight. <em>Telemetry, with Weather.</em></p></div>
+    </div>
+    <h3 class="sub">8. Voice and running a station</h3>
+    <div class="cols">
+      <div><h3>One voice across networks</h3><p>Meshtastic push-to-talk, Loom's voice rooms and an analog radio (through text to speech and a radio interface) joined as text bridges join channels today. <em>Bridges.</em></p></div>
+      <div><h3>Station identification</h3><p>The call sign sent when the rules require it, and an amateur log of what each licensed radio transmitted. <em>MeshFu core.</em></p></div>
+      <div><h3>Scheduled backups</h3><p>Backups to a USB disk or another MeshFu server on a schedule, with a restore test so a backup is known to work. <em>MeshFu core.</em></p></div>
+    </div>
     <h3 class="sub">5. Airtime advisor</h3>
     <div class="plain"><p>Shows which nodes, features and settings use up the channel, and flags a node that is hurting the network: sending too often, on the wrong region or preset, or rebroadcasting too much. It works with the coverage planner: the planner shows where coverage is missing, the advisor shows where airtime is wasted, and together they suggest the fix, such as a better repeater site, a different preset or a quieter node. If you switch it on, MeshFu can send a node's owner a short, polite direct message saying what is wrong and how to fix it, at most once a day per node.</p></div>
+  </div>
+</section>
+
+<section id="everyone">
+  <div class="wrap">
+    <div class="kicker">For families, neighbors and teams</div>
+    <h2>MeshFu for everyone, without the radio words</h2>
+    <p class="lede">Many people hear &ldquo;radio&rdquo; and stop listening. MeshFu should be usable by someone who never thinks about radios at all: a parent, a grandparent, a neighbor, a child. One person who likes the technical side sets it up once; everyone else sees messages, people and places.</p>
+    <div class="cols">
+      <div><h3>Simple view</h3><p>A view with four big buttons: Messages, Where is everyone, I'm OK or I need help, and Find. No channel numbers, signal figures, presets or settings; groups have names like &ldquo;Family&rdquo; or &ldquo;Our street&rdquo;. An administrator chooses which people get it, and anyone can switch to the full view if allowed. The same view in the phone app.</p></div>
+      <div><h3>Find each other</h3><p>An arrow and a distance to a family member, a meeting point or home, using the phone's compass and position, with no internet. It vibrates as you get closer, and gives walking directions from the offline route planner when there is a path to follow.</p></div>
+      <div><h3>Family plan</h3><p>Who is in the household, where to meet (near home, in the neighborhood, out of the area), whom to call, what each person takes, and private notes such as medicines. Kept in MeshFu, shown in the simple view, and printed as a fridge sheet and wallet cards. <em>Contacts and Plan and print.</em></p></div>
+      <div><h3>Setup without radio knowledge</h3><p>Joining is scanning a card: the household's private group, its key and the app's settings come with it, and a radio set up by MeshFu needs only to be switched on. The setup person makes the cards; nobody else sees a radio setting. <em>Join cards, Pocket and RadioHead.</em></p></div>
+      <div><h3>I'm OK, with one press</h3><p>A single button tells the household or the street that you are OK, need help, or need to be picked up, with your position. The check-in timers, the &ldquo;Are you OK?&rdquo; sweep and the duress code from People and safety, behind plain buttons.</p></div>
+      <div><h3>Our street</h3><p>For a block or a neighborhood: who has opted in, what each household can offer (a nurse, a generator, water) and what it might need (oxygen, help moving), and after an event a street map of who is OK, who needs help and who has not answered yet, for the neighbor checking on everyone. <em>Mutual aid board and contacts.</em></p></div>
+      <div><h3>Kids and grandparents</h3><p>A locked-down screen on a phone or a MeshFu Pocket with three buttons: I'm OK, come and get me, and where am I. Family members see them on the map.</p></div>
+      <div><h3>Help in plain words</h3><p>Short guides with pictures (&ldquo;What is a mesh radio?&rdquo;, &ldquo;What to do when the power is out&rdquo;) inside MeshFu and printable, and an explanation behind every technical word that remains.</p></div>
+      <div><h3>Practice</h3><p>A monthly reminder to send a test message and check in, so the system is familiar before it is needed, with drill messages marked so nobody takes them for real.</p></div>
+    </div>
+    <h3 class="sub">Everyday use</h3>
+    <div class="cols">
+      <div><h3>Trip plan</h3><p>&ldquo;Going up the mountain, back by six.&rdquo; If you have not checked in by then, the people you chose are told, with your last position.</p></div>
+      <div><h3>Weekend groups</h3><p>A group for a trip or an event, joined with a QR code, with a meeting point and time everyone sees, that ends by itself afterwards.</p></div>
+      <div><h3>Where are my friends</h3><p>Friends on the map and the Find arrow to any of them, at a festival, on a ski hill or in a crowd.</p></div>
+      <div><h3>&ldquo;Who can hear me?&rdquo;</h3><p>One press: which friends' radios received your test message and how far it went.</p></div>
+      <div><h3>Low battery nudges</h3><p>&ldquo;Your radio is at 15%&rdquo;, &ldquo;Sam's radio is nearly flat&rdquo;, before it matters.</p></div>
+      <div><h3>Rain and sunset warnings</h3><p>&ldquo;Rain here in about 30 minutes&rdquo;, &ldquo;Sunset in an hour, and you are two hours from the car&rdquo;, worked out from where you are.</p></div>
+      <div><h3>Cabin and vehicle watch</h3><p>Ready-made alerts for a freezer warming up, a water tank running low, a battery going flat or a generator stopping, from cheap sensors.</p></div>
+      <div><h3>Back to the car</h3><p>&ldquo;Mark my car&rdquo; (or the tent), your trail while you walk, and the Find arrow back to it.</p></div>
+      <div><h3>My mesh</h3><p>The fun side: your furthest message, the friend you hear most, the busiest day, as a card you can share.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="events">
+  <div class="wrap">
+    <div class="kicker">Events</div>
+    <h2>Event Organization: festivals, races, fairs and camps</h2>
+    <p class="lede">One plugin for the people who run an event: the staff, the jobs to be done, and the venue map that staff and visitors use. It works on the mesh where phones do not, and on the event's network or the internet where they do.</p>
+    <div class="cols">
+      <div><h3>Staff and shifts</h3><p>Who is working, in which role and area, and when. Staff say when they are available; the schedule is built from that, with gaps and double bookings shown, and everyone sees their own shifts on their phone or radio.</p></div>
+      <div><h3>Tasks and delegation</h3><p>Jobs given to a person, a team or whoever is nearest, with a time, a place on the venue map and a repeat (every two hours, every evening). Marked started and done from a phone or a radio, with an alert when one is overdue.</p></div>
+      <div><h3>Ready-made tasks</h3><p>A starting list to pick from and change: empty the refuse containers, clean and restock the restrooms, refill the water stations, check the first aid kits, sweep an area, a safety walk, check the lost and found. Plus any task the organizers write themselves, saved for the next event.</p></div>
+      <div><h3>Venue map</h3><p>Places marked with clear symbols: restrooms (and accessible ones), refuse and recycling, water, first aid, information, lost and found and the meeting point for lost children, a breastfeeding and baby care space, quiet rooms, food, charging, stages, exits, assembly points and accessible parking. Each can carry notes, hours and the staff responsible.</p></div>
+      <div><h3>A friendly map from real ones</h3><p>A clean, simple map drawn from OpenStreetMap or satellite imagery of the grounds, with the venue's places on top, in the event's colors. Exported as a picture or a PDF and printed as posters, handouts or a map on the back of a ticket. <em>Built on Plan and print's map sheets.</em></p></div>
+      <div><h3>One map, two audiences</h3><p>Staff see everything: tasks, staff positions, incidents, back-of-house areas. Visitors see the public map, on a page with no account behind a QR code on the posters, and it keeps working on the event's own network. <em>The Public page plugin.</em></p></div>
+      <div><h3>Help and lost children</h3><p>A help button for visitors and staff that reaches the organizers as an incident with a place, and a lost-child report that every steward's radio receives at once. <em>MeshFu's incidents.</em></p></div>
+      <div><h3>Schedule and notices</h3><p>The programme (stages, times, changes) and short notices to everyone or to one team, on the public page and over the mesh. <em>Bulletin board.</em></p></div>
+      <div><h3>Phones, radios and Pockets together</h3><p>Staff use whatever they carry: the phone app, a radio, or a MeshFu Pocket, cheap enough to hand out with a lanyard. Tasks and shifts fit a phone screen, and also work as short texts on a Pocket or radio (&ldquo;DONE 12&rdquo;, &ldquo;MY TASKS&rdquo;).</p></div>
+      <div><h3>Texting by role</h3><p>Conversations that feel like SMS, with channels made from roles: all stewards, first aid, bar staff, security, the control room. A person's role decides which channels their radio, Pocket or phone gets, and a change of role changes them.</p></div>
+      <div><h3>Event groups that end</h3><p>The event's people, channels, keys and map live in one group that ends when the event does: radios and Pockets are cleared, and the organizers keep a saved copy to start the next event from. The same idea as weekend groups and expeditions.</p></div>
+      <div><h3>From a spreadsheet</h3><p>Staff, shifts, tasks and venue places imported from a CSV file, with a template to fill in, and exported the same way.</p></div>
+      <div><h3>Races and rides</h3><p>Marathons, bike rides and walks as radio groups support them: bib numbers, aid stations, support vehicles, and a log of who dropped out where and how they got back.</p></div>
+      <div><h3>Event radio</h3><p>A short-range FM station for the car park and the queues, with the schedule, directions and notices, run by the Radio station plugin.</p></div>
+    </div>
   </div>
 </section>
 
@@ -132,8 +205,102 @@
     <div class="kicker">Phones and home</div>
     <h2>Android and Home Assistant</h2>
     <div class="cols">
-      <div><h3>MeshFu for Android</h3><p>An app that connects to your MeshFu server: notifications for messages and alerts (check-in reminders, duress, &ldquo;Are you OK?&rdquo;), the inbox, map and contacts, and the phone's position shared with MeshFu if you allow it. It is also the phone side of the contact manager: contacts shared by Bluetooth, and the phone's own SMS usable as the SMS gateway when the server has no cellular modem. Every part is off until switched on. Published as an APK on GitHub, and on F-Droid if it is accepted there.</p></div>
-      <div><h3>Home Assistant plugin</h3><p>Both ways, off at first. Mesh to Home Assistant: nodes, their battery, telemetry and positions as entities, and messages, alerts and check-ins as events that start automations. Home Assistant to the mesh: send a message to a contact or channel from an automation (a sensor alarm, a power cut, a generator start), and let allowed contacts ask for a status or run a chosen action by message. MeshFu's Data feed plugin already passes messages and readings to Home Assistant through MQTT; this makes it a proper integration.</p></div>
+      <div><h3>MeshFu for Android</h3><p>An app that connects to your MeshFu server: notifications for messages and alerts (check-in reminders, duress, &ldquo;Are you OK?&rdquo;), the inbox, map and contacts, and the phone's position shared with MeshFu if you allow it. It is also the phone side of the contact manager: contacts shared by Bluetooth, and the phone's own SMS usable as the SMS gateway when the server has no cellular modem. Every part is off until switched on. Published as an APK on GitHub, and on F-Droid if it is accepted there. The app is MeshFu's own phone view, so the two never drift apart.</p></div>
+      <div><h3>Two ways to use the app</h3><p>With a MeshFu server, the app is a remote control for it: the server holds the radios, the messages and the maps, and the phone shows and works them. On its own, with no server, the app runs radios itself over Bluetooth: pair a radio with the phone and the app is the whole of MeshFu for that radio, in a pocket. The same screens either way, and a phone can do both: its own radio when out, the base station when in reach.</p></div>
+      <div><h3>Your base station from anywhere</h3><p>The app runs your MeshFu base station wherever the phone is: on the home network, and away over NetBird, Tailscale, a dynamic DNS name or any other way the server can be reached. Each server keeps a list of its addresses, tried nearest first, so the phone switches by itself when you leave home. The server's certificate is checked against the one seen when the phone was paired, so a server with its own certificate is safe to reach from outside. Alerts reach the phone while away through UnifiedPush or ntfy, without Google. What the phone may do is set by the account it signs in with, the same as on the page.</p></div>
+      <div><h3>Find them through the camera</h3><p>People and places nearby shown over the camera's view, with their distance, in the phone app.</p></div>
+      <div><h3>Home Assistant plugin</h3><p>Both ways, off at first. Mesh to Home Assistant: nodes, their battery, telemetry and positions as entities, and messages, alerts and check-ins as events that start automations. Home Assistant to the mesh: send a message to a contact or channel from an automation (a sensor alarm, a power cut, a generator start), and let allowed contacts ask for a status or run a chosen action by message. MeshFu's Data feed plugin already passes messages and readings to Home Assistant through MQTT; this makes it a proper integration. Whatever Home Assistant tracks (phones, cars, Tile tags, anything it has an integration for) can appear on MeshFu's map.</p></div>
+      <div><h3>Google and phone contacts</h3><p>Contacts kept in step with a Google account (Gmail's contacts) and with the Android phone's own contact list, both ways if wanted: a person's phone number and email in MeshFu and their radio identities on the phone. Off until switched on, per account, choosing which contacts are shared. vCard and CSV import and export come first.</p></div>
+      <div><h3>Trackers on the map</h3><p>Tags and trackers people already carry, shown with the nodes, each with when and where it was last seen. Tile through the owner's Tile account, as Home Assistant's Tile integration does; any tracker Home Assistant knows through the plugin above; Meshtastic trackers already appear. Apple AirTags, Google's Find Hub and Samsung's SmartTags have no public way in, only unofficial tools that need the owner's account: to be investigated before anything is promised. Also local: a tag heard by MeshFu's server, a RadioHead or a phone nearby, shown as &ldquo;near&rdquo; that radio, which works with no internet.</p></div>
+      <div><h3>Tracking in the phone app</h3><p>Off until switched on, and visible to the person while on: the phone's position shared with chosen people, continuously or only when asked, with care for the battery, and passed over the mesh through a paired radio when there is no phone service. The app also warns when an unknown tracker seems to be moving with you, as stalking protection.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="aprs">
+  <div class="wrap">
+    <div class="kicker">APRS</div>
+    <h2>A full APRS station, in the plugins MeshFu already has</h2>
+    <p class="lede">Today MeshFu reads APRS from the internet service and from a radio modem, and sends direct messages. Next it does what a dedicated APRS program does, with no new plugin: each part goes into the APRS radio plugin or into a part of MeshFu that already exists. Everything that transmits is off until switched on, and only with a call sign whose licence you hold.</p>
+    <div class="cols">
+      <div><h3>Messages that arrive</h3><p>A message not acknowledged is sent again, at growing intervals, until it is or until it times out, and the chat shows which. Retries stop when the message is deleted. <em>APRS radio plugin.</em></p></div>
+      <div><h3>Position beacons</h3><p>This server's position sent at a fixed interval or by smart beaconing (more often when moving and turning), in the standard, compressed or Mic-E form, from MeshFu's own location. <em>APRS radio plugin, off until switched on.</em></p></div>
+      <div><h3>More ways to connect</h3><p>Radio modems on a serial port or by Bluetooth as well as over the network: KISS, the TNC2 text mode of radios with a built-in modem (Kenwood D74, D75 and D710, Byonics TinyTrak4), and LoRa APRS with its longer station IDs. Yaesu radios' modems are receive only. Several at once, as MeshFu already allows for any radio. <em>APRS radio plugin.</em></p></div>
+      <div><h3>Emergency status</h3><p>A station sending the Mic-E &ldquo;Emergency&rdquo; status raises a MeshFu incident with its alarm and position, like an emergency report on the mesh. <em>MeshFu's incidents.</em></p></div>
+      <div><h3>Groups</h3><p>APRS groups run by the ANSRVR service shown as channels: join and leave with a press instead of typed commands, and the group's messages in one conversation. <em>APRS radio plugin.</em></p></div>
+      <div><h3>Bulletins</h3><p>APRS bulletins (to QST, CQ, ALL, BLN and the weather service) on their own board, a repeated bulletin updated in place, and old ones removed after two days. <em>Bulletin board plugin.</em></p></div>
+      <div><h3>Objects from MeshFu's map</h3><p>A waypoint, a drawing's point or an incident sent as an APRS object, beaconed while it matters and moved or withdrawn from the map, so APRS users see what MeshFu users see. <em>APRS radio plugin.</em></p></div>
+      <div><h3>Internet gateway (iGate)</h3><p>What the radio hears passed to the internet service, and messages from the internet passed onto the air only for stations heard recently on the air, with duplicate and loop checks and a limit on how often. <em>APRS radio plugin, off until switched on.</em></p></div>
+      <div><h3>Weather stations</h3><p>APRS weather reports read (wind, temperature, rain, pressure), shown on the station and kept as history charts; and this server's own weather sensors, through rtl_433, sent as an APRS weather station. <em>APRS radio plugin and the Telemetry plugin.</em></p></div>
+      <div><h3>Which device it is</h3><p>The make and model a station uses, from the identifiers APRS software and radios put in every packet, shown in the station's details. <em>APRS radio plugin.</em></p></div>
+      <div><h3>Filters you keep</h3><p>Filters by call sign, path, symbol or comment, saved by name and used on the map and the node lists, for every network, not only APRS. A block list for messages, too. <em>MeshFu's map and inbox.</em></p></div>
+      <div><h3>The ISS overhead</h3><p>When the space station passes, and an alert when it relays your own packet. <em>With the satellite passes below.</em></p></div>
+      <div><h3>An APRS server for other apps</h3><p>Phones and laptops running APRSdroid, Xastir, YAAC or APRSIS32 connect to MeshFu over Wi-Fi as if it were the internet APRS service, and see and send through its radio with no internet. Its radio modem is shared the same way, as KISS over the network. <em>APRS radio plugin.</em></p></div>
+      <div><h3>Digipeater</h3><p>A fill-in digipeater that repeats nearby stations' packets, with the usual aliases (WIDE1-1 and state or regional ones), duplicate checks, and its call sign added to the path. <em>APRS radio plugin, off until switched on.</em></p></div>
+      <div><h3>Telemetry</h3><p>APRS telemetry read with its names, units and scaling into charts and alarms, and this server's own readings (battery, solar, temperature) sent the same way. <em>APRS radio plugin and the Telemetry plugin.</em></p></div>
+      <div><h3>Questions answered</h3><p>The standard questions other stations send (who is here, which gateways, the weather, a ping) answered, and an away reply to direct messages when no one is at the station. <em>APRS radio plugin.</em></p></div>
+      <div><h3>Position privacy</h3><p>This server's position sent rounded to about a mile or more, and speed and course left out, when the exact spot should not be public. <em>APRS radio plugin.</em></p></div>
+      <div><h3>A beacon when the guess goes wrong</h3><p>Another beaconing choice: a beacon when the position other maps would estimate from the last one has drifted more than a set distance, so a steady drive sends few and a turn sends one at once. <em>APRS radio plugin.</em></p></div>
+      <div><h3>Areas and search markers</h3><p>Circles, lines and boxes sent as APRS area objects, and ready-made search and rescue markers: last known point, the starting point with probability rings, command post, staging and helicopter landing. <em>APRS radio plugin, with Teams and incidents.</em></p></div>
+      <div><h3>Weather warnings from the air</h3><p>Weather service warnings heard on APRS drawn as shaded areas, from county and zone outlines kept on the server, so they appear with no internet. <em>APRS radio plugin.</em></p></div>
+      <div><h3>How a packet got here</h3><p>The digipeaters a packet passed through drawn on the map, whether a station was heard directly, and counts for each digipeater. <em>APRS radio plugin.</em></p></div>
+      <div><h3>Channel load and range circles</h3><p>How busy the APRS channel is and how far out it fills up, and range circles from the power and antenna figures stations send. <em>With the airtime advisor.</em></p></div>
+      <div><h3>Where a station probably is now</h3><p>A moving node drawn, faded, where its last speed and heading put it now, with its last report marked. For every network. <em>MeshFu's map.</em></p></div>
+      <div><h3>Record and replay</h3><p>Everything heard kept and played back on the map at any speed, for training and after an incident. For every network. <em>MeshFu core.</em></p></div>
+      <div><h3>Call sign lookup, offline</h3><p>The FCC's amateur and GMRS licence lists as a data pack: the name, town and licence class for a call sign, with no internet. <em>MeshFu's contacts.</em></p></div>
+      <div><h3>Spoken alerts</h3><p>A new message, someone coming near or an emergency said aloud in the device's own voice, for a station left running. For every network. <em>MeshFu core.</em></p></div>
+      <div><h3>Drills</h3><p>A pretend station that moves along a route, marked as a drill, for exercises. <em>With practice, in MeshFu for everyone.</em></p></div>
+      <div><h3>AREDN nodes</h3><p>Nodes of the AREDN amateur data network on the map, read from the local AREDN network. <em>MeshFu's map.</em></p></div>
+    </div>
+  </div>
+</section>
+
+<section id="lorawan">
+  <div class="wrap">
+    <div class="kicker">LoRaWAN</div>
+    <h2>LoRaWAN in every role, in one plugin</h2>
+    <p class="lede">LoRaWAN is the long-range network that trackers, sensors and buttons use: devices send to gateways, and gateways pass their messages to a network server. MeshFu can take part at every point, from reading another network's devices to running the whole network itself with no internet. Each part is off until switched on. LoRaWAN and Meshtastic share the 915 MHz band but use different channels, so they run side by side.</p>
+    <div class="cols">
+      <div><h3>Devices from a network server</h3><p>Trackers, sensors and buttons from The Things Network, ChirpStack, Helium or a similar service, read over MQTT and shown as nodes with their position, battery and readings in the telemetry charts. Messages and commands sent back to them; since most devices listen only just after they report, the page says when a message is waiting for the next report.</p></div>
+      <div><h3>Gateways on the map</h3><p>The gateways that heard each message, with the signal at each, so you can see what reaches where.</p></div>
+      <div><h3>Your own network</h3><p>A private LoRaWAN network server beside MeshFu, working with no internet. Devices added by scanning the QR code on them, and their readings decoded from a public library of device decoders.</p></div>
+      <div><h3>MeshFu as the gateway</h3><p>A LoRaWAN gateway board plugged into the MeshFu server, serving your own network and, if you choose, The Things Network as well, adding to community coverage. Single-channel gateways are not offered: they break the standard and disturb other users.</p></div>
+      <div><h3>MeshFu as a device</h3><p>A small LoRaWAN modem on USB lets an off-grid MeshFu send check-ins and alarms through any public gateway in range, on to email or text messages, when the mesh has no way to the internet. Messages are tiny, and public networks limit how often they may be sent, so it is for short alerts.</p></div>
+      <div><h3>Bridged to the mesh</h3><p>A LoRaWAN panic button raises a MeshFu incident and an alert on the mesh; a message from the mesh switches a LoRaWAN relay or siren. Rules decide which device does what.</p></div>
+      <div><h3>Coverage mapping</h3><p>A LoRaWAN tracker carried around maps where your gateways reach, with the wardrive and the coverage planner.</p></div>
+      <div><h3>The MeshStick as a LoRaWAN device</h3><p>A fourth mode for the MeshStick, beside Meshtastic, MeshCore and Reticulum, so the same stick can send over LoRaWAN.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="station">
+  <div class="wrap">
+    <div class="kicker">Broadcasting</div>
+    <h2>Radio station: a stream, an AM or FM transmitter, or both, run from one place</h2>
+    <p class="lede">One plugin for a community, event or emergency station. It runs the programme (live shows, music, podcasts, relays of other stations) and sends it to listeners on the local network, to the internet and to an AM or FM transmitter, with the station's identification on time. MeshFu feeds the transmitter's audio input; it does not make radio signals itself, so the transmitter and its licence, or its unlicensed power limit, stay as they are. Built on Icecast and Liquidsoap, run beside MeshFu as their own programs.</p>
+    <div class="cols">
+      <div><h3>Live from a browser</h3><p>Go on air from any phone or laptop, with its microphone or a tab's sound, with nothing to install.</p></div>
+      <div><h3>Live from DJ software</h3><p>An address and password for BUTT, Mixxx, VirtualDJ, Audio Hijack and the like. Each presenter's login works only in their time slot, and the station takes over again when they finish or drop.</p></div>
+      <div><h3>Relays and podcasts</h3><p>Another station's stream relayed on a schedule, with its permission, and podcasts followed by their feeds, with new episodes downloaded ahead so they play with no internet. Music services such as Spotify cannot be relayed: their sound is locked and their terms forbid it.</p></div>
+      <div><h3>Receivers on the air</h3><p>NOAA Weather Radio from an SDR receiver, the Mumble channel or push-to-talk voice from the mesh, put on the air only while there is a signal.</p></div>
+      <div><h3>Schedule</h3><p>A calendar of shows with repeats and one-off changes, and music, relays and podcasts between them.</p></div>
+      <div><h3>Never silent</h3><p>Automatic music between shows: a weighted rotation, no artist or song repeated too soon, and a fallback recording when nothing else is ready.</p></div>
+      <div><h3>Station ID on time</h3><p>The legal identification for licensed stations (call letters and the community of licence) at sign-on, at sign-off and as near the top of each hour as a break allows, with the log showing each one aired. Jingles and station IDs for any station every so many songs or minutes, kept out of &ldquo;now playing&rdquo;.</p></div>
+      <div><h3>Voice tracking</h3><p>The talk between songs recorded ahead of time, so a show can run with no one in the studio.</p></div>
+      <div><h3>Even sound</h3><p>Crossfades, silence trimmed from the start and end of tracks, and the same loudness from track to track, before the transmitter's own limiter.</p></div>
+      <div><h3>Dead air</h3><p>Silence on the air switches to the fallback at once, and the people responsible hear about it on the mesh.</p></div>
+      <div><h3>Buttons for sounds</h3><p>A wall of buttons for jingles, beds and announcements, played at a press.</p></div>
+      <div><h3>Recording and catch-up</h3><p>Everything that goes out recorded for the station's records, and each live show offered afterwards as a podcast feed.</p></div>
+      <div><h3>Off-air check</h3><p>An SDR receiver tuned to the station confirms it is on the air and sounds right, and raises an alarm if it is not.</p></div>
+      <div><h3>Transmitter readings</h3><p>Power, reflected power and temperature from transmitters with a network connection, charted, with alarms.</p></div>
+      <div><h3>RDS</h3><p>The station's name and what is playing shown on car radios, through the station's RDS encoder.</p></div>
+      <div><h3>Emergency break-in</h3><p>A MeshFu alert, an incident, a NOAA weather alert or an administrator's &ldquo;Go live now&rdquo; interrupts the programme with a tone and a spoken message, repeated until cleared. Licensed stations keep their certified Emergency Alert System equipment; MeshFu shows its alerts and keeps its log.</p></div>
+      <div><h3>Spoken bulletins</h3><p>The time, the weather from MeshFu's weather data and the Bulletin board's notices read aloud at set times by a voice engine on the server.</p></div>
+      <div><h3>Run from the mesh</h3><p>An allowed node's message starts a show, plays an announcement or stops the stream, and the start of a show is posted to a mesh channel.</p></div>
+      <div><h3>The station log</h3><p>IDs, alerts and tests, transmitter readings and time off the air in one log, exported for the station's records.</p></div>
+      <div><h3>For listeners</h3><p>A player page on the local Wi-Fi with no internet: what is playing, recent songs and the schedule, a player for other sites, song requests with limits, and two streams, one for music and one at a low rate for talk over weak links.</p></div>
+      <div><h3>Listeners and licences</h3><p>Listener counts and history, and the play log that music licence reports need. Music played to listeners needs performance licences; MeshFu keeps the records but cannot grant them.</p></div>
+      <div><h3>Kinds of station</h3><p>Stream only; very low power AM or FM with no licence and a short range, such as an event's car park; licensed low-power and full-power AM and FM; and the AM information stations licensed to towns and agencies. Amateur and GMRS rules do not allow broadcasting or music, so it never uses those radios. A station already on AzuraCast can connect instead, showing what is playing on MeshFu's pages.</p></div>
     </div>
   </div>
 </section>
@@ -148,6 +315,7 @@
       <div><h3>Theme manager</h3><p>One place for every theme: the built-in ones, your own and those others made. Preview, duplicate, rename, edit, delete, and choose which one is in use. Import a theme from a file or a link, and export one to share or keep (a small JSON file, also part of the instance export). An administrator can offer themes to everyone and set the one new accounts start with.</p></div>
       <div><h3>A theme repository</h3><p>A public repository of its own (meshfu-themes) where anyone can add a theme with a pull request. Each theme is checked automatically before it is accepted: the file is valid, text is readable against its background, and it works in the Night and high-contrast cases it claims to. The theme manager browses it, shows previews, installs a theme with one press and offers updates. Themes already fetched stay available with no internet.</p></div>
       <div><h3>Following the system</h3><p>Besides light and dark, the system's accent color, its high-contrast and forced-colors modes (as on Windows), reduced motion, and its text size.</p></div>
+      <div><h3>Keyboard and screen reader</h3><p>Everything usable from the keyboard alone, with shortcuts listed, and every control named for screen readers; checked with real screen readers, not only tools.</p></div>
       <div><h3>Night by the clock</h3><p>The Night theme at dusk and back at dawn, worked out from the server's position.</p></div>
       <div><h3>The map along with it</h3><p>Map styles and overlays that follow the theme, including a dark and a red night map.</p></div>
       <div><h3>Android</h3><p>The app follows the phone's theme, including Android's own colors taken from the wallpaper.</p></div>
@@ -196,6 +364,56 @@
   </div>
 </section>
 
+<section id="sync">
+  <div class="wrap">
+    <div class="kicker">Sync and MeshCore</div>
+    <h2>Messages kept in step, and MeshCore's own tools</h2>
+    <p class="lede">One MeshFu server already serves every phone and computer that opens it. These keep two servers, or a laptop's copy, in step, and fill in what MeshCore's own apps do that MeshFu does not yet.</p>
+    <div class="cols">
+      <div><h3>Sync through a shared folder</h3><p>Messages, read marks and deletions kept in step between MeshFu servers through any folder that Syncthing, Nextcloud or a similar tool keeps in step. Each server writes only its own encrypted, append-only file and reads the others', matching messages by their content, so the sync tool never sees a conflict and nothing is doubled. MeshFu itself contacts no cloud service. The key comes from a code shown as a QR, held only by the servers that share it. For every network.</p></div>
+      <div><h3>Path with signal at each hop</h3><p>A MeshCore path traced with the signal at each hop, drawn on the map in colors from strong to weak.</p></div>
+      <div><h3>Round-trip time</h3><p>How long each delivered message took to be acknowledged, and a mark when an acknowledgement comes late. For every network that acknowledges.</p></div>
+      <div><h3>Fit the message</h3><p>When a message is too long for the radio, an offer to turn accented letters into plain ones, which takes fewer bytes. For every network.</p></div>
+      <div><h3>Compressed messages</h3><p>MeshCore messages sent compressed by other apps shown as plain text.</p></div>
+      <div><h3>Repeaters known ahead</h3><p>MeshCore's public list of nodes, kept to your radio settings and to nodes seen recently, loaded as a data pack so repeaters show on the map before they are heard.</p></div>
+      <div><h3>Who may use a repeater</h3><p>A repeater's or room's lists of administrators, read-write and read-only users, and guest access, edited in a form. MeshFu already logs in to repeaters and runs their commands.</p></div>
+      <div><h3>Retry, then flood</h3><p>A direct message that fails on its known route tried again a set number of times and then flooded, with the counts set for each contact.</p></div>
+      <div><h3>More radio settings</h3><p>A companion radio's Wi-Fi and its portable repeat mode, set from the settings page where the firmware supports them.</p></div>
+      <div><h3>Packet log for other tools</h3><p>The packet log exported in the format of MeshCore's official app.</p></div>
+      <div><h3>Daily radio backups</h3><p>Each radio's settings, contacts and channels saved every day and kept for a week. Identity keys only when asked for.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="ham">
+  <div class="wrap">
+    <div class="kicker">Amateur radio</div>
+    <h2>A complete amateur station: radio control, a logbook and contests</h2>
+    <p class="lede">The modes come from the programs below, each run as its own program. Two plugins tie the station together: Radio control and Logbook. Everything that transmits needs a licensed operator signed in.</p>
+    <div class="cols">
+      <div><h3>One radio, many programs</h3><p>MeshFu holds the radio's control connection and shares it: WSJT-X, Fldigi, the logbook and the page use it at once, through the interfaces those programs already speak (Hamlib's and flrig's), with a clear sign of who is transmitting. <em>Radio control.</em></p></div>
+      <div><h3>A control panel in the browser</h3><p>Frequency, mode, filters, split, RIT and XIT, power, meters with SWR, repeater offset and tones, and memories, for hundreds of radios. <em>Radio control.</em></p></div>
+      <div><h3>Remote operation</h3><p>Listen and talk through the station's radio from a browser anywhere on the network, with the radio's own waterfall where it sends one. Only operators allowed to may transmit. <em>Radio control.</em></p></div>
+      <div><h3>Software-defined radios</h3><p>FlexRadio and other radios that speak TCI, with several panadapters. <em>Radio control.</em></p></div>
+      <div><h3>Rotators</h3><p>The antenna turned toward a station or grid square picked on the map. <em>Radio control.</em></p></div>
+      <div><h3>One log for every network</h3><p>Contacts made by FT8, JS8, CW, voice, APRS and the mesh logged by themselves or with a key, in ADIF, with mode and submode kept apart. <em>Logbook.</em></p></div>
+      <div><h3>Clubs and several operators</h3><p>Everyone signs in as themselves, the log shows who operated, and several positions log at once from any browser, with no separate networking to set up. <em>Logbook.</em></p></div>
+      <div><h3>Confirmations</h3><p>Logbook of The World through TrustedQSL, eQSL, QRZ.com, Club Log, HamQTH and Wavelog, with each contact's uploads tracked so only new and changed ones are sent. <em>Logbook.</em></p></div>
+      <div><h3>Checked before it goes</h3><p>Each record checked and fixed before signing or upload (band from frequency, dates, required fields), and duplicates found. <em>Logbook.</em></p></div>
+      <div><h3>Awards</h3><p>DXCC, WAS, WAZ, WPX, IOTA, POTA, SOTA, WWFF and grid squares, worked and confirmed, with what is still needed. <em>Logbook.</em></p></div>
+      <div><h3>Spots that matter</h3><p>The DX cluster, the Reverse Beacon Network, POTA spots and decodes in one list and on the map, ranked by what your log still needs. <em>Logbook.</em></p></div>
+      <div><h3>The map</h3><p>Contacts and decodes by grid square, worked and needed areas, the gray line, and an alert for a station or area you want. <em>Logbook.</em></p></div>
+      <div><h3>Contests</h3><p>Contest rules as files, the exchange guessed from earlier contests, duplicates, live score and rate, and Cabrillo and EDI export. Field Day and Winter Field Day ready. <em>Logbook.</em></p></div>
+      <div><h3>CW and voice keyer</h3><p>Messages on keys, sent through the radio, a keyer or cwdaemon, and recorded voice messages played on a key. <em>Logbook.</em></p></div>
+      <div><h3>VHF and up</h3><p>Distance and bearing to each locator, scoring by distance, and which aircraft could carry a signal by aircraft scatter, from the Aircraft and ships plugin. <em>Logbook.</em></p></div>
+      <div><h3>QSL cards and labels</h3><p>Printed through MeshFu's printing. <em>Logbook.</em></p></div>
+      <div><h3>Stations and locations</h3><p>Several call signs and operating locations, for portable and park activations. <em>Logbook.</em></p></div>
+      <div><h3>Works offline</h3><p>Countries from the country files and call signs from the FCC data pack, with online lookups when there is internet. <em>Logbook.</em></p></div>
+      <div><h3>Radio programming</h3><p>DMR codeplugs kept as files with their history and checked before writing, and channel lists filled from the repeaters along a route planned in Plan and print. <em>Handheld radios.</em></p></div>
+    </div>
+  </div>
+</section>
+
 <section id="apps">
   <div class="wrap">
     <div class="kicker">Integrated external apps</div>
@@ -215,14 +433,19 @@
           <tr><td>1</td><td>Hamlib (rigctld)</td><td>Sets a radio's frequency and mode, for hundreds of models. Several of the programs below build on it.</td></tr>
           <tr><td>2</td><td>Pat (Winlink)</td><td>Email over radio, used by emergency groups, with Pat's own page inside MeshFu.</td></tr>
           <tr><td>3</td><td>JS8Call</td><td>Typed chat over HF radio that can pass messages along through other stations, in MeshFu's inbox like any other network.</td></tr>
-          <tr><td>4</td><td>WSJT-X (FT8, FT4)</td><td>Shows on MeshFu's map which bands are open and to where.</td></tr>
+          <tr><td>4</td><td>WSJT-X (FT8, FT4)</td><td>Shows on MeshFu's map which bands are open and to where. Decodes on the map with the grids you have worked and still need, a click to answer a station, and every contact logged by itself.</td></tr>
           <tr><td>5</td><td>rtl_433</td><td>Readings from hundreds of wireless sensors (weather stations, thermometers, tire pressure), picked up with a cheap SDR receiver, in MeshFu's telemetry charts.</td></tr>
           <tr><td>6</td><td>multimon-ng (SAME)</td><td>The alert codes NOAA Weather Radio broadcasts, decoded and raised as MeshFu alerts.</td></tr>
           <tr><td>7</td><td>SatDump</td><td>Weather-satellite pictures received with an SDR and laid over the map, with no internet.</td></tr>
           <tr><td>8</td><td>OpenWebRX+</td><td>A radio receiver in the browser, with a waterfall and many decoders, as a page MeshFu manages.</td></tr>
-          <tr><td>9</td><td>Satellite passes (predict or Gpredict)</td><td>When the ISS and the amateur satellites pass overhead. The ISS relays APRS, which MeshFu already speaks.</td></tr>
-          <tr><td>10</td><td>Wavelog</td><td>A logbook on the web, so contacts made with any of the above are logged by themselves.</td></tr>
+          <tr><td>9</td><td>Satellite passes (predict or Gpredict)</td><td>When the ISS and the amateur satellites pass overhead, on the map with the area each one hears. The ISS relays APRS, which MeshFu already speaks, and MeshFu says when it has relayed your own packet.</td></tr>
+          <tr><td>10</td><td>Wavelog</td><td>For stations that already keep their log in Wavelog, MeshFu's Logbook kept in step with it.</td></tr>
           <tr><td>11</td><td>qdmr (DMR radios), with encryption</td><td>DMR radios programmed from MeshFu (channels, talk groups, contacts) as CHIRP does for analog radios, including their encryption: Basic Privacy, Enhanced Privacy (ARC4) and AES-256 where the radio supports it. Keys kept encrypted in MeshFu, given to a group's radios together and changed on a schedule. Only for licences that allow encryption, such as business and public safety; not on amateur bands, and GMRS does not allow DMR. Basic Privacy is weak and is shown as such.</td></tr>
+          <tr><td>12</td><td>readsb and AIS-catcher</td><td>The aircraft and ship decoders the Aircraft and ships plugin already reads, installed and run by MeshFu on an SDR receiver plugged into the server.</td></tr>
+          <tr><td>13</td><td>Dire Wolf</td><td>The sound-card radio modem the APRS plugin already talks to, installed and run by MeshFu: 300 to 9600 baud, FX.25 and IL2P error correction, and APRStt, positions and messages sent by touch-tone from any handheld.</td></tr>
+          <tr><td>14</td><td>Fldigi, with flmsg and flamp</td><td>Keyboard modes on HF and VHF (PSK, RTTY, Olivia, MT63 and many more), and the forms emergency groups pass by radio, such as the ICS-213, filled in on MeshFu's own pages.</td></tr>
+          <tr><td>15</td><td>FreeDV</td><td>Digital voice on HF through an ordinary SSB radio, with the stations heard on MeshFu's map.</td></tr>
+          <tr><td>16</td><td>SvxLink</td><td>EchoLink and repeater linking: a radio or repeater joined to EchoLink and to reflector talk groups, with voice mail and a parrot, alongside MeshFu's Mumble voice and the mesh's push-to-talk.</td></tr>
         </tbody>
       </table>
     </div>
@@ -262,6 +485,11 @@
       <div><h3>Settings for many nodes</h3><p>The same channels and settings sent to a set of nodes, with a warning for any that has the wrong region, preset or key.</p></div>
       <div><h3>Changing channel keys</h3><p>A private channel's key changed over the mesh, with a time for everyone to switch.</p></div>
       <div><h3>Signed announcements</h3><p>Broadcasts that others can check really came from the person or group named. Today anyone can pretend to send one.</p></div>
+      <div><h3>Relays that carry your traffic</h3><p>Which nodes actually pass your messages on, ranked, and where another relay would help most.</p></div>
+      <div><h3>Coverage to Google Earth</h3><p>What a wardrive measured, and what the coverage planner predicts, exported as KML for Google Earth and other map programs.</p></div>
+      <div><h3>Who has the radio's port</h3><p>When a radio on USB cannot be opened because another program holds it, the program is named, with how to free the port.</p></div>
+      <div><h3>Your own nodes, watched</h3><p>A short list of your own nodes on the main page, with an alert when one's battery runs low or it goes quiet.</p></div>
+      <div><h3>Satellite and terrain offline</h3><p>Satellite pictures and a 3D terrain view kept on the server for chosen areas, so they work with no internet.</p></div>
     </div>
     <h3 class="sub">Reticulum</h3>
     <div class="cols">

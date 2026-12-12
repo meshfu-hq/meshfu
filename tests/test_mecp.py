@@ -51,7 +51,7 @@ def test_reports_become_incidents_and_are_answered_and_closed(client):
     hear("MECP/0/M01 M07 2pax fell on the ridge")
     inc = wait(lambda: client.get("/api/incidents", headers=H).json())[0]
     assert (inc["severity"], inc["codes"], inc["pax"], inc["state"], inc["seen"], inc["mine"], inc["from_name"]) == (0, "M01 M07", 2, "open", 0, 0, "Alpha")
-    assert inc["lat"] == 47.0 and inc["words"].startswith("MAYDAY: Injury")            # no place in the report: where Alpha was last heard
+    assert abs(inc["lat"] - 47.0) < 0.005 and inc["words"].startswith("MAYDAY: Injury")   # no place in the report: where Alpha was last heard (the demo radio moves it a little)
     hear("MECP/3/R02", name="Bravo")                                                   # someone else answers
     wait(lambda: client.get("/api/incidents", headers=H).json()[0]["acks"] == 1)
     a = client.post("/api/incidents/%d/acknowledge" % inc["id"], headers=H).json()
@@ -62,6 +62,9 @@ def test_reports_become_incidents_and_are_answered_and_closed(client):
     assert sum(i["drill"] for i in client.get("/api/incidents", headers=H).json()) == 1
     hear("MECP/2/R07")                                                                 # Alpha says all clear: Alpha's incidents close
     wait(lambda: all(i["state"] == "resolved" for i in client.get("/api/incidents", headers=H).json()))
+    time.sleep(0.5)                                                                    # our acknowledgement, seen again with its delivery mark:
+    rows = client.get("/api/incidents", headers=H).json()                              # counted once, and never an incident of its own
+    assert [i["codes"] for i in rows if i["codes"].startswith("R")] == [] and next(i for i in rows if i["id"] == inc["id"])["acks"] == 2
     assert client.post("/api/radios/%s/mecp" % rid, json={"severity": 1, "codes": ["S01"], "pax": 4, "channel": 1, "text": "x" * 300}, headers=H).status_code == 400
     m = client.post("/api/radios/%s/mecp" % rid, json={"severity": 1, "codes": ["S01"], "pax": 4, "channel": 1}, headers=H).json()
     assert m["text"] == "MECP/1/S01 4pax"

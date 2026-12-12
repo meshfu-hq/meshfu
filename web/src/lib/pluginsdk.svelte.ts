@@ -7,7 +7,8 @@
 // server (/api/plugins/v2/<id>/data/...); events are filtered and positions blurred here by the same rules.
 import { api } from './api'
 import { app, say } from './state.svelte'
-import { look, themeVars, prefs, tempText, windText, precipText, dateText, timeText, parts, dist } from './prefs.svelte'
+import { look, themeVars, prefs, tempText, windText, precipText, dateText, timeText, parts, dist, useUnits } from './prefs.svelte'
+import { lang, useLanguage } from './i18n.svelte'
 import { ago, clock } from './state.svelte'
 
 export type Layer = { plugin: string; id: string; data: any; style: any; n: number }
@@ -96,6 +97,13 @@ export function makeMeshfu(info: any, unmountPane?: () => void) {
     granted: () => granted().slice(),
     dark: () => !!app.dark?.on,
     prefs: () => ({ units: prefs.units, tempUnit: prefs.tempUnit, windUnit: prefs.windUnit, precipUnit: prefs.precipUnit, hour12: prefs.hour12, lang: prefs.lang }),
+    // the page's language and units, as a card or a plan brings them (call it only after the person agreed on the page);
+    // a language this server has no file for is left as it is. languages() lists the ones it has.
+    languages: () => lang.list.map((l) => ({ code: l.code, name: l.name })),
+    usePrefs: async (p: { lang?: string; units?: string }) => {
+      if (p?.units === 'metric' || p?.units === 'imperial') useUnits(p.units)
+      if (p?.lang && p.lang !== prefs.lang && lang.list.some((l) => l.code === p.lang)) await useLanguage(p.lang)
+    },
     // times are seconds since 1970; dates and times in this person's time zone and clock, temperatures in their unit
     format: {
       ago: (t: number) => ago(t), temp: (c: number) => tempText(c), clock: (t: number) => clock(t), dist: (metres: number) => dist(metres),
@@ -104,7 +112,12 @@ export function makeMeshfu(info: any, unmountPane?: () => void) {
       midnight: (t: number) => { const p = parts(new Date(t * 1000)); return p.h === 0 && p.mi === 0 },
     },
     // open a node's details ({node: {radio, id}}), or this plugin's own pane ({pane: true})
-    open: (what: { node?: { radio: string; id: string }; pane?: boolean }) => { if (what?.node) app.nodeBox = { radio: String(what.node.radio), node: String(what.node.id) }; else if (what?.pane) app.tab = 'plugin:' + pid },
+    // a node's details, the plugin's own pane, or (for an administrator) its permissions in the Plugin manager
+    open: (what: { node?: { radio: string; id: string }; pane?: boolean; permissions?: boolean }) => {
+      if (what?.node) app.nodeBox = { radio: String(what.node.radio), node: String(what.node.id) }
+      else if (what?.pane) app.tab = 'plugin:' + pid
+      else if (what?.permissions && app.me.role === 'admin') { app.permsFor = pid; app.tab = 'plugins' }
+    },
     options: () => info.values || {},
     api: (path: string, method = 'GET', body?: any) => { if (!own(path)) throw new Error('A plugin may call only its own routes.'); return api(path, method, body) },
     get: (what: string, q: Record<string, any> = {}) => api(`/api/plugins/v2/${pid}/data/${encodeURIComponent(what)}?` + new URLSearchParams(Object.entries(q).filter(([, v]) => v != null).map(([k, v]) => [k, String(v)]))),
@@ -188,7 +201,8 @@ export function makeMeshfu(info: any, unmountPane?: () => void) {
         for (const fn of listeners[event.slice(pid.length + 1)] || []) { try { fn(radio, JSON.parse(JSON.stringify(data ?? null))) } catch (e) { console.warn('plugin', pid, e) } }
         return
       }
-      const need: Record<string, string> = { node: 'nodes:read', message: 'messages:read', packet: 'packets:read', position: 'positions:read' }
+      // what each live event needs; push-to-talk voice is what was said on a channel, so it needs messages:read
+      const need: Record<string, string> = { node: 'nodes:read', message: 'messages:read', packet: 'packets:read', position: 'positions:read', ptt: 'messages:read' }
       const g = need[event] ? scopeFind(granted(), need[event] + (radio ? '@' + radio : '')) : 'ok'
       if (!g) return
       let d = data
@@ -221,7 +235,13 @@ export function makeMeshfu(info: any, unmountPane?: () => void) {
 // ---- plugins with page parts, started when the page starts
 const running: Record<string, any> = {}
 
-export async function startPagePlugins() {
+// one pass at a time: two passes overlapping (the page starting, a 'plugins' event) would start a plugin twice
+let passes: Promise<void> = Promise.resolve()
+export function startPagePlugins(): Promise<void> {
+  passes = passes.then(startPass, startPass)
+  return passes
+}
+async function startPass() {
   const d = await api('/api/plugins/v2').catch(() => null)
   if (!d) return
   for (const p of d.plugins) {
@@ -240,6 +260,21 @@ export async function startPagePlugins() {
 }
 
 export function pluginRunning(id: string) { return running[id] }
+
+// after a change in the Plugin manager: each running plugin's page learns what it may do now, without a reload, and
+// hears "granted" (with its permissions) when they changed; plugins just switched on start
+export async function refreshPagePlugins() {
+  const d = await api('/api/plugins/v2').catch(() => null)
+  if (!d) return
+  for (const p of d.plugins) {
+    const r = running[p.id]
+    if (!r) continue
+    const before = JSON.stringify(r.info.mine || [])
+    Object.assign(r.info, { mine: p.mine, granted: p.granted, values: p.values, enabled: p.enabled })
+    if (JSON.stringify(p.mine || []) !== before) r.meshfu._emit(p.id + '.granted', '', p.mine || [])
+  }
+  await startPagePlugins()
+}
 
 export function emitToPlugins(event: string, radio: string, data: any) {
   for (const r of Object.values(running)) r.meshfu._emit(event, radio, data)
