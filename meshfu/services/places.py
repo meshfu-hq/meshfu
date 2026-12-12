@@ -82,6 +82,7 @@ class Places:
         self.dir = os.path.join(data_dir, "places")
         self.path = os.path.join(self.dir, "places.db")
         self._lock, self._db = threading.Lock(), None
+        self.job = None             # a list being fetched from the page: {"which", "step": fetching | done | failed, "added", "error", "t"}
 
     def _open(self, make=False):
         if self._db is None:
@@ -101,9 +102,30 @@ CREATE TABLE IF NOT EXISTS sources (name TEXT PRIMARY KEY, credit TEXT, t REAL, 
         with self._lock:
             db = self._open()
             if not db:
-                return {"places": 0, "sources": []}
-            return {"places": db.execute("SELECT COUNT(*) FROM places").fetchone()[0],
+                return {"places": 0, "sources": [], "job": self.job}
+            return {"places": db.execute("SELECT COUNT(*) FROM places").fetchone()[0], "job": self.job,
                     "sources": [{"name": n, "credit": c, "t": t, "rows": r} for n, c, t, r in db.execute("SELECT name, credit, t, rows FROM sources ORDER BY name")]}
+
+    def fetching(self):
+        return bool(self.job and self.job.get("step") == "fetching")
+
+    def fetch_later(self, which, fetch=None):
+        """Fetch a list in the background (asked for from the page): the United States ("us") or cities worldwide
+        ("world"). Progress and the outcome are in status()["job"]. Returns the job."""
+        if which not in SOURCES:
+            raise ValueError("Choose the United States or cities worldwide.")
+        if self.fetching():
+            raise ValueError("A list of place names is being fetched already.")
+        job = self.job = {"which": which, "step": "fetching", "added": 0, "error": "", "t": time.time()}
+
+        def run():
+            try:
+                job["added"] = (fetch or self.fetch)(which, say=lambda line: None)
+                job.update(step="done", t=time.time())
+            except Exception as e:
+                job.update(step="failed", error=str(e)[:200] or e.__class__.__name__, t=time.time())
+        threading.Thread(target=run, daemon=True).start()
+        return job
 
     def add_text(self, text, source, credit, skip=()):
         first = text[:200].split("\n", 1)[0]

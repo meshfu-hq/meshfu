@@ -255,26 +255,39 @@ function flushNodes() {
   for (const a of alerts) { try { a() } catch { /* a sound that cannot play */ } }
 }
 
+let loadedOnce = false
 export async function loadAll() {
-  api('/api/config').then((c) => { if (app.config?.build && c.build && c.build !== app.config.build) app.stale = true }).catch(() => {})
-  const [radios, nodes, threads] = await Promise.all([api('/api/radios'), api('/api/nodes'), api('/api/threads')])
-  app.radios = radios
-  setThreads(threads)
+  // after a reconnect: has the server been updated under this page? (at the very start the answer was just read)
+  if (loadedOnce) api('/api/config').then((c) => { if (app.config?.build && c.build && c.build !== app.config.build) app.stale = true }).catch(() => {})
+  loadedOnce = true
+  // everything is asked for at once and taken in the order below, so the start costs a few round trips and not twenty
+  // (over a slow link each one is a wait); a request that fails stops the load where it always did
+  const ask = <T = any>(path: string): Promise<T> => { const p = api(path); p.catch(() => {}); return p }
+  const want = {
+    radios: ask('/api/radios'), nodes: ask('/api/nodes'), threads: ask('/api/threads'),
+    answers: ask('/api/answers'), bridges: ask('/api/bridges'), people: ask('/api/people'), location: ask('/api/location'), tak: ask('/api/tak'),
+    voiceBridges: ask('/api/voice-bridges'), scheduled: ask('/api/scheduled'), macros: ask('/api/macros'), waypoints: ask('/api/waypoints'),
+    incidents: ask('/api/incidents'), plugins: ask('/api/plugins'), dark: ask('/api/dark'), myMacros: ask('/api/macros/mine'),
+    drawings: ask('/api/drawings'), prefs: ask('/api/prefs'), layers: ask('/api/layers'),
+  }
+  api('/api/upkeep').then((v) => (app.upkeep = v)).catch(() => {})
+  if (prefs.tz === 'location') api('/api/timezone').then((z) => { if (z.zone) prefs.tzLocation = z.zone }).catch(() => {})
+  const nodes = await want.nodes
+  app.radios = await want.radios
+  setThreads(await want.threads)
   setNodes(groupNodes(nodes.nodes))
   app.my = nodes.me
-  ;[app.answers, app.bridges, app.people, app.location, app.tak] = await Promise.all([api('/api/answers'), api('/api/bridges'), api('/api/people'), api('/api/location'), api('/api/tak')])
-  app.voiceBridges = await api('/api/voice-bridges').catch(() => [])
-  ;[app.scheduled, app.macros, app.waypoints] = await Promise.all([api('/api/scheduled'), api('/api/macros'), api('/api/waypoints')])
-  app.incidents = await api('/api/incidents')
-  api('/api/upkeep').then((v) => (app.upkeep = v)).catch(() => {})
-  app.plugins = await api('/api/plugins')
-  app.dark = await api('/api/dark')
-  app.myMacros = await api('/api/macros/mine')
-  app.drawings = await api('/api/drawings')
-  if (prefs.tz === 'location') api('/api/timezone').then((z) => { if (z.zone) prefs.tzLocation = z.zone }).catch(() => {})
-  app.prefs = await api('/api/prefs')
+  app.answers = await want.answers; app.bridges = await want.bridges; app.people = await want.people; app.location = await want.location; app.tak = await want.tak
+  app.voiceBridges = await want.voiceBridges.catch(() => [])
+  app.scheduled = await want.scheduled; app.macros = await want.macros; app.waypoints = await want.waypoints
+  app.incidents = await want.incidents
+  app.plugins = await want.plugins
+  app.dark = await want.dark
+  app.myMacros = await want.myMacros
+  app.drawings = await want.drawings
+  app.prefs = await want.prefs
   serverThemes(app.prefs)
-  app.layers = (await api('/api/layers')).layers
+  app.layers = (await want.layers).layers
   if (app.conv) await openConv(app.conv)
 }
 

@@ -217,9 +217,27 @@ docker build -t meshfu .
 docker compose up -d</pre>
     <div class="cols">
       <div><h3>What it needs</h3><p>A Linux machine with Docker. A Raspberry Pi class computer is enough for MeshFu itself; a TAK server beside it needs more, and the installer says how much.</p></div>
-      <div><h3>What the container is given</h3><p>The usual setup is a privileged container on the host's network with the Docker socket, so that USB radios, Bluetooth and the TAK installer work without per-machine settings. That is full control of the machine. A narrower setup is documented for when that is not wanted.</p></div>
+      <div><h3>What the container is given</h3><p>The Standard setup runs on the computer's own network and is not privileged. It reaches USB radios, Bluetooth, GPS, printers and radios on the network with no per-machine settings, and nothing else of the machine. The Full setup (<code>./install.sh --full</code>) adds a privileged container with the Docker socket for the TAK installer and the TAK, voice and video servers. That is full control of the machine.</p></div>
       <div><h3>First visit</h3><p>The first user to open the page creates the administrator account. After that MeshFu offers, once, to set up a TAK server. Nothing else is asked.</p></div>
     </div>
+    <h3 class="sub" id="container-needs">Printers, GPS and radios from a container</h3>
+    <p style="margin-top:0.4rem">With the compose file that comes with MeshFu (the Standard setup, on the computer's own network), everything in this table works as installed, with nothing to set. A container you set up yourself on a network of its own (a bridge network, as most compose files make) needs each thing handed in.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>To use</th><th>What a container on a network of its own needs</th></tr></thead>
+        <tbody>
+          <tr><td>Radios on the network: a radio with Wi-Fi or Ethernet, meshtasticd, a radio head, an MQTT broker</td><td>Nothing, unless a firewall on the computer limits which networks may reach the radios. Then its rule has to name MeshFu's network; pin that network's range in the compose file so it stays the same.</td></tr>
+          <tr><td>Radios and decoders that send to MeshFu: MeshCom, and the decoders for LoRa by SDR, aircraft and ships, wireless sensors and weather radio alerts</td><td>Publish the port each one sends to, for example <code>ports: ["1799:1799/udp"]</code> for MeshCom.</td></tr>
+          <tr><td>Reticulum's automatic interface (finding nodes on the local network)</td><td>Not possible. Reticulum's TCP and radio interfaces work.</td></tr>
+          <tr><td>USB radios, also ones plugged in later</td><td><code>/dev:/dev</code> and the device rules for serial adapters: <code>device_cgroup_rules: ["c 188:* rmw", "c 166:* rmw"]</code></td></tr>
+          <tr><td>Bluetooth radios</td><td><code>/run/dbus:/run/dbus:ro</code></td></tr>
+          <tr><td>GPS, through gpsd on the computer</td><td>gpsd also listening on the container network's address on the computer, or the small relay that comes in MeshFu's image. The address in MeshFu can stay <code>127.0.0.1:2947</code>.</td></tr>
+          <tr><td>Printers, through CUPS on the computer</td><td><code>/run/cups:/run/cups:ro</code> (the folder, not the socket file in it), or <code>CUPS_SERVER</code> for a print server elsewhere</td></tr>
+          <tr><td>SMS and a cellular modem's position</td><td><code>/run/dbus:/run/dbus:ro</code> and <code>user: "0:0"</code>, or the modem's GPS through gpsd</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p style="margin-top:1.2rem">A privileged container does not change this list. Privilege lets a container open the computer's devices. gpsd, the print server, Bluetooth and the modem are programs on the computer that answer on its own <code>127.0.0.1</code> or on a socket file, so what decides whether MeshFu reaches them is its network and the folders handed to it. In MeshFu, Settings, Server, Devices check shows what it reaches and says what to do about the rest; Network check does the same for radios with an address. The lines to copy are in the <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/CONTAINER.md#devices-and-the-computers-services">container guide</a>.</p>
     <p class="note"><strong>Version 0.99 is a testing preview.</strong> Most features work; some bugs remain in less common setups. The source is at <a href="https://github.com/meshfu-hq/meshfu">github.com/meshfu-hq/meshfu</a>. Tell us what breaks. What comes next is on the <a href="roadmap.html">roadmap</a>, and short answers to common questions are in the <a href="faq.html">FAQ</a>.</p>
   </div>
 </section>

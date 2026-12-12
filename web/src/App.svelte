@@ -1,5 +1,7 @@
 <script lang="ts">
   import NeedPlugin from './ui/NeedPlugin.svelte'
+  import Lazy from './ui/Lazy.svelte'
+  import { parts as panesOf, warm, fetchPart } from './lib/parts'
   import { onMount } from 'svelte'
   import { app, start, signOut, attempt, setAlerts, setChip, chime, say, simpleLevel } from './lib/state.svelte'
   import { api } from './lib/api'
@@ -9,39 +11,10 @@
   import CallBar from './ui/CallBar.svelte'
   import VoiceStrip from './ui/VoiceStrip.svelte'
   import Login from './ui/Login.svelte'
-  import MapView from './ui/MapView.svelte'
   import Inbox from './ui/Inbox.svelte'
-  import Radios from './ui/Radios.svelte'
-  import Admin from './ui/Admin.svelte'
-  import Links from './ui/Links.svelte'
-  import Contacts from './ui/Contacts.svelte'
-  import RadioDetail from './ui/RadioDetail.svelte'
-  import NodeBox from './ui/NodeBox.svelte'
-  import LocationBox from './ui/LocationBox.svelte'
-  import Monitor from './ui/Monitor.svelte'
-  import Incident from './ui/Incident.svelte'
-  import PluginPane from './ui/PluginPane.svelte'
-  import PluginPane2 from './ui/PluginPane2.svelte'
-  import NodeGroups from './ui/NodeGroups.svelte'
-  import FirstStart from './ui/FirstStart.svelte'
-  import Reticulum from './ui/Reticulum.svelte'
-  import Layers from './ui/Layers.svelte'
-  import TakServer from './ui/TakServer.svelte'
-  import TakAdmin from './ui/TakAdmin.svelte'
-  import TakStress from './ui/TakStress.svelte'
-  import Settings from './ui/Settings.svelte'
-  import Provision from './ui/Provision.svelte'
-  import BugReport from './ui/BugReport.svelte'
-  import FeatureIdea from './ui/FeatureIdea.svelte'
-  import TakInstall from './ui/TakInstall.svelte'
   import RadioBar from './ui/RadioBar.svelte'
-  import Plugins from './ui/Plugins.svelte'
-  import Help from './ui/Help.svelte'
-  import MyMesh from './ui/MyMesh.svelte'
   import { prefs, look, arrange, dateText, timeText, paneOpt, parts, zone, zoneLabel } from './lib/prefs.svelte'
   import PaneMenu from './ui/PaneMenu.svelte'
-  import SimpleView from './ui/SimpleView.svelte'
-  import KidsView from './ui/KidsView.svelte'
   import { viewOf, chooseView, plainError } from './lib/view.svelte'
   import { t } from './lib/i18n.svelte'
 
@@ -71,11 +44,15 @@
     fit()
     return () => { ro.disconnect(); mo.disconnect() }
   })
+  fetchPart(panesOf.MapView).catch(() => {})      // the map is on most first screens: its file is asked for while the page starts
   onMount(async () => {
     await attempt(start); ready = true
     if (app.me && !simpleLevel()) {              // plugins' page parts: their map layers, node buttons, bars and settings (never for adult or kid accounts)
       taps.add((e) => { emitToPlugins(e.kind, e.radio || '', e.data); if (e.kind === 'plugins') refreshPagePlugins() })
       startPagePlugins()
+      // the other panes' files, fetched quietly once the page is up: each then opens at once, also without the server
+      const later = Object.entries(panesOf).filter(([name]) => name !== 'SimpleView' && name !== 'KidsView' && (app.me?.role === 'admin' || !['Admin', 'TakInstall', 'FirstStart'].includes(name))).map(([, load]) => load)
+      setTimeout(() => warm(later), 2500)
     }
   })
 
@@ -174,9 +151,9 @@
 {:else if !app.me}
   <Login />
 {:else if viewOf().mode === 'simple'}
-  <SimpleView />
+  <Lazy load={panesOf.SimpleView} />
 {:else if viewOf().mode === 'kids'}
-  <KidsView />
+  <Lazy load={panesOf.KidsView} />
 {:else}
   <div class="shell">
     <header bind:this={head} class:tight={squeeze >= 1} class:tighter={squeeze >= 2}>
@@ -291,19 +268,19 @@
                 <a href={'#' + t} target="_blank" rel="noopener">Open in new tab</a><button onclick={() => closePane(t)} aria-label="Close pane" title="Close this pane">×</button></div>
             {/if}
             <div class="panebody">
-              {#if t === 'map'}<MapView />{:else if t === 'inbox'}<Inbox />{:else if t === 'incident'}<Incident />{:else if t === 'links'}<Links />{:else if t === 'contacts'}<Contacts />{:else if t === 'monitor'}<Monitor />{:else if t === 'radios'}{#if app.manage}<RadioDetail />{:else}<Radios />{/if}{:else if t === 'look'}<Settings items={all} />{:else if t === 'plugins'}<Plugins />{:else if t === 'reticulum'}<Reticulum />{:else if t === 'layers'}<Layers />{:else if t === 'plugin:takserver'}<TakServer />{:else if t === 'plugin:takadmin'}<TakAdmin base="/api/takadmin" title="TAK Server management" />{:else if t === 'plugin:otsadmin'}<TakAdmin base="/api/otsadmin" title="OpenTAKServer management" />{:else if t === 'plugin:ftsadmin'}<TakAdmin base="/api/ftsadmin" title="FreeTAKServer management" />{:else if t === 'plugin:voice'}<TakAdmin base="/api/voice" title="Voice (Mumble)" />{:else if t === 'plugin:video'}<TakAdmin base="/api/video" title="Video relay (MediaMTX)" />{:else if t === 'plugin:provision'}<Provision />{:else if t === 'plugin:groups'}<NodeGroups />{:else if t === 'takinstall'}<TakInstall />{:else if t === 'plugin:takstress'}<TakStress />{:else if t.startsWith('plugin:') && app.plugins.some((p) => p.id === t.slice(7) && p.api === 2 && !p.frame)}<PluginPane2 id={t.slice(7)} />{:else if t.startsWith('plugin:')}<PluginPane id={t.slice(7)} />{:else if t === 'admin'}<Admin />{:else if t === 'help'}<Help />{:else if t === 'mymesh'}<MyMesh />{/if}
+              {#if t === 'map'}<Lazy load={panesOf.MapView} />{:else if t === 'inbox'}<Inbox />{:else if t === 'incident'}<Lazy load={panesOf.Incident} />{:else if t === 'links'}<Lazy load={panesOf.Links} />{:else if t === 'contacts'}<Lazy load={panesOf.Contacts} />{:else if t === 'monitor'}<Lazy load={panesOf.Monitor} />{:else if t === 'radios'}{#if app.manage}<Lazy load={panesOf.RadioDetail} />{:else}<Lazy load={panesOf.Radios} />{/if}{:else if t === 'look'}<Lazy load={panesOf.Settings} items={all} />{:else if t === 'plugins'}<Lazy load={panesOf.Plugins} />{:else if t === 'reticulum'}<Lazy load={panesOf.Reticulum} />{:else if t === 'layers'}<Lazy load={panesOf.Layers} />{:else if t === 'plugin:takserver'}<Lazy load={panesOf.TakServer} />{:else if t === 'plugin:takadmin'}<Lazy load={panesOf.TakAdmin} base="/api/takadmin" title="TAK Server management" />{:else if t === 'plugin:otsadmin'}<Lazy load={panesOf.TakAdmin} base="/api/otsadmin" title="OpenTAKServer management" />{:else if t === 'plugin:ftsadmin'}<Lazy load={panesOf.TakAdmin} base="/api/ftsadmin" title="FreeTAKServer management" />{:else if t === 'plugin:voice'}<Lazy load={panesOf.TakAdmin} base="/api/voice" title="Voice (Mumble)" />{:else if t === 'plugin:video'}<Lazy load={panesOf.TakAdmin} base="/api/video" title="Video relay (MediaMTX)" />{:else if t === 'plugin:provision'}<Lazy load={panesOf.Provision} />{:else if t === 'plugin:groups'}<Lazy load={panesOf.NodeGroups} />{:else if t === 'takinstall'}<Lazy load={panesOf.TakInstall} />{:else if t === 'plugin:takstress'}<Lazy load={panesOf.TakStress} />{:else if t.startsWith('plugin:') && app.plugins.some((p) => p.id === t.slice(7) && p.api === 2 && !p.frame)}<Lazy load={panesOf.PluginPane2} id={t.slice(7)} />{:else if t.startsWith('plugin:')}<Lazy load={panesOf.PluginPane} id={t.slice(7)} />{:else if t === 'admin'}<Lazy load={panesOf.Admin} />{:else if t === 'help'}<Lazy load={panesOf.Help} />{:else if t === 'mymesh'}<Lazy load={panesOf.MyMesh} />{/if}
             </div>
           </section>
         {/each}
       </main>
       </div>
-      {#if app.me?.role === 'admin'}<FirstStart />{/if}
+      {#if app.me?.role === 'admin'}<Lazy load={panesOf.FirstStart} />{/if}
     </div>
     {#if menu}<PaneMenu pane={menu.pane} title={titleOf(menu.pane)} x={menu.x} y={menu.y} close={() => (menu = null)} />{/if}
-    {#if app.nodeBox}<NodeBox />{/if}
-    {#if app.showLocation}<LocationBox />{/if}
-    {#if app.showBug}<BugReport />{/if}
-    {#if app.showIdea}<FeatureIdea />{/if}
+    {#if app.nodeBox}<Lazy load={panesOf.NodeBox} />{/if}
+    {#if app.showLocation}<Lazy load={panesOf.LocationBox} />{/if}
+    {#if app.showBug}<Lazy load={panesOf.BugReport} />{/if}
+    {#if app.showIdea}<Lazy load={panesOf.FeatureIdea} />{/if}
     {#if app.notice}<div class="toast" role="status">{app.notice}</div>{/if}
     <CallBar />
     {#if ringing.list.length}

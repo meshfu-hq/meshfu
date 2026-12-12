@@ -56,7 +56,8 @@ def test_opening_a_conversation_fetches_the_key_before_the_first_message(client)
     rid = add(client, "k6", answer_after=0.4)
     radios = client.app.state.radios
     first = client.post("/api/radios/%s/keys/ready" % rid, json={"peer": "!demo0003"}, headers=H).json()
-    assert first == {"needed": True, "ready": False, "asked": True}
+    assert (first["needed"], first["ready"], first["asked"]) == (True, False, True)
+    assert abs(first["asked_at"] - time.time()) < 5 and first["ask_again_at"] == first["asked_at"] + 12 * 3600     # the page says when
     when = radios._key_asked[(rid, "!demo0003")]
     again = client.post("/api/radios/%s/keys/ready" % rid, json={"peer": "!demo0003"}, headers=H).json()
     assert again["asked"] and radios._key_asked[(rid, "!demo0003")] == when            # not asked twice
@@ -80,7 +81,8 @@ def test_keys_ahead_of_time_off_at_first_then_for_contacts_or_nodes_heard_direct
     rid = add(client, "k8", answer_after=0.2)
     radios, store = client.app.state.radios, client.app.state.radios.store
     wait(lambda: len(client.get("/api/radios/%s/nodes" % rid, headers=H).json()) >= 5)
-    assert client.get("/api/radios/%s/keys" % rid, headers=H).json() == {"mode": "off", "mqtt": False, "mqtt_sources": 0, "applies": True, "code": True}
+    assert client.get("/api/radios/%s/keys" % rid, headers=H).json() == {"mode": "off", "mqtt": False, "mqtt_sources": 0, "applies": True, "code": True,
+                                                                        "keep": False, "keep_applies": True, "keep_note": ""}
     assert client.portal.call(radios.collect_keys) == []                               # off: nothing is asked by itself
     assert client.put("/api/radios/%s/keys" % rid, json={"mode": "everyone"}, headers=H).status_code == 400
     client.post("/api/people", json={"name": "Ann", "nodes": [{"radio": rid, "node_id": "!demo0002"}]}, headers=H)
@@ -232,3 +234,155 @@ def test_a_radio_that_dropped_the_node_unnoticed_is_given_the_key_again_and_the_
     again = client.post("/api/radios/%s/messages" % rid, json={"text": "good", "peer": "!demo0002"}, headers=H).json()
     wait(lambda: msgs(client, rid, "!demo0002")[-1]["ack"] == "delivered")
     assert again["packet_id"] and len(msgs(client, rid, "!demo0002")) == 2
+
+
+def test_a_message_the_radio_never_reported_on_becomes_not_confirmed(client):
+    """Seen on real radios: the firmware dropped a text without a word (a second one within two seconds) and it stayed
+    "pending" for good, with nothing to press. After a while with no word it is marked not confirmed, which offers
+    Resend; a word from the radio that comes later still stands; a radio kind that does not report on every text is
+    left alone."""
+    from meshfu.core import radios as R
+    rid = add(client, "nw1", pki=False)
+    radios = client.app.state.radios
+    quiet = client.post("/api/radios/%s/messages" % rid, json={"text": "[no word] are you there", "channel": 0}, headers=H).json()
+    heard = client.post("/api/radios/%s/messages" % rid, json={"text": "hello all", "channel": 0}, headers=H).json()
+    wait(lambda: next(m for m in client.get("/api/radios/%s/messages?channel=0" % rid, headers=H).json() if m["id"] == heard["id"])["ack"] == "sent")
+    assert quiet["ack"] == "pending"
+    assert radios.give_up_unconfirmed() == []                                 # too soon: the radio may still say
+    out = radios.give_up_unconfirmed(now=time.time() + R.WORD_WITHIN_S + 5)
+    assert [m["id"] for m in out] == [quiet["id"]] and out[0]["ack"] == R.NO_WORD
+    rows = {m["id"]: m["ack"] for m in client.get("/api/radios/%s/messages?channel=0" % rid, headers=H).json()}
+    assert rows[quiet["id"]] == "failed: NO_WORD" and rows[heard["id"]] == "sent"
+    assert radios.give_up_unconfirmed(now=time.time() + R.WORD_WITHIN_S + 5) == []          # once
+    # the radio's own word, late, replaces the mark
+    store = client.app.state.store
+    radios.record(rid, {"dir": "rx", "via": "radio", "kind": "routing", "facts": [{"fact": "ack", "packet_id": quiet["packet_id"], "ack": "sent"}]})
+    assert store.message(quiet["id"])["ack"] == "sent"
+    # a kind that does not report on every text keeps its "pending"
+    again = client.post("/api/radios/%s/messages" % rid, json={"text": "[no word] second", "channel": 0}, headers=H).json()
+    p = radios.host.get(rid)
+    p.about = dict(p.about, capabilities=[c for c in p.about["capabilities"] if c != "acks_always"])
+    assert radios.give_up_unconfirmed(now=time.time() + R.WORD_WITHIN_S + 5) == [] and store.message(again["id"])["ack"] == "pending"
+
+
+def test_a_node_is_asked_for_its_key_once_in_12_hours_and_that_is_remembered(client):
+    """Firmware source (NodeInfoModule): a node answers one asker's request for its details once in 12 hours, and a
+    request it ignores starts that time over. So asking again sooner only puts the answer off. MeshFu asks once by
+    itself, remembers it across a restart, and a person's "Ask again" asks once more after a quarter of an hour."""
+    from meshfu.core import radios as R
+    radios, store = client.app.state.radios, client.app.state.radios.store
+    radios.key_wait = 0.5
+    rid = add(client, "ka1", silent=["!demo0003"])
+    count = lambda: client.post("/api/radios/%s/call" % rid, json={"method": "asks", "args": {}}, headers=H).json()["result"]
+    m = client.post("/api/radios/%s/messages" % rid, json={"text": "one", "peer": "!demo0003"}, headers=H).json()
+    assert m["ack"].startswith("waiting") and count() == 1
+    client.post("/api/radios/%s/messages" % rid, json={"text": "two", "peer": "!demo0003"}, headers=H)
+    for _ in range(3):
+        client.post("/api/radios/%s/keys/ready" % rid, json={"peer": "!demo0003"}, headers=H)
+    assert count() == 1                                                         # sending again and opening the conversation: not asked again
+    when = radios.asked_at(rid, "!demo0003")
+    assert store.pref("key_asked") == {"%s\t!demo0003" % rid: when}             # kept: a restart does not ask again
+    radios._key_asked.clear(); radios._asked_read = False
+    assert radios.asked_at(rid, "!demo0003") == when
+    # "Ask again" within a quarter of an hour waits again without asking; after it, it asks once more
+    wait(lambda: msgs(client, rid, "!demo0003")[0]["ack"] == "failed: KEY_NOT_RECEIVED")
+    again = client.post("/api/radios/%s/messages/%d/ask-again" % (rid, m["id"]), headers=H).json()
+    assert again["ack"].startswith("waiting") and count() == 1
+    radios._key_asked[(rid, "!demo0003")] = when - R.KEY_ASK_PRESSED_S - 1
+    wait(lambda: msgs(client, rid, "!demo0003")[0]["ack"] == "failed: KEY_NOT_RECEIVED")
+    client.post("/api/radios/%s/messages/%d/ask-again" % (rid, m["id"]), headers=H)
+    assert count() == 2
+    # by itself only when 12 hours have passed since the last time
+    radios._key_asked[(rid, "!demo0003")] = time.time() - R.KEY_ASK_EVERY_S + 60
+    client.post("/api/radios/%s/keys/ready" % rid, json={"peer": "!demo0003"}, headers=H)
+    assert count() == 2
+    radios._key_asked[(rid, "!demo0003")] = time.time() - R.KEY_ASK_EVERY_S - 60
+    out = client.post("/api/radios/%s/keys/ready" % rid, json={"peer": "!demo0003"}, headers=H).json()
+    assert count() == 3 and out["asked"] and abs(out["asked_at"] - time.time()) < 5
+    # a person asking through the node's own menu counts too
+    client.post("/api/radios/%s/nodes/!demo0004/tool" % rid, json={"name": "nodeinfo"}, headers=H)
+    assert abs(radios.asked_at(rid, "!demo0004") - time.time()) < 5
+
+
+def test_a_node_that_announces_another_key_is_said_and_a_person_decides(client):
+    """Seen on a real radio: it keeps the first key it has for a node and drops details that carry another, so after a
+    node's keys change, messages to it are written with the old key and cannot be read, and nothing said why. The key
+    the radio uses stays the one kept; the other is noted, the conversation says so, and a person chooses: use the new
+    key (it is put into the radio), or keep the old one."""
+    import base64
+    radios, store = client.app.state.radios, client.app.state.radios.store
+    rid = add(client, "kc1")
+    old, new, third = (base64.b64encode(bytes(32 * [n])).decode() for n in (7, 8, 9))
+    hear = lambda node, key: client.post("/api/radios/%s/call" % rid, json={"method": "hear_node", "args": {"node_id": node, "key": key}}, headers=H)
+    ready = lambda node: client.post("/api/radios/%s/keys/ready" % rid, json={"peer": node}, headers=H).json()
+    hear("!demo0002", old)
+    wait(lambda: (store.node(rid, "!demo0002") or {}).get("public_key") == old)
+    assert "changed" not in ready("!demo0002")
+    hear("!demo0002", old)                                                      # the same key again: nothing to say
+    assert not store.node(rid, "!demo0002")["key_new"]
+    hear("!demo0002", new)
+    n = wait(lambda: (lambda r: r if r.get("key_new") else None)(store.node(rid, "!demo0002")))
+    assert n["public_key"] == old and n["key_new"] == new and n["key_new_t"] > 0   # the key in use stays; the other is noted
+    state = ready("!demo0002")
+    assert state["changed"] and state["ready"] and abs(state["changed_at"] - time.time()) < 10
+    # keep the old one: said no more for that key, said again for yet another
+    assert client.post("/api/radios/%s/nodes/!demo0002/key" % rid, json={"use": "maybe"}, headers=H).status_code == 400
+    kept = client.post("/api/radios/%s/nodes/!demo0002/key" % rid, json={"use": "old"}, headers=H).json()
+    assert kept["public_key"] == old and "changed" not in ready("!demo0002")
+    hear("!demo0002", new)
+    time.sleep(0.3)
+    assert "changed" not in ready("!demo0002")
+    hear("!demo0002", third)
+    wait(lambda: store.node(rid, "!demo0002")["key_new"] == third)
+    assert ready("!demo0002")["changed"]
+    # use the new one: it goes into the radio and is the key kept
+    used = client.post("/api/radios/%s/nodes/!demo0002/key" % rid, json={"use": "new"}, headers=H).json()
+    assert used["public_key"] == third and not used["key_new"] and "changed" not in ready("!demo0002")
+    assert client.post("/api/radios/%s/call" % rid, json={"method": "key_of", "args": {"node_id": "!demo0002"}}, headers=H).json()["result"] == third
+    assert client.post("/api/radios/%s/nodes/!demo0002/key" % rid, json={"use": "new"}, headers=H).status_code == 409     # nothing to decide now
+    assert any(a["what"] == "node key" for a in store.audit_list())
+    # a key from a contact code: another key over the air is said too, and the code's key stays until decided
+    from meshfu.drivers.demo import DemoDriver
+    assert client.post("/api/contact-code/add", json={"text": DemoDriver.code_for("!demo0004", "Delta", "D", key=old)}, headers=H).status_code == 200
+    assert store.node(rid, "!demo0004")["key_from"] == "code"
+    hear("!demo0004", new)
+    n = wait(lambda: (lambda r: r if r.get("key_new") else None)(store.node(rid, "!demo0004")))
+    assert n["public_key"] == old and n["key_from"] == "code" and n["key_new"] == new
+    used = client.post("/api/radios/%s/nodes/!demo0004/key" % rid, json={"use": "new"}, headers=H).json()
+    assert used["public_key"] == new and used["key_from"] is None and not used["key_new"]
+    # the radio's own list is what the radio uses: when it reports another key, that one is kept and nothing is asked
+    hear("!demo0003", old)
+    wait(lambda: (store.node(rid, "!demo0003") or {}).get("public_key") == old)
+    radios.record(rid, {"nolog": True, "facts": [{"fact": "node", "node_id": "!demo0003", "public_key": new, "heard": False}]})
+    n = store.node(rid, "!demo0003")
+    assert n["public_key"] == new and not n["key_new"]
+
+
+def test_contacts_nodes_are_kept_in_the_radios_list_only_when_set(client):
+    """A radio's own list of nodes is short (measured: 200 places, 395 nodes heard); when it is full the radio drops the
+    node it has not heard for longest, with its key, and never a favorite. Off unless set. When set, the nodes of people
+    in Contacts are marked as favorites, a few at a time, each once; a radio that gives favorites another meaning
+    (Client Base) is left alone and its Radio tab says why."""
+    radios = client.app.state.radios
+    rid = add(client, "kf1", absent=["!demo0005"])
+    wait(lambda: len(client.get("/api/radios/%s/nodes" % rid, headers=H).json()) >= 5)
+    client.post("/api/people", json={"name": "Ann", "nodes": [{"radio": rid, "node_id": "!demo0002"}, {"radio": rid, "node_id": "!demo0005"}]}, headers=H)
+    client.post("/api/people", json={"name": "Bo", "nodes": [{"radio": rid, "node_id": "!demo0003"}]}, headers=H)
+    assert client.portal.call(radios.keep_contacts_step) == []                       # off: the radio is not written to
+    assert client.put("/api/radios/%s/keys" % rid, json={"keep": True}, headers=H).json()["keep"] is True
+    got = client.portal.call(radios.keep_contacts_step)
+    assert sorted(n for _, n in got) == ["!demo0002", "!demo0003"]                   # the contacts' nodes the radio has; not the one it lacks
+    assert client.portal.call(radios.keep_contacts_step) == []                       # each once
+    client.post("/api/people", json={"name": "Cy", "nodes": [{"radio": rid, "node_id": "!demo0004"}]}, headers=H)
+    assert client.portal.call(radios.keep_contacts_step) == [(rid, "!demo0004")]     # a contact added later
+    assert client.put("/api/radios/%s/keys" % rid, json={"keep": False}, headers=H).json()["keep"] is False
+    client.post("/api/people", json={"name": "Di", "nodes": [{"radio": rid, "node_id": "!demo0001"}]}, headers=H)
+    assert client.portal.call(radios.keep_contacts_step) == []
+    assert any(a["what"] == "contacts kept in the radio's list" for a in client.app.state.store.audit_list())
+    # a Client Base radio: nothing is set, and the reason is shown
+    base = add(client, "kf2", base=True)
+    wait(lambda: len(client.get("/api/radios/%s/nodes" % base, headers=H).json()) >= 5)
+    client.post("/api/people", json={"name": "Ed", "nodes": [{"radio": base, "node_id": "!demo0002"}]}, headers=H)
+    client.put("/api/radios/%s/keys" % base, json={"keep": True}, headers=H)
+    assert client.portal.call(radios.keep_contacts_step) == []
+    assert "Client Base" in client.get("/api/radios/%s/keys" % base, headers=H).json()["keep_note"]

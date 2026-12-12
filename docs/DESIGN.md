@@ -227,7 +227,8 @@ Added 2026-12-05, second round:
   map (United States NEXRAD or a world radar) and the US warnings in force, fetched by the server so that devices
   which reach only the server still get them. It starts off; it is the only part that asks the internet.
 - **Place names** kept on the machine (`services/places.py`): Census Gazetteer for the United States, GeoNames
-  cities for the world, brought in once with `meshfu places fetch`. The **Town locator** plugin uses them.
+  cities for the world, brought in once from the Admin pane (Place names) or with `meshfu places fetch`. The **Town
+  locator** plugin uses them, and a quick response's `{municipality}` and `{admin}` are filled from them.
   Plugins got `places` and `map` (draw on the main map).
 - **Phone app:** the page installs to a home screen (manifest, icons, a worker that keeps the page's own files so
   it opens without the server and says so). Needs https, as browsers demand. Two-finger zoom works on the map and

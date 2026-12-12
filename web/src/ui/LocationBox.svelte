@@ -5,6 +5,7 @@
   import IconPicker from './IconPicker.svelte'
   import { sorter } from '../lib/sorting.svelte'
   import SortPick from './SortPick.svelte'
+  import { t } from '../lib/i18n.svelte'
 
   const loc = $derived(app.location)
   const admin = $derived(app.me.role === 'admin'), can = $derived(app.me.role !== 'viewer')
@@ -76,6 +77,7 @@
         </div>
         <div class="small soft">{NAMES[s.kind][1]}</div>
         <div class="small">{#if s.fix}{fmt(s.fix)} · {s.kind === 'fixed' ? (s.fix.who || 'set manually') : ago(s.fix.t)}{:else if !s.on}<span class="soft">Disabled</span>{:else}<span class="soft">{s.note || 'No position yet'}</span>{/if}</div>
+        {#if s.on && s.fix && s.via}<div class="small soft">{t("Read at the computer's own address, {addr}.", { addr: s.via })}</div>{/if}
         {#if admin && (s.kind === 'gpsd' || s.kind === 'nmea')}
           <form class="row small" onsubmit={(e) => { e.preventDefault(); put({ [s.kind]: { addr: addr[s.kind] ?? s.addr, on: true } }) }}>
             <input value={addr[s.kind] ?? s.addr ?? ''} oninput={(e) => (addr[s.kind] = e.currentTarget.value)} placeholder={s.kind === 'gpsd' ? '127.0.0.1:2947' : 'tcp:HOST:PORT or /dev/ttyUSB1'} aria-label="Address" /><button>Set</button>

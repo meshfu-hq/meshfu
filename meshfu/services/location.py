@@ -125,6 +125,17 @@ def parse_nmea(line):
     return out if valid(out["lat"], out["lon"]) else None
 
 
+MODEM_NOT_ALLOWED = ("ModemManager will not give MeshFu the modem's position: it answers root and people logged in at the computer. "
+                     "If gpsd on the computer reads the modem's GPS, use the GPS (gpsd) source instead and switch this one off "
+                     "(see \"GPS and cellular modems\" in the container guide).")
+
+
+def not_allowed(text):
+    """Whether what a tool wrote says the computer's service refused the asker (polkit, the message bus)."""
+    text = (text or "").lower()
+    return any(w in text for w in ("not authorized", "unauthorized", "accessdenied", "access denied"))
+
+
 def parse_mmcli(text):
     """Output of `mmcli -m any --location-get -J` -> (fix fields or None, words about what the modem gave)."""
     try:
@@ -161,6 +172,7 @@ class Location:
         self.store, self.radios = store, radios
         self.conf = dict(DEFAULTS, **(store.pref("location") or {}))
         self.fixes, self.notes = {}, {}             # kind -> latest fix; kind -> words about the source's state
+        self.via = {}                               # kind -> the address it is read at, when not the one set
         self.best = None
         self._tasks, self._written = [], {}
         self._mmcli = mmcli or shutil.which("mmcli")
@@ -244,6 +256,7 @@ class Location:
             f = self._fresh(k, now)
             conf = self.conf.get(k) if isinstance(self.conf.get(k), dict) else {}
             sources.append({"kind": k, "on": k == "fixed" or bool(conf.get("on", True)), "addr": conf.get("addr"), "fix": f,
+                            "via": self.via.get(k, ""),      # the address it is read at, when that is not the one set (a container on a network of its own)
                             "note": self.notes.get(k, "") if not f else "", "in_use": bool(f and self.best and f["source"] == self.best["source"])})
         return {"fix": self.best, "sources": sources, "order": self.conf["order"], "fixed": self.conf.get("fixed"), "follow": self.conf.get("follow") or {}, "blur": self.conf.get("blur") or {}}
 
@@ -346,6 +359,7 @@ class Location:
                     if hello:
                         writer.write(hello)
                 connected = True
+                self.via[kind] = "%s:%s" % (via, port) if via else ""
                 self.notes[kind] = "Connected through the computer's address %s, waiting for a fix" % via if via else "Connected, waiting for a fix"
                 while True:
                     line = await asyncio.wait_for(reader.readline(), 60)
@@ -357,6 +371,7 @@ class Location:
             except asyncio.CancelledError:
                 raise
             except Exception as e:
+                self.via.pop(kind, None)
                 self.notes[kind] = "Can't reach %s (%s)" % (addr, str(e)[:80] or e.__class__.__name__)
                 host = addr.rpartition(":")[0].strip("[]")
                 if connected:                    # it was reached, then went quiet or closed: tried again shortly
@@ -382,10 +397,13 @@ class Location:
     async def _modem(self):
         while True:
             try:
-                proc = await asyncio.create_subprocess_exec(self._mmcli, "-m", "any", "--location-get", "-J", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-                out, _ = await asyncio.wait_for(proc.communicate(), 15)
+                proc = await asyncio.create_subprocess_exec(self._mmcli, "-m", "any", "--location-get", "-J", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+                out, err = await asyncio.wait_for(proc.communicate(), 15)
                 fix, words = parse_mmcli(out.decode("utf-8", "replace")) if proc.returncode == 0 else (None, "No modem found")
-                if proc.returncode != 0 and in_container() and not os.path.exists("/run/dbus/system_bus_socket"):
+                if proc.returncode != 0 and not_allowed(err.decode("utf-8", "replace")):
+                    # the modem is there, but ModemManager answers only root and people logged in at the computer
+                    words = MODEM_NOT_ALLOWED
+                elif proc.returncode != 0 and in_container() and not os.path.exists("/run/dbus/system_bus_socket"):
                     # ModemManager runs on the computer and answers over its system message bus, which the container has not got
                     words = ("ModemManager on the computer can't be reached from inside MeshFu's container. If gpsd on the computer reads the "
                              "modem's GPS, use the GPS (gpsd) source instead and switch this one off (see \"GPS and cellular modems\" in the container guide).")

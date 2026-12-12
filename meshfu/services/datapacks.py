@@ -79,18 +79,32 @@ class DataPacks:
             with open(to, "wb") as fh:
                 shutil.copyfileobj(r, fh, 1024 * 1024)
 
+    LIST_FOR, LIST_AGAIN = 15 * 60, 60       # the project's list is kept this long; after a failure it is asked again sooner
+
+    def _release_list(self):
+        """The project's list of data packs. Kept for a quarter of an hour: the page reads the catalog every few seconds
+        while a pack is being installed, and each reading used to ask the internet again."""
+        import time
+        kept = getattr(self, "_listed", None)
+        if kept and time.time() < kept[0]:
+            return kept[1]
+        try:
+            rows = [r for r in json.loads(self._fetch(RELEASE + "data-packs.json")) if isinstance(r, dict) and r.get("id") and r.get("file")]
+            self._listed = (time.time() + self.LIST_FOR, rows)
+        except Exception:
+            rows = kept[1] if kept else []           # the last list read, if any, until the project answers again
+            self._listed = (time.time() + self.LIST_AGAIN, rows)
+        return rows
+
     def catalog(self):
         """{id: {id, name, kind, version, file, sha256, bytes, about, where}}, nearest source first."""
         from ..plugin_host.getter import machine
         mine = lambda r: r.get("machine", "any") in ("any", machine())
         out = {}
         if not self.is_dark():
-            try:
-                for r in json.loads(self._fetch(RELEASE + "data-packs.json")):
-                    if mine(r):
-                        out[r["id"]] = dict(r, where=RELEASE + r["file"])
-            except Exception:
-                pass
+            for r in self._release_list():
+                if mine(r):
+                    out[r["id"]] = dict(r, where=RELEASE + r["file"])
         for folder in reversed(self.folders()):
             path = os.path.join(folder, "data-packs.json")
             if os.path.isfile(path):

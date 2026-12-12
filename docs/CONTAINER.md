@@ -84,7 +84,7 @@ route engine and the print worker (each is another service with its own data), a
 | Bluetooth radios | `-v /run/dbus:/run/dbus:ro` | BlueZ runs on the host; the container talks to it |
 | SMS, a modem's position | `-v /run/dbus:/run/dbus:ro` and user `0:0` | ModemManager runs on the host and answers only root from a container |
 | GPS | on the host's network, nothing; otherwise see [GPS and cellular modems](#gps-and-cellular-modems) | |
-| Paper printing | on the host's network, nothing (CUPS at `localhost:631`); otherwise `-v /run/cups/cups.sock:/run/cups/cups.sock` or `CUPS_SERVER` | |
+| Paper printing | on the host's network, nothing (CUPS at `localhost:631`); otherwise `-v /run/cups:/run/cups:ro` or `CUPS_SERVER` | The folder, not the socket file in it: see [Devices and the computer's services](#devices-and-the-computers-services) |
 | TAK server management, voice, video | `-v /var/run/docker.sock:/var/run/docker.sock` and the socket's group | Whoever can use the socket controls the machine. Share it only with that in mind |
 | Maps, routes, print | `MESHFU_TILES`, `MESHFU_ROUTER`, `MESHFU_PRINTER` | Each is another service; MeshFu works without them |
 
@@ -130,13 +130,37 @@ something is out of reach. It lists serial ports without opening them (opening a
 | Bluetooth radios | BlueZ on the computer, over its system message bus (D-Bus) | Yes: `/run/dbus` | `/run/dbus:/run/dbus:ro` |
 | SMS and a modem's position | ModemManager on the computer, over D-Bus | Yes: `/run/dbus`, and root in the container (ModemManager answers root and people logged in at the computer) | `/run/dbus:/run/dbus:ro` and `user: "0:0"`, or the modem's GPS through gpsd |
 | GPS | gpsd, at `127.0.0.1:2947` unless set otherwise, or an NMEA device | Yes: on the host's network, `127.0.0.1` is the computer | gpsd listening on the network's gateway (below) |
-| Printers | CUPS: its socket, or `localhost:631` | Yes, through `localhost:631` | `/run/cups/cups.sock:/run/cups/cups.sock`, or `CUPS_SERVER` |
+| Printers | CUPS: its socket, or `localhost:631` | Yes, through `localhost:631` | `/run/cups:/run/cups:ro`, or `CUPS_SERVER` |
 | Docker (the TAK installer; the TAK, voice and video servers) | its socket | Full setup only | Full setup only |
 | SDR receivers, read through a decoder program on the computer or another one (LoRa, aircraft, ships, wireless sensors, weather radio) | the decoder's output (UDP, TCP, ZeroMQ or HTTP) | Yes, as any network service | Yes, as any network service |
 | An RTL-SDR that MeshFu Super runs its own decoder with (Wireless sensors, Weather radio alerts) | `/dev/bus/usb`: rtl_433, or rtl_fm and multimon-ng, in the image | With `compose.sdr.yaml` as well (below) | The same rule and `/dev`, or `devices:` for the receiver |
 
 Nothing else of the computer is used: voice is recorded and played by the browser, and radios on the computer's GPIO
 pins (a LoRa hat) are reached through the program that drives them, such as meshtasticd, over the network.
+
+**What decides it is the network, not privileges.** A privileged container is let in to the computer's devices (USB,
+serial). gpsd, CUPS, ModemManager and BlueZ are not devices but programs on the computer, which answer on its own
+`127.0.0.1` or on a socket file; a container reaches those when it is on the computer's network or when the socket's
+folder is handed to it, privileged or not. That is why the Standard setup, which is not privileged, reaches all of
+them, and a privileged container on a network of its own reaches none of them until they are handed in.
+
+**Hand in the folder, not the socket file.** `/run/cups:/run/cups:ro` and `/run/dbus:/run/dbus:ro`, not
+`/run/cups/cups.sock:/run/cups/cups.sock`. A service makes a new socket file each time it starts; a container that
+was given the file by itself keeps the old one, which leads nowhere, and loses the printers until the container is
+restarted. Devices check says so when it sees it.
+
+**Radios elsewhere on the network** (a radio with Wi-Fi or Ethernet, meshtasticd, a radio head, an MQTT broker, a TAK
+server) need nothing but a way there. On the computer's network MeshFu reaches what the computer reaches. From a
+network of its own it goes out through the computer, which works unless a firewall on the computer lets only certain
+ranges through to the radios' network: then that rule has to name MeshFu's network (pin its range in the compose
+file, so that it stays the same). Network check, beside Devices check, tries every radio that has an address and says
+from which of MeshFu's addresses it went.
+
+**Radios and decoders that send to MeshFu** (MeshCom, and the UDP output of the decoders for LoRa by SDR, aircraft
+and ships, wireless sensors and weather radio alerts) reach it on the computer's network as they are. On a network
+of its own, publish the port each one sends to (`ports: ["1799:1799/udp"]` for MeshCom). Reticulum's automatic
+interface, which finds other nodes on the local network by itself, works only on the computer's network; its TCP and
+radio interfaces work on either.
 
 The `--more-serial` rules are kept narrow: ttyS0 to ttyS3 by number (4:64 to 4:67) rather than all of major 4, which
 also holds the computer's text consoles, and the whole of 204 (ttyAMA and other board serial ports) and 216 (rfcomm).
@@ -194,14 +218,17 @@ computer's services and devices unless they are handed to it:
 
 - **gpsd** on the computer usually listens on `127.0.0.1:2947`, but inside the container `127.0.0.1` is the container
   itself. Have gpsd also listen on the address of MeshFu's container network on the computer (its gateway, for
-  example `172.23.0.1`: `docker network inspect <network> -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}'`), and enter
-  that address under Settings, Location, GPS (gpsd), or leave `127.0.0.1:2947` there: MeshFu tries the computer's
-  address by itself. With gpsd started by systemd, a drop-in does it:
+  example `172.23.0.1`: `docker network inspect <network> -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}'`). The GPS
+  address in MeshFu can stay `127.0.0.1:2947`: MeshFu tries the same port on the computer by itself. With gpsd started
+  by systemd, a drop-in does it:
 
   ```
   sudo systemctl edit gpsd.socket
   # add:
   [Socket]
+  ListenStream=
+  ListenStream=/run/gpsd.sock
+  ListenStream=127.0.0.1:2947
   ListenStream=172.23.0.1:2947
   FreeBind=yes
   # then
@@ -209,8 +236,16 @@ computer's services and devices unless they are handed to it:
   sudo systemctl start gpsd.socket gpsd.service
   ```
 
-  `FreeBind` lets gpsd take the address before Docker has created the network at start-up. The local network can't
-  reach that address; the computer and its containers can.
+  The list is written out again (the empty `ListenStream=` clears the packaged one) because gpsd serves only the
+  first two network addresses systemd hands it: the packaged list already holds two, `[::1]:2947` and
+  `127.0.0.1:2947`, and a third takes connections and never answers (seen with gpsd 3.25). Here the container
+  network's address takes the place of `[::1]:2947`; programs on the computer that ask for `localhost` still get
+  `127.0.0.1`. `FreeBind` lets gpsd take the address before Docker has created the network at start-up. The local
+  network can't reach that address; the computer and its containers can.
+
+  Restarting gpsd makes it forget a USB receiver that was added when it was plugged in. Unplug it and plug it in
+  again, or name it: `sudo gpsdctl add /dev/ttyACM0`. Receivers listed in gpsd's own settings (`DEVICES` in
+  `/etc/default/gpsd`) come back by themselves.
 - **Without changing gpsd**: a small relay beside MeshFu, on the computer's network, passes the gateway address on to
   `127.0.0.1:2947`. It is part of MeshFu's own image (`meshfu.hostrelay`, from 0.99.3), so nothing more is
   downloaded; add it to the compose file (or an override) and start it with `docker compose up -d host-relay`:
@@ -235,7 +270,7 @@ computer's services and devices unless they are handed to it:
 
   With either way, the GPS address in MeshFu can stay `127.0.0.1:2947`: in a container on a network of its own,
   MeshFu tries the same port on the computer by itself when `127.0.0.1` does not answer, and Settings, Location
-  says which address it used.
+  and Devices check say which address it used.
 
   The gpsd drop-in is simpler and has one part less to keep running; the relay is for where gpsd's settings are not
   yours to change.

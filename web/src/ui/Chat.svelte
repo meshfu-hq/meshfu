@@ -75,9 +75,19 @@
     FIELD.lastIndex = 0
     const m = replyTo || [...app.messages].reverse().find((x) => x.direction === 'rx')
     const fix = app.location?.fix
-    let town = '', admin = '', country = ''
-    if (/[{<]\s*(municipality|town|admin|country)\s*[}>]/i.test(template) && fix) {
-      const p = (await api(`/api/places/near?lat=${fix.lat}&lon=${fix.lon}&limit=1&km=50`).catch(() => []))[0] || {}
+    let town = '', admin = '', country = '', why = ''
+    const wantsPlace = /[{<]\s*(municipality|town|admin|country)\s*[}>]/i.test(template)
+    if (wantsPlace && !fix) why = "This server's position is not known, so the place could not be filled in. An administrator sets it under Settings, Location."
+    if (wantsPlace && fix) {
+      const near = await api(`/api/places/near?lat=${fix.lat}&lon=${fix.lon}&limit=1&km=50`).catch(() => null)
+      const p = near?.[0] || {}
+      if (!near?.length) {
+        // say why: most often the server has no list of place names yet (it is fetched once, by an administrator)
+        const have = near ? await api('/api/places').catch(() => null) : null
+        why = !near ? 'The place could not be looked up. Check the message before sending.'
+          : have && !have.places ? 'This server has no list of place names yet, so the place could not be filled in. An administrator fetches it once under Admin, Place names.'
+          : "No place within 50 km of this server's position is in its list of place names. An administrator can fetch another list under Admin, Place names."
+      }
       town = p.name || ''
       admin = p.country === 'CA' ? CA_ADMIN[String(p.admin || '').padStart(2, '0')] || '' : p.admin || ''
       try { country = p.country ? new Intl.DisplayNames([document.documentElement.lang || navigator.language || 'en'], { type: 'region' }).of(p.country) || p.country : '' } catch { country = p.country || '' }
@@ -91,7 +101,10 @@
     }
     const missing: string[] = []
     text = template.replace(FIELD, (_all, k) => { const v = value[k.toLowerCase()]; if (!v) missing.push(k.toLowerCase()); return v || '?' })
-    if (missing.length) say('Could not fill in: ' + [...new Set(missing)].join(', ') + '. Check the message before sending.')
+    const PLACE = ['municipality', 'town', 'admin', 'country']
+    const others = [...new Set(missing)].filter((k) => !(why && PLACE.includes(k)))
+    if (why) say(why)                              // the reason, not only the names of the fields left open
+    else if (others.length) say('Could not fill in: ' + others.join(', ') + '. Check the message before sending.')
   }
   function addCoords() {
     const fix = app.location?.fix
@@ -146,6 +159,7 @@
     RATE_LIMIT_EXCEEDED: 'Not delivered: too many messages in a short time. Wait a little and send again.',
     NOT_AUTHORIZED: 'Not delivered: the other node refused it.',
     GOT_NAK: 'Not delivered: a node on the way refused it.',
+    NO_WORD: 'Not confirmed: the radio never said what became of this message. It may not have gone out.',
   }
   // the same word from the radio means something else in a private conversation (seen on real radios: sent with a key that
   // was not the node's own, the node answered NO_CHANNEL: it could not read the message)
@@ -158,7 +172,7 @@
   const keeps = (rid: string) => ((app.radios.find((r) => r.id === rid) as any)?.about?.extras || []).includes('has_key')
   // the key before the first message: when a conversation with one node is opened, MeshFu sees that the radio has
   // that node's key (it puts in one it already holds, or asks the node), so the first message need not wait for it
-  let keyState = $state<{ ready: boolean; asked: boolean; was: boolean; from?: string } | null>(null)
+  let keyState = $state<{ ready: boolean; asked: boolean; was: boolean; from?: string; askedAt?: number; againAt?: number; changed?: boolean } | null>(null)
   $effect(() => {
     const rid = conv?.radio, peer = conv?.peer
     keyState = null
@@ -167,12 +181,23 @@
     const look = async () => {
       const out = await api(`/api/radios/${rid}/keys/ready`, 'POST', { peer }).catch(() => null)
       if (stop || !out || !out.needed) return
-      keyState = { ready: out.ready, asked: out.asked, was: (keyState?.was ?? false) || !out.ready, from: out.from }
+      keyState = { ready: out.ready, asked: out.asked, was: (keyState?.was ?? false) || !out.ready, from: out.from, askedAt: out.asked_at, againAt: out.ask_again_at, changed: !!out.changed }
       if (!out.ready && ++tries < 150) timer = setTimeout(look, 6000)       // looks again until it is there (15 minutes at most)
     }
     look()
-    return () => { stop = true; clearTimeout(timer) }
+    relook = look
+    return () => { stop = true; clearTimeout(timer); relook = null }
   })
+  let relook: (() => void) | null = null
+  // the node announces another key than the one the radio uses for it: a person decides which one counts
+  async function decideKey(use: 'new' | 'old') {
+    if (!conv?.peer) return
+    if (use === 'new' && !confirm(t('Use the new key for this node? Do this when you know its owner reset it or changed its keys. If you are not sure, ask the person another way first.'))) return
+    const out = await attempt(() => api(`/api/radios/${conv!.radio}/nodes/${encodeURIComponent(conv!.peer!)}/key`, 'POST', { use }))
+    if (!out) return
+    say(use === 'new' ? 'The new key is in the radio. Messages to this node use it now.' : 'The old key is kept.')
+    relook?.()
+  }
   async function askKey(rid: string, peer: string) {
     const out = await attempt(() => api(`/api/radios/${rid}/nodes/${encodeURIComponent(peer)}/tool`, 'POST', { name: 'nodeinfo' }))
     if (out) say(out.text)
@@ -264,8 +289,14 @@
         <button class="small" onclick={() => { app.settingsTab = 'history'; app.tab = 'look' }}>All history settings</button>
       </div>
     {/if}
+    {#if keyState?.changed}
+      <div class="small keynote changed" role="status">
+        <span>This node now announces a different key than the one your radio has for it. Its owner may have reset it; someone posing as this node would look the same. Until the new key is used, this node may not be able to read your messages.</span>
+        <span class="row"><button class="small" onclick={() => decideKey('new')}>Use the new key</button><button class="small" onclick={() => decideKey('old')}>Keep the old key</button></span>
+      </div>
+    {/if}
     {#if keyState && !keyState.ready}
-      <p class="small soft keynote" role="status">{keyState.asked ? "Asked this node for its key. It can take a minute, and some nodes answer only now and then. A message you send meanwhile waits for the key. A contact code from the person is the sure way." : "Your radio doesn't have this node's key yet. A message to it waits until the key arrives."}</p>
+      <p class="small soft keynote" role="status">{#if keyState.asked && keyState.askedAt && keyState.againAt}{t('Asked this node for its key at {when}. It can take a minute. A node answers such a request once in 12 hours, and asking again starts that time over, so MeshFu asks again only after {time}. A message you send meanwhile waits for the key. A contact code from the person is the sure way.', { when: clock(keyState.askedAt), time: clock(keyState.againAt) })}{:else if keyState.asked}Asked this node for its key. It can take a minute, and some nodes answer only now and then. A message you send meanwhile waits for the key. A contact code from the person is the sure way.{:else}Your radio doesn't have this node's key yet. A message to it waits until the key arrives.{/if}</p>
     {:else if keyState?.from === 'mqtt'}
       <p class="small soft keynote" role="status">This node's key came over MQTT, not over the air. It is less sure: compare keys with the person if it matters.</p>
     {:else if keyState?.was}
@@ -414,6 +445,8 @@
   .cardnote { margin-top: 0.3em; padding-top: 0.3em; border-top: 1px dashed var(--line); }
   .offmesh { border-left: 3px solid var(--warn, #c80); padding: 0.2em 0.6em; margin: 0.3em 0.5em; }
   .keynote { margin: 0; padding: 0.25em 0.75em; }
+  .keynote.changed { display: flex; flex-wrap: wrap; gap: 0.4em 0.8em; align-items: center; border-left: 3px solid var(--bad, #c0392b); background: color-mix(in srgb, var(--bad, #c0392b) 8%, transparent); padding: 0.4em 0.75em; }
+  .keynote.changed .row { gap: 0.4em; }
   @media (max-width: 600px) {          /* on a phone the quick responses are one row to swipe, not seven rows (after the rule above, to win) */
     .macros { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
     .macros .macro { flex: none; } .macros .macro button { white-space: nowrap; }

@@ -10,9 +10,10 @@ from ..drivers.base import RadioError
 log = logging.getLogger("meshfu.radios")
 
 KEY_WAIT_S = 15 * 60                # how long a direct message waits for the other node's key before it is given up
-KEY_ASK_GAP_S = 60                  # a node just asked for its key is not asked again within this (opening a conversation, then sending)
-KEY_OPEN_EVERY_S = 60 * 60          # opening a conversation asks a node for its key at most this often (a node on current
-                                    # firmware answers one asker once in 12 hours at most, so asking again soon only costs airtime)
+KEY_ASK_EVERY_S = 12 * 3600         # MeshFu asks a node for its key once in this time by itself. A node on current firmware answers
+                                    # one asker's request once in 12 hours, and a request it ignores starts that time over
+                                    # (firmware source, NodeInfoModule): asking again sooner only puts the answer off
+KEY_ASK_PRESSED_S = 15 * 60         # "Ask again", pressed by a person, asks once more after this: the first request may not have arrived
 KEY_COLLECT_EVERY_S = 5 * 60        # getting keys ahead of time: one node at most per radio in this time...
 KEY_COLLECT_NODE_S = 24 * 3600      # ...each node at most once in this time...
 KEY_COLLECT_HEARD_S = 2 * 3600      # ...and only nodes heard within this time
@@ -20,6 +21,8 @@ KEY_MODES = ("off", "contacts", "direct")
 KEYS_OVER_MQTT = {"meshtastic": ("meshtastic-mqtt",), "demo": ("demo",)}    # the kinds of MQTT connection whose keys a radio of a kind can use
 WAITING = "waiting: its key"        # the ack of a direct message kept back until the other node's key arrives
 NO_KEY = "failed: KEY_NOT_RECEIVED"
+WORD_WITHIN_S = 5 * 60              # a radio that reports on every text does so within a minute or two; after this none is expected
+NO_WORD = "failed: NO_WORD"         # the radio took the message and never said what became of it
 
 
 class Gate:
@@ -53,8 +56,10 @@ class Radios:
         self.key_wait = KEY_WAIT_S
         self._key_waits = None          # {(radio_id, peer)} with direct messages kept back for a key; read from the database when first needed
         self._wait_since = {}           # message id -> when its present wait began (a new "Ask again" starts a new one)
-        self._key_asked = {}            # (radio_id, node_id) -> when that node was last asked for its key
+        self._key_asked = {}            # (radio_id, node_id) -> when that node was last asked for its key (kept across restarts)
+        self._asked_read = False
         self._collect_last = {}         # radio_id -> when keys were last looked for ahead of time
+        self._keep_note = {}            # radio_id -> why contacts' nodes cannot be kept in that radio's list
         self.collect_every = KEY_COLLECT_EVERY_S
         hub.listeners.append(self._on_event)
 
@@ -95,7 +100,7 @@ class Radios:
             return
         await asyncio.sleep(0.3)                 # the driver has noted the refusal by now
         try:
-            if await self._key_ready(p, m["peer"], ask=True, radio_id=radio_id, gap=10):
+            if await self._key_ready(p, m["peer"], ask=True, radio_id=radio_id):
                 await self._send_kept(radio_id, p, m)
                 return
         except RadioError:
@@ -160,10 +165,27 @@ class Radios:
     # ---- direct messages and the other node's key. Newer Meshtastic firmware sends a direct message only with the other
     # node's public key in the radio's own node list (otherwise PKI_SEND_FAIL_PUBLIC_KEY, and nothing is sent). The key
     # comes in the node's details: broadcast every few hours, sent when asked, or put there from what MeshFu already knows.
-    async def _key_ready(self, p, peer, ask, radio_id=None, gap=KEY_ASK_GAP_S):
+    def asked_at(self, radio_id, peer):
+        """When that node was last asked for its key (0: not that is known). Kept across restarts: the other node's
+        12 hours do not start over because MeshFu did."""
+        if not self._asked_read:
+            self._asked_read = True
+            for k, t in (self.store.pref("key_asked") or {}).items():
+                rid, _, nid = k.partition("\t")
+                self._key_asked.setdefault((rid, nid), t)
+        return self._key_asked.get((radio_id, peer), 0)
+
+    def _note_asked(self, radio_id, peer, now=None):
+        now = now or time.time()
+        self.asked_at(radio_id, peer)
+        self._key_asked[(radio_id, peer)] = now
+        keep = sorted(((k, t) for k, t in self._key_asked.items() if now - t < KEY_COLLECT_NODE_S), key=lambda kt: kt[1])[-2000:]
+        self.store.set_pref("key_asked", {"%s\t%s" % k: t for k, t in keep})
+
+    async def _key_ready(self, p, peer, ask, radio_id=None, gap=KEY_ASK_EVERY_S):
         """Whether a direct message can go to peer now. A key MeshFu already holds for that node (from any radio of the
         same kind) is put into the radio's list; otherwise, when ask, the node is asked for its details, with its key
-        (not again within gap seconds of the last time, when the radio is named)."""
+        (not again within gap seconds of the last time, when the radio is named: once in 12 hours by itself)."""
         try:
             if await p.call("has_key", node_id=peer):
                 return True
@@ -183,12 +205,12 @@ class Radios:
             except RadioError:
                 pass
         if ask and any(t[0] == "nodeinfo" for t in p.about.get("node_tools") or ()):
-            if radio_id and time.time() - self._key_asked.get((radio_id, peer), 0) < gap:
-                return False                             # asked a moment ago (the conversation was just opened): the answer is on its way
+            if radio_id and time.time() - self.asked_at(radio_id, peer) < gap:
+                return False                             # asked already: the answer is on its way, or will not come for asking again
             try:
                 await p.call("node_tool", name="nodeinfo", node_id=peer)
                 if radio_id:
-                    self._key_asked[(radio_id, peer)] = time.time()
+                    self._note_asked(radio_id, peer)
             except RadioError:
                 pass                                     # still waits: the node's own broadcast brings the key too
         return False
@@ -198,18 +220,46 @@ class Radios:
     async def prepare_key(self, radio_id, peer):
         """A conversation with one node was opened: see that the radio has that node's key before the first message is
         written. {needed: the radio uses keys for direct messages, ready: it has this node's, asked: the node was
-        asked for it (now, or within the last while)}."""
+        asked for it (now, or within the last 12 hours; then asked_at says when and ask_again_at when MeshFu would ask
+        by itself again), from: where a key not heard over the air came from, changed: the node has been heard
+        announcing another key than the one the radio uses (changed_at: since when)}."""
         p = self.host.get(radio_id)
         if p is None or not peer or "has_key" not in (p.about.get("extras") or ()):
             return {"needed": False, "ready": True, "asked": False}
         if (p.status or {}).get("state") != "connected":
             return {"needed": True, "ready": False, "asked": False}
-        ready = await self._key_ready(p, peer, ask=not self.is_dark(), radio_id=radio_id, gap=KEY_OPEN_EVERY_S)
-        asked = not ready and time.time() - self._key_asked.get((radio_id, peer), 0) < KEY_OPEN_EVERY_S
+        ready = await self._key_ready(p, peer, ask=not self.is_dark(), radio_id=radio_id)
+        at = self.asked_at(radio_id, peer)
+        asked = not ready and time.time() - at < KEY_ASK_EVERY_S
         out = {"needed": True, "ready": ready, "asked": asked}
-        came = ready and (self.store.node(radio_id, peer) or {}).get("key_from")
-        if came:
-            out["from"] = came                           # "code" (a contact code) or "mqtt": not heard over the air by this radio
+        if asked:
+            out.update(asked_at=at, ask_again_at=at + KEY_ASK_EVERY_S)
+        row = self.store.node(radio_id, peer) or {}
+        if ready and row.get("key_from"):
+            out["from"] = row["key_from"]                # "code" (a contact code) or "mqtt": not heard over the air by this radio
+        if row.get("key_new") and (row.get("key_new_t") or 0) > 0:
+            out.update(changed=True, changed_at=row["key_new_t"])
+        return out
+
+    async def decide_key(self, radio_id, node_id, use_new):
+        """A node was heard announcing another key than the one this radio uses for it. use_new: that key is put into
+        the radio in place of the old one (the radio would otherwise keep the first key for good, and messages to the
+        node, written with it, could not be read); else the old key stays and the notice about this other key ends."""
+        row = self.store.node(radio_id, node_id)
+        if not row or not row.get("key_new"):
+            raise RadioError("That node has not announced another key.")
+        if not use_new:
+            return self.store.key_change(radio_id, node_id, keep=True)
+        p = self.proc(radio_id)
+        if "add_contact" not in (p.about.get("extras") or ()):
+            raise RadioError("This radio cannot be given a node's key from here.")
+        user = {k: row.get(k) for k in ("long_name", "short_name", "hw", "role")}
+        user["public_key"] = row["key_new"]
+        await p.call("add_contact", node_id=node_id, user=user)
+        # the radio uses that key now: it is the one kept, as the radio's own list would report it
+        self.record(radio_id, {"nolog": True, "facts": [{"fact": "node", "node_id": node_id, "public_key": row["key_new"], "key_accepted": True, "heard": False}]})
+        out = self.store.key_change(radio_id, node_id)
+        self.hub.publish(radio_id, "node", out)
         return out
 
     def key_mode(self, radio_id):
@@ -299,7 +349,7 @@ class Radios:
                     continue
                 if (mode == "contacts" and not n.get("person_id")) or (mode == "direct" and n.get("hops") != 0):
                     continue
-                if now - self._key_asked.get((rid, nid), 0) < KEY_COLLECT_NODE_S:
+                if now - self.asked_at(rid, nid) < KEY_COLLECT_NODE_S:
                     continue
                 if await self._key_ready(p, nid, ask=False):
                     continue
@@ -307,7 +357,7 @@ class Radios:
                     await p.call("node_tool", name="nodeinfo", node_id=nid)
                 except RadioError:
                     continue
-                self._key_asked[(rid, nid)] = now
+                self._note_asked(rid, nid, now)
                 out.append((rid, nid))
                 break
         return out
@@ -319,6 +369,73 @@ class Radios:
                 await self.collect_keys()
             except Exception:
                 log.exception("getting keys ahead of time failed")
+            try:
+                self.give_up_unconfirmed()
+            except Exception:
+                log.exception("looking for messages the radio never reported on failed")
+            try:
+                await self.keep_contacts_step()
+            except Exception:
+                log.exception("keeping contacts' nodes in the radios' lists failed")
+
+    # ---- contacts' nodes kept in the radio's own list. A radio's list of nodes is short (100 to 250 on most boards);
+    # when it is full the radio drops the node it has not heard for longest, and that node's key with it. A favorite
+    # is never dropped. Off unless set: it writes to the radio, and a Client Base radio gives favorites another meaning.
+    KEEP_AT_ONCE = 10                   # marks set in one step (each is one message to the radio itself, none on the air)
+
+    def keep_contacts(self, radio_id):
+        return bool((self.store.pref("keep_contacts") or {}).get(radio_id))
+
+    def set_keep_contacts(self, radio_id, on):
+        radios = dict(self.store.pref("keep_contacts") or {})
+        radios.pop(radio_id, None)
+        if on:
+            radios[radio_id] = True
+        self.store.set_pref("keep_contacts", radios)
+        self._keep_note.pop(radio_id, None)
+        return bool(on)
+
+    def keep_note(self, radio_id):
+        return self._keep_note.get(radio_id, "")
+
+    async def keep_contacts_step(self):
+        """On the radios set to it: mark the nodes of people in Contacts as favorites in the radio, a few at a time.
+        Asking is free for a node already marked or not in the radio's list (nothing is sent). Returns what was marked."""
+        out = []
+        for rid in (self.store.pref("keep_contacts") or {}):
+            p = self.host.get(rid)
+            if p is None or (p.status or {}).get("state") != "connected" or "favorite" not in (p.about.get("extras") or ()) or rid in self._keep_note:
+                continue
+            marked = 0
+            for n in self.store.nodes(rid):
+                if not n.get("person_id") or marked >= self.KEEP_AT_ONCE:
+                    continue
+                try:
+                    if await p.call("favorite", node_id=n["node_id"], on=True) == "set":
+                        marked += 1
+                        out.append((rid, n["node_id"]))
+                except RadioError as e:
+                    self._keep_note[rid] = str(e)           # this radio will not have it (said on its Radio tab); tried again when set anew
+                    break
+        return out
+
+    def give_up_unconfirmed(self, now=None):
+        """A sent message stays "waiting for the radio" until the radio says what became of it. When the radio never
+        does (seen on real radios: the firmware dropped a text without a word, and it stayed pending for good, with no
+        way to send it again), it is marked as not confirmed after a while, which offers Resend. Only on radios whose
+        kind reports on every text ("acks_always"); a word from the radio that comes later still replaces the mark."""
+        now = now or time.time()
+        out = []
+        for r in self.store.radios():
+            p = self.host.get(r["id"])
+            if p is None or "acks_always" not in (p.about.get("capabilities") or ()):
+                continue
+            for m in self.store.unconfirmed_messages(r["id"], now - WORD_WITHIN_S):
+                row = self.store.give_up_message(m["id"], NO_WORD)
+                if row and row.get("ack") == NO_WORD:
+                    self.hub.publish(r["id"], "message", row)
+                    out.append(row)
+        return out
 
     def _waits(self):
         """The (radio, node) pairs with messages waiting for a key; on first use read from the database, with each
@@ -401,7 +518,7 @@ class Radios:
         if self.is_dark():
             raise RadioError("MeshFu is dark. Go live to send.")
         p = self.proc(radio_id)
-        if "has_key" not in (p.about.get("extras") or ()) or await self._key_ready(p, m["peer"], ask=True, radio_id=radio_id, gap=10):
+        if "has_key" not in (p.about.get("extras") or ()) or await self._key_ready(p, m["peer"], ask=True, radio_id=radio_id, gap=KEY_ASK_PRESSED_S):
             return await self._send_kept(radio_id, p, m)
         row = self.store.set_message_sent(message_id, None, WAITING)
         self._waits().add((radio_id, m["peer"]))

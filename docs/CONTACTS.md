@@ -75,9 +75,11 @@ arrives with its details, which nodes send every few hours, so a first message t
 has the key there sooner in four ways:
 
 - **When a conversation is opened**, the radio is given a key MeshFu already holds, or the node is asked for its
-  details (at most once an hour). Always on. Current firmware answers such a request from one asker at most once in
-  12 hours, and not within some minutes of last sending its details, so the answer may not come; a message sent
-  meanwhile waits and goes by itself when the key arrives.
+  details. Always on. Current firmware answers such a request from one asker once in 12 hours, and a request it
+  ignores starts that time over (firmware source, NodeInfoModule), so asking again sooner only puts the answer off.
+  MeshFu therefore asks a node once in 12 hours by itself, remembers it across restarts, and the conversation says
+  when it asked and when it would ask again; "Ask again" on a message asks once more after a quarter of an hour, in
+  case the first request never arrived. A message sent meanwhile waits and goes by itself when the key arrives.
 - **When the radio has dropped a node** from its own list (forgotten there, or pushed out when the list was full) while
   MeshFu still holds its key, the radio refuses the message (PKI_SEND_FAIL_PUBLIC_KEY). MeshFu then puts the key back
   and sends the same message again, by itself, once.
@@ -96,6 +98,24 @@ has the key there sooner in four ways:
   key heard over the air takes the place of one from MQTT, in MeshFu and in the radio; one from MQTT never takes the
   place of one heard over the air or read from a code. A conversation whose key came over MQTT says so.
 
+Three more things follow from how the radios behave:
+
+- **A node that announces another key.** A radio keeps the first key it has for a node and drops details that carry
+  another (seen on a real radio). After a node's keys change (its owner reset it), messages to it are then written
+  with the old key and the node cannot read them. MeshFu keeps the key the radio uses, notes the other one, and the
+  conversation says so, with two choices: "Use the new key" puts it into the radio in place of the old one, "Keep the
+  old key" ends the notice for that key. Someone posing as the node would look the same, so the choice is a
+  person's.
+- **Contacts kept in the radio's list** (off to begin with, per radio; its Radio tab, under "Keys for private
+  messages"). A radio's own list of nodes is short (100 to 250 on most boards); when it is full, the radio drops the
+  node it has not heard for longest, and that node's key with it, never a favorite. With this on, the nodes of
+  people in Contacts are marked as favorites in the radio, a few at a time, with nothing sent on the air. It is not
+  done on a radio in the Client Base role, where a favorite is a node whose messages it always passes on.
+- **A message the radio never reported on.** A Meshtastic radio says what became of every text within a minute or
+  two. One it has said nothing about after five minutes is shown as not confirmed, with Resend (seen on real radios:
+  a text the firmware dropped without a word stayed "pending" for good). The radio's own word, if it comes later,
+  replaces the mark.
+
 ## Through the API
 
 - `POST /api/people/import` `{format: "vcf" | "csv", text}`: the preview (`rows`: `row`, `name`, `action` new | update |
@@ -106,9 +126,13 @@ has the key there sooner in four ways:
   `notes`, `position`): `card`, `mesh` (and `mesh_bytes`), `vcard`, `readable`, `qr` (SVG).
 - `POST /api/people/{id}/share` `{fields, to, radio, node_id}`: send it to one of contact `to`'s ways (operators).
 - `POST /api/people/card/read` `{text}`: a card received, read: `card` and `vcard` (for the import's preview).
+- `POST /api/radios/{id}/keys/ready` `{peer}`: the key before the first message: `needed`, `ready`, `asked`,
+  `asked_at`, `ask_again_at`, `from` (code | mqtt), `changed`, `changed_at`.
+- `POST /api/radios/{id}/nodes/{node}/key` `{use: "new" | "old"}`: a node that announced another key, decided.
 - `POST /api/contact-code/read` `{text}`: what a contact code says, and what adding it would do on each radio of its
   kind (`radios`: `connected`, `own`, `has` none | same | other). Nothing is changed.
 - `POST /api/contact-code/add` `{text, radios, name}`: the key goes into those radios (all of its kind when left out)
   and the node into Contacts.
 - `GET /api/radios/{id}/contact-code`: the radio's own code (`link`, `qr` as SVG).
-- `GET`, `PUT /api/radios/{id}/keys` `{mode, mqtt}`: keys ahead of time (`off`, `contacts`, `direct`) and keys from MQTT.
+- `GET`, `PUT /api/radios/{id}/keys` `{mode, mqtt, keep}`: keys ahead of time (`off`, `contacts`, `direct`), keys from MQTT,
+  and contacts kept in the radio's list.

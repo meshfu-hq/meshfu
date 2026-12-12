@@ -15,9 +15,10 @@ In a container each needs something given to it (docs/CONTAINER.md); the fixes s
 """
 import asyncio, grp, json, os, shutil, time
 
-from .location import in_container, own_network, parse_mmcli
+from .location import in_container, not_allowed, own_network, parse_mmcli, the_computer
 
 BUS = "/run/dbus/system_bus_socket"
+CUPS_SOCK = "/run/cups/cups.sock"
 SERIAL_PREFIXES = ("ttyUSB", "ttyACM", "ttyAMA", "rfcomm")
 SDR_IDS = {"0bda:2838": "RTL-SDR (RTL2832U)", "0bda:2832": "RTL-SDR (RTL2832U)", "1d50:60a1": "Airspy", "1d50:6089": "HackRF One",
            "1df7:3000": "SDRplay", "1df7:3010": "SDRplay", "2500:0020": "Ettus USRP B200"}
@@ -68,8 +69,12 @@ T = {
     "gps_ok": "gpsd {0} answers. It reads: {1}.",
     "gps_ok_none": "gpsd {0} answers, but reads no GPS device now.",
     "gps_ok_none_fix": "Check that the GPS is plugged in and that gpsd is told about it (its DEVICES setting).",
+    "gps_ok_via": "gpsd {0} answers at the computer's own address, {2}. It reads: {1}.",
+    "gps_ok_none_via": "gpsd {0} answers at the computer's own address, {1}, but reads no GPS device now.",
+    "gps_silent": "{0} takes the connection, but gpsd says nothing there.",
+    "gps_silent_fix": "gpsd serves only the first two network addresses it is given. Put this address among the first two (see \"GPS and cellular modems\" in the container guide).",
     "gps_no": "Can't reach {0} ({1}).",
-    "gps_no_fix_c": "MeshFu runs in a container with a network of its own, where 127.0.0.1 is the container itself. Have gpsd on the computer also listen on the container network's address and enter that under Settings, Location (see the container guide).",
+    "gps_no_fix_c": "MeshFu runs in a container with a network of its own, where 127.0.0.1 is the container itself. MeshFu also tried the computer's own address, where nothing answered on that port. Have gpsd on the computer also listen on the container network's address (see \"GPS and cellular modems\" in the container guide).",
     "gps_no_fix": "Check that gpsd runs at that address, change the address, or switch the GPS (gpsd) source off, under Settings, Location.",
     "nmea_ok": "The NMEA source is there.",
     "nmea_no": "{0} is not there.",
@@ -80,9 +85,11 @@ T = {
     "lp_none": "CUPS answers; no printers are set up in it.",
     "lp_none_fix": "Add a printer in CUPS on the computer (http://localhost:631).",
     "lp_down": "No CUPS print server is reachable.",
-    "lp_down_fix_c": "Give the container the computer's CUPS socket (/run/cups/cups.sock), or set CUPS_SERVER to a print server.",
+    "lp_down_fix_c": "Give the container the computer's CUPS folder (/run/cups:/run/cups:ro), or set CUPS_SERVER to a print server.",
     "lp_down_fix": "Install and start CUPS on the computer.",
-    "lp_down_fix_hostnet": "Install and start CUPS on the computer. If it runs, give the container its socket (/run/cups/cups.sock).",
+    "lp_down_fix_hostnet": "Install and start CUPS on the computer. If it runs, give the container its folder (/run/cups:/run/cups:ro).",
+    "lp_stale": "The CUPS socket inside the container leads nowhere now: CUPS on the computer was restarted after MeshFu's container started.",
+    "lp_stale_fix": "Restart MeshFu's container. To keep it from happening again, give the container the folder (/run/cups:/run/cups:ro) instead of the socket file (see the container guide).",
     "dk_missing": "Docker's tool is not installed where MeshFu runs.",
     "dk_ok": "Docker {0} answers, for the TAK installer and the TAK, voice and video servers.",
     "dk_denied": "MeshFu may not use the Docker socket.",
@@ -228,7 +235,7 @@ async def modem_rows(mmcli=None, bus=BUS, container=False, runner=run, position=
     rc, out, err = await runner([tool, "-L", "-J"])
     if rc != 0:
         text = (err or out).lower()
-        if "not authorized" in text or "unauthorized" in text or "accessdenied" in text or "access denied" in text:
+        if not_allowed(text):
             return [row("modem", "Cellular modem", "no", say("mm_denied"), say("mm_denied_fix") if container else say("mm_denied_fix_host"))]
         if "couldn't find the modemmanager process" in text or "serviceunknown" in text or "was not provided" in text:
             return [row("modem", "Cellular modem", "info", say("mm_down"), say("mm_down_fix"))]
@@ -253,7 +260,7 @@ async def modem_rows(mmcli=None, bus=BUS, container=False, runner=run, position=
             continue
         rc, out, err = await runner([tool, "-m", str(m).rsplit("/", 1)[-1], "--location-get", "-J"])
         text = (err or out).lower()
-        if rc != 0 and ("not authorized" in text or "unauthorized" in text or "accessdenied" in text or "access denied" in text):
+        if rc != 0 and not_allowed(text):
             rows.append(row("modem", name, "no", say("mm_loc_denied"), say("mm_loc_denied_fix") if container else say("mm_loc_denied_fix_host")))
         elif rc != 0:
             rows.append(row("modem", name, "no", say("mm_failed", (err or out).strip()[:100] or "error %d" % rc)))
@@ -264,7 +271,30 @@ async def modem_rows(mmcli=None, bus=BUS, container=False, runner=run, position=
 
 
 # ---- GPS: gpsd and an NMEA source, as set under Settings, Location
-async def gps_rows(conf, container=False, own_net=False):
+async def _ask_gpsd(host, port):
+    """(gpsd's release, the devices it reads) from one short conversation; OSError when it can't be reached, TimeoutError
+    when the connection opens and gpsd says nothing."""
+    reader, writer = await asyncio.wait_for(asyncio.open_connection(host, int(port)), 4)
+    try:
+        devices = []
+        hello = json.loads((await asyncio.wait_for(reader.readline(), 3)).decode("utf-8", "replace") or "{}")
+        writer.write(b"?DEVICES;\n")
+        await writer.drain()
+        end = time.monotonic() + 3
+        while time.monotonic() < end and not devices:
+            line = await asyncio.wait_for(reader.readline(), max(0.1, end - time.monotonic()))
+            if not line:
+                break
+            msg = json.loads(line.decode("utf-8", "replace") or "{}")
+            if msg.get("class") == "DEVICES":
+                devices = [d.get("path") for d in msg.get("devices") or [] if d.get("path")]
+                break
+        return hello.get("release") or "", devices
+    finally:
+        writer.close()
+
+
+async def gps_rows(conf, container=False, own_net=False, computer=None):
     out = []
     g = conf.get("gpsd") or {}
     if not g.get("on") or not g.get("addr"):
@@ -273,31 +303,26 @@ async def gps_rows(conf, container=False, own_net=False):
         addr = g["addr"][4:] if g["addr"].startswith("tcp:") else g["addr"]
         host, _, port = addr.rpartition(":")
         host = host.strip("[]")
-        try:
-            reader, writer = await asyncio.wait_for(asyncio.open_connection(host, int(port)), 4)
+        # in a container on a network of its own, 127.0.0.1 is the container: Location then reads the same port on the
+        # computer itself, and so does this check
+        tries = [(host, "")] + ([(h, "%s:%s" % (h, port)) for h in (the_computer() if computer is None else computer)] if own_net and host in LOOPBACK else [])
+        first = None
+        for there, via in tries:
             try:
-                version, devices = "", []
-                hello = json.loads((await asyncio.wait_for(reader.readline(), 3)).decode("utf-8", "replace") or "{}")
-                version = hello.get("release") or ""
-                writer.write(b"?DEVICES;\n")
-                await writer.drain()
-                end = time.monotonic() + 3
-                while time.monotonic() < end and not devices:
-                    line = await asyncio.wait_for(reader.readline(), max(0.1, end - time.monotonic()))
-                    if not line:
-                        break
-                    msg = json.loads(line.decode("utf-8", "replace") or "{}")
-                    if msg.get("class") == "DEVICES":
-                        devices = [d.get("path") for d in msg.get("devices") or [] if d.get("path")]
-                        break
-            finally:
-                writer.close()
-            out.append(row("gps", "gpsd (%s)" % addr, "ok", say("gps_ok", version, ", ".join(devices))) if devices
-                       else row("gps", "gpsd (%s)" % addr, "no", say("gps_ok_none", version), say("gps_ok_none_fix")))
-        except (OSError, ValueError, asyncio.TimeoutError) as e:
-            why = str(e)[:80] or e.__class__.__name__
-            fix = say("gps_no_fix_c") if own_net and host in LOOPBACK else say("gps_no_fix")
-            out.append(row("gps", "gpsd (%s)" % addr, "no", say("gps_no", addr, why), fix))
+                version, devices = await _ask_gpsd(there, port)
+            except asyncio.TimeoutError:
+                first = first or row("gps", "gpsd (%s)" % addr, "no", say("gps_silent", via or addr), say("gps_silent_fix"))
+                continue
+            except (OSError, ValueError) as e:
+                why = str(e)[:80] or e.__class__.__name__
+                first = first or row("gps", "gpsd (%s)" % addr, "no", say("gps_no", addr, why), say("gps_no_fix_c") if own_net and host in LOOPBACK else say("gps_no_fix"))
+                continue
+            if devices:
+                first = row("gps", "gpsd (%s)" % addr, "ok", say("gps_ok_via", version, ", ".join(devices), via) if via else say("gps_ok", version, ", ".join(devices)))
+            else:
+                first = row("gps", "gpsd (%s)" % addr, "no", say("gps_ok_none_via", version, via) if via else say("gps_ok_none", version), say("gps_ok_none_fix"))
+            break
+        out.append(first)
     n = conf.get("nmea") or {}
     if n.get("on") and n.get("addr", "").startswith(("/", "serial:")):
         path = n["addr"].replace("serial:", "", 1)
@@ -307,11 +332,35 @@ async def gps_rows(conf, container=False, own_net=False):
 
 
 # ---- printers (CUPS)
-async def printer_rows(container=False, runner=run, own_net=True):
+def stale_socket(path):
+    """Whether a socket file is there and nothing answers behind it. A socket file handed into a container by itself
+    stays the old one when its service restarts on the computer and makes a new one."""
+    import socket, stat
+    try:
+        if not stat.S_ISSOCK(os.stat(path).st_mode):
+            return False
+    except OSError:
+        return False
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(2)
+    try:
+        s.connect(path)
+        return False
+    except ConnectionRefusedError:
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+async def printer_rows(container=False, runner=run, own_net=True, sock=CUPS_SOCK):
     if not shutil.which("lpstat"):
         return [row("printer", "Printers", "info", say("lp_missing"))]
     rc, out, err = await runner(["lpstat", "-r"])
     if rc != 0 or "is running" not in out or "not running" in out:
+        if container and stale_socket(sock):
+            return [row("printer", "Printers", "no", say("lp_stale"), say("lp_stale_fix"))]
         fix = (say("lp_down_fix_c") if own_net else say("lp_down_fix_hostnet")) if container else say("lp_down_fix")
         return [row("printer", "Printers", "no", say("lp_down"), fix)]
     rc, out, err = await runner(["lpstat", "-e"])

@@ -3,11 +3,12 @@
   import { onMount } from 'svelte'
   import { app, attempt, say } from '../lib/state.svelte'
   import { api } from '../lib/api'
+  import { pluginList } from '../lib/pluginsdk.svelte'
 
   let ask = $state(false), choice = $state<'standard' | 'high'>('standard')
   onMount(async () => {
     if (app.me.role !== 'admin') return
-    const d = await api('/api/plugins/v2').catch(() => null)
+    const d = await pluginList().catch(() => null)
     ask = !!d?.first_start
   })
   async function save() {

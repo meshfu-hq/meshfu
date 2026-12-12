@@ -18,7 +18,7 @@ GEONAMES = ("1\tDelta\tDelta\t\t39.15000\t-98.10000\tP\tPPL\tUS\t\tKS\t\t\t\t120
 
 def test_places(tmp_path):
     p = Places(str(tmp_path))
-    assert p.status() == {"places": 0, "sources": []} and p.near(39.1, -98.1) == [] and p.search("alpha") == []
+    assert p.status() == {"places": 0, "sources": [], "job": None} and p.near(39.1, -98.1) == [] and p.search("alpha") == []
     assert p.add_text(CENSUS, "gaz.txt", "census") == 3                       # the CCD is census bookkeeping, not a place
     assert p.add_text(CENSUS, "gaz.txt", "census") == 0                       # reading a file twice adds nothing
     assert p.add_text(GEONAMES, "cities.txt", "geonames", skip=("US",)) == 1
@@ -29,6 +29,52 @@ def test_places(tmp_path):
     assert [x["name"] for x in p.search("epsilon")] == ["Épsilon"] and key_of("Épsilon") == "epsilon"
     assert [x["name"] for x in p.search("falls")] == ["Beta Falls"]             # found inside a name too
     assert p.search("a") == [] and p.status()["places"] == 4
+
+
+def test_the_list_of_place_names_is_fetched_from_the_page(tmp_path):
+    """The list could be fetched only with a command on the server, which a MeshFu in a container rarely gets; a quick
+    response then left the municipality and administrative division open and nothing said why (seen on a real
+    install). An administrator fetches it from the Admin pane, in the background; not while dark, not twice at once."""
+    import threading, time
+    with TestClient(create_app(Config(data_dir=str(tmp_path), demo=True, token="tok"))) as c:
+        places = c.app.state.places
+        assert c.get("/api/places", headers=H).json() == {"places": 0, "sources": [], "job": None}
+        assert c.get("/api/places/near?lat=39.1&lon=-98.1&limit=1&km=50", headers=H).json() == []      # what a quick response got
+        hold, asked = threading.Event(), []
+
+        def stand_in(which, say=print):
+            asked.append(which)
+            hold.wait(10)
+            return places.add_text(CENSUS, "gaz.txt", "census")
+        places.fetch = stand_in
+        assert c.post("/api/places/fetch", json={"which": "mars"}, headers=H).status_code == 400
+        got = c.post("/api/places/fetch", json={"which": "us"}, headers=H).json()
+        assert got["job"]["step"] == "fetching" and got["job"]["which"] == "us"
+        assert c.post("/api/places/fetch", json={"which": "world"}, headers=H).status_code == 409        # one at a time
+        hold.set()
+        for _ in range(100):
+            job = c.get("/api/places", headers=H).json()["job"]
+            if job["step"] != "fetching":
+                break
+            time.sleep(0.05)
+        assert job["step"] == "done" and job["added"] == 3 and asked == ["us"]
+        near = c.get("/api/places/near?lat=39.1&lon=-98.1&limit=1&km=50", headers=H).json()
+        assert near[0]["name"] == "Alpha" and near[0]["admin"] == "KS"                                   # the quick response's municipality and division
+
+        def failing(which, say=print):
+            raise OSError("no route to the internet")
+        places.fetch = failing
+        c.post("/api/places/fetch", json={"which": "world"}, headers=H)
+        for _ in range(100):
+            job = c.get("/api/places", headers=H).json()["job"]
+            if job["step"] != "fetching":
+                break
+            time.sleep(0.05)
+        assert job["step"] == "failed" and "no route" in job["error"]
+        assert c.post("/api/dark", json={"on": True}, headers=H).status_code == 200                     # dark: nothing is fetched from outside
+        assert c.post("/api/places/fetch", json={"which": "us"}, headers=H).status_code == 409
+        c.post("/api/dark", json={"on": False}, headers=H)
+        assert any(a["what"] == "place names" for a in c.app.state.store.audit_list())
 
 
 def test_places_api_and_new_setting_names(tmp_path):

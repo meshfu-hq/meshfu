@@ -12,8 +12,8 @@ WORDS = ["at the bridge", "radio check", "all quiet", "moving to the hut", "copy
 
 class DemoDriver(Driver):
     protocol, title, mark = "demo", "Demo", "DM"
-    capabilities = ("channels", "direct", "position", "replies", "reactions", "waypoints")
-    extras = ("send_waypoint", "delete_waypoint", "silence", "hear", "hear_node", "has_key", "add_contact", "read_contact", "contact_code")
+    capabilities = ("channels", "direct", "position", "replies", "reactions", "waypoints", "acks_always")
+    extras = ("send_waypoint", "delete_waypoint", "silence", "hear", "hear_node", "has_key", "add_contact", "read_contact", "contact_code", "asks", "key_of", "favorite")
     key_lengths = (16, 32)
     node_tools = (("position", "Request position"), ("nodeinfo", "Ask for its key"))
     actions = (("reboot", "Restart radio", "Restart this radio now?"),)
@@ -82,6 +82,8 @@ class DemoDriver(Driver):
         if peer and self.options.get("nokey") and peer not in getattr(self, "_keyed", set()):     # as a Meshtastic node that has not met this radio yet
             self._keyed = getattr(self, "_keyed", set()) | {peer}
             ack = "failed: PKI_UNKNOWN_PUBKEY"
+        if text.startswith("[no word]"):                                                     # as a radio that took a text and never said what became of it
+            return {"packet_id": pid, "from_id": self.me["id"], "from_name": self.me["name"]}
         threading.Timer(0.05, lambda: self.emit("packet", {"t": time.time(), "dir": "rx", "via": "radio", "src": peer or "^all", "dst": self.me["id"], "kind": "routing",
                                                            "packet_id": next(self._seq), "facts": [{"fact": "ack", "packet_id": pid, "ack": ack}]})).start()
         return {"packet_id": pid, "from_id": self.me["id"], "from_name": self.me["name"]}
@@ -156,7 +158,25 @@ class DemoDriver(Driver):
         if not (user or {}).get("public_key"):
             raise RadioError("That node's key is not known.")
         self._keys = getattr(self, "_keys", set()) | {node_id}
+        self.__dict__.setdefault("_put", {})[node_id] = user["public_key"]
         return True
+
+    def favorite(self, node_id, on=True):
+        """Mark a node as a favorite in the radio's own list: "set", "already", or "absent" (not in the radio's list)."""
+        if self.options.get("base"):                     # as a Meshtastic radio in the Client Base role
+            raise RadioError("This radio is a Client Base: there a favorite is a node whose messages it always passes on, so MeshFu sets none.")
+        favs = self.__dict__.setdefault("_favs", set())
+        if node_id in (self.options.get("absent") or ()):
+            return "absent"
+        if (node_id in favs) == bool(on):
+            return "already"
+        (favs.add if on else favs.discard)(node_id)
+        self.marks = getattr(self, "marks", 0) + 1
+        return "set"
+
+    def key_of(self, node_id):
+        """For the tests: the key last put into this radio for a node."""
+        return self.__dict__.get("_put", {}).get(node_id)
 
     # ---- contact codes, as Meshtastic's contact links: a link with a node's name and key (a stand-in form of its own)
     CODE = "meshfu-demo://v/#"
@@ -189,6 +209,10 @@ class DemoDriver(Driver):
         self.emit("packet", {"t": time.time(), "dir": "rx", "via": via, "src": node_id, "dst": "^all", "kind": "nodeinfo", "packet_id": next(self._seq),
                              "facts": [{"fact": "node", "node_id": node_id, "public_key": key}]})
         return True
+
+    def asks(self):
+        """For the tests: how many times a node was asked for its details."""
+        return getattr(self, "asked", 0)
 
     def node_tool(self, name, node_id):
         if name == "nodeinfo":

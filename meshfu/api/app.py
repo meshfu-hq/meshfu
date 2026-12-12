@@ -32,6 +32,7 @@ from ..services.history import History
 from ..services.contact_codes import ContactCodes
 from ..services.gateway import Gateway, allowance as gateway_allowance
 from . import history_routes, sharing_routes, hearme_routes, simple_access
+from .compress import Compress, PageFiles
 from . import lock_routes
 from ..services.plugins import Plugins, PluginError
 from ..services.dark import Dark
@@ -342,6 +343,7 @@ def create_app(cfg, host_options=None):
     takserver = TakServer(store, cfg.data_dir)
     tak.account = takserver
     app.state.store_dir, app.state.location, app.state.maps, app.state.tak, app.state.vault = cfg.data_dir, location, maps, tak, vault
+    app.state.places = places
     app.state.store, app.state.auth, app.state.host, app.state.hub, app.state.radios, app.state.bridges, app.state.hooks = store, auth, host, hub, radios, bridges, hooks
 
     @app.exception_handler(RadioError)
@@ -1488,7 +1490,10 @@ def create_app(cfg, host_options=None):
     async def node_tool(radio_id: str, node_id: str, body: dict = Body(...), who=operator):
         radio_or_404(radio_id)
         radios.gate.ok(radio_id, False)          # counted against the radio's airtime, never refused for a person
-        return {"text": await radios.proc(radio_id).call("node_tool", name=body.get("name"), node_id=node_id)}
+        text = await radios.proc(radio_id).call("node_tool", name=body.get("name"), node_id=node_id)
+        if body.get("name") == "nodeinfo":       # a person asked the node for its details: MeshFu then does not ask again by itself for 12 hours
+            radios._note_asked(radio_id, node_id)
+        return {"text": text}
 
     @app.get("/api/answers")
     def answers_list(who=viewer):
@@ -1954,29 +1959,52 @@ def create_app(cfg, host_options=None):
     @app.post("/api/radios/{radio_id}/keys/ready")
     async def keys_ready(radio_id: str, body: dict = Body(...), who=operator):
         """A conversation with one node ({"peer"}) was opened: MeshFu sees that the radio has that node's key before
-        the first message is written, putting in a key it already holds or asking the node for it (at most once an
-        hour; a node may answer only now and then). {needed, ready, asked, from}; needed is false on radios that use
-        no keys for direct messages; from says where a key not heard over the air came from ("code" or "mqtt")."""
+        the first message is written, putting in a key it already holds or asking the node for it (once in 12 hours:
+        a node on current firmware answers one asker once in that time, and asking again starts it over).
+        {needed, ready, asked, asked_at, ask_again_at, from, changed, changed_at}; needed is false on radios that use
+        no keys for direct messages; from says where a key not heard over the air came from ("code" or "mqtt");
+        changed says the node has been heard announcing another key than the one the radio uses for it."""
         radio_or_404(radio_id)
         return await radios.prepare_key(radio_id, str(body.get("peer") or ""))
+
+    @app.post("/api/radios/{radio_id}/nodes/{node_id}/key")
+    async def node_key_decide(radio_id: str, node_id: str, body: dict = Body(...), who=operator):
+        """A node was heard announcing another key than the one this radio uses for it (the radio keeps the first key
+        it has for a node). {"use": "new"} puts the new key into the radio in place of the old one; {"use": "old"}
+        keeps the old one and ends the notice for that other key. Returns the node."""
+        radio_or_404(radio_id)
+        use = body.get("use")
+        if use not in ("new", "old"):
+            raise HTTPException(400, "Say which key to use: new or old.")
+        try:
+            out = await radios.decide_key(radio_id, node_id, use == "new")
+        except RadioError as e:
+            raise HTTPException(409, str(e))
+        store.audit(who["name"], "node key", "%s on %s: %s" % (node_id, radio_id, "the new key is used" if use == "new" else "the old key is kept"))
+        return out
 
     @app.get("/api/radios/{radio_id}/keys")
     def keys_mode(radio_id: str, who=viewer):
         """How this radio gets other nodes' keys: {"mode": "off" | "contacts" | "direct" (fetched ahead of time),
         "mqtt": keys that came over MQTT are used too, "mqtt_sources": how many MQTT connections here hear keys for it,
-        "applies": the radio uses keys for direct messages, "code": it has a contact code of its own}."""
+        "applies": the radio uses keys for direct messages, "code": it has a contact code of its own,
+        "keep": contacts' nodes are marked as favorites in the radio so it does not drop them when its list is full,
+        "keep_applies": the radio can be told so, "keep_note": why it cannot be done on this radio, if so}."""
         radio_or_404(radio_id)
         p = host.get(radio_id)
         extras = (p.about.get("extras") or ()) if p else ()
         return {"mode": radios.key_mode(radio_id), "mqtt": radios.key_mqtt(radio_id), "mqtt_sources": radios.mqtt_sources(radio_id),
-                "applies": "has_key" in extras, "code": "contact_code" in extras}
+                "applies": "has_key" in extras, "code": "contact_code" in extras,
+                "keep": radios.keep_contacts(radio_id), "keep_applies": "favorite" in extras, "keep_note": radios.keep_note(radio_id)}
 
     @app.put("/api/radios/{radio_id}/keys")
     def keys_mode_set(radio_id: str, body: dict = Body(...), who=admin):
         """{"mode"}: fetch keys ahead of time for "off" (only when a conversation is opened), "contacts" (the nodes of
         people in Contacts) or "direct" (every node heard directly); one node at most every 5 minutes, each once a day.
         {"mqtt": true}: also use keys that came over MQTT (less sure: anyone who can send to the broker can send a
-        false key; a key heard over the air takes its place). Either or both."""
+        false key; a key heard over the air takes its place). {"keep": true}: mark the nodes of people in Contacts as
+        favorites in the radio, which it then does not drop when its list is full (within a minute, a few at a time;
+        switching it off sets no more marks and takes none away). Any of them."""
         radio_or_404(radio_id)
         out = {}
         try:
@@ -1988,6 +2016,9 @@ def create_app(cfg, host_options=None):
         if "mqtt" in body:
             out["mqtt"] = radios.set_key_mqtt(radio_id, bool(body.get("mqtt")))
             store.audit(who["name"], "keys over MQTT", "%s: %s" % (radio_id, "on" if out["mqtt"] else "off"))
+        if "keep" in body:
+            out["keep"] = radios.set_keep_contacts(radio_id, bool(body.get("keep")))
+            store.audit(who["name"], "contacts kept in the radio's list", "%s: %s" % (radio_id, "on" if out["keep"] else "off"))
         return dict(keys_mode(radio_id, who), **out)
 
     # ---- contact codes (services/contact_codes.py): a link or QR code that carries a node's key
@@ -3187,6 +3218,20 @@ def create_app(cfg, host_options=None):
     def places_status(who=viewer):
         return places.status()
 
+    @app.post("/api/places/fetch")
+    def places_fetch(body: dict = Body(...), who=admin):
+        """Fetch a list of place names to keep on this server, in the background: {"which": "us"} (the United States,
+        from the US Census Bureau) or {"which": "world"} (cities worldwide, from GeoNames). Its progress is in
+        GET /api/places ("job"). The same as `meshfu places fetch` on the server. Not while dark."""
+        if dark["on"]:
+            raise HTTPException(409, "MeshFu is dark, so nothing is downloaded.")
+        try:
+            job = places.fetch_later(str(body.get("which") or ""))
+        except ValueError as e:
+            raise HTTPException(409 if places.fetching() else 400, str(e))
+        store.audit(who["name"], "place names", "fetching: %s" % job["which"])
+        return places.status()
+
     @app.get("/api/places/near")
     def places_near(lat: float, lon: float, limit: int = 10, km: float = 100, who=viewer):
         return places.near(lat, lon, limit, min(km, 2000))
@@ -3446,11 +3491,12 @@ def create_app(cfg, host_options=None):
     # ---- the page (built from web/ into meshfu/static; see web/vite.config.ts)
     static = cfg.static or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
     if os.path.isfile(os.path.join(static, "index.html")):
-        app.mount("/assets", StaticFiles(directory=os.path.join(static, "assets")), name="assets")
+        # the build names each of these after its content, so a browser keeps them for good; scripts and styles go out compressed
+        app.mount("/assets", PageFiles(directory=os.path.join(static, "assets")), name="assets")
         if os.path.isdir(os.path.join(static, "sounds")):       # the ringtones and notification sounds that come with MeshFu (see sounds/NOTICE.txt)
-            app.mount("/sounds", StaticFiles(directory=os.path.join(static, "sounds")), name="sounds")
+            app.mount("/sounds", PageFiles(directory=os.path.join(static, "sounds"), keep="public, max-age=86400"), name="sounds")
         if os.path.isdir(os.path.join(static, "glyphs")):       # the map's own letters (Noto Sans, glyphs/OFL.txt), for heights on contour lines
-            app.mount("/glyphs", StaticFiles(directory=os.path.join(static, "glyphs")), name="glyphs")
+            app.mount("/glyphs", PageFiles(directory=os.path.join(static, "glyphs"), keep="public, max-age=86400"), name="glyphs")
 
         @app.get("/")
         def page():
@@ -3468,4 +3514,5 @@ def create_app(cfg, host_options=None):
 
     # added last, so it is the first to meet a request: adult and kid accounts reach only what api/simple_access.py opens
     simple_access.install_gate(app, lambda request: auth.who(token_of(request)), simple_checks)
+    app.add_middleware(Compress)                 # outermost: whatever text goes out is sent compressed to a browser that takes it
     return app

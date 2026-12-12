@@ -156,13 +156,61 @@ def test_gps(tmp_path):
     s.bind(("127.0.0.1", 0))
     closed = s.getsockname()[1]
     s.close()
-    away = run(D.gps_rows({"gpsd": {"on": True, "addr": "127.0.0.1:%d" % closed}}, container=True, own_net=True))[0]
+    away = run(D.gps_rows({"gpsd": {"on": True, "addr": "127.0.0.1:%d" % closed}}, container=True, own_net=True, computer=[]))[0]
     assert away["state"] == "no" and away["fix"] == D.T["gps_no_fix_c"]
     shared = run(D.gps_rows({"gpsd": {"on": True, "addr": "127.0.0.1:%d" % closed}}, container=True, own_net=False))[0]
     assert shared["fix"] == D.T["gps_no_fix"]                                  # on the computer's network 127.0.0.1 is the computer
     assert run(D.gps_rows({"gpsd": {"on": False, "addr": "127.0.0.1:2947"}}))[0]["detail"] == D.T["gps_off"]
     nmea = run(D.gps_rows({"gpsd": {"on": False}, "nmea": {"on": True, "addr": "/dev/ttyNOPE"}}, container=True))
     assert nmea[1]["state"] == "no" and "/dev/ttyNOPE" in nmea[1]["detail"]
+
+
+def test_gps_at_the_computers_own_address():
+    """In a container on a network of its own, Location reads 127.0.0.1's port on the computer itself; the check takes
+    the same way, so it does not call unreachable what Location is reading (seen on a real machine)."""
+    srv = gpsd_stub(["/dev/ttyACM0"])
+    try:
+        port = srv.getsockname()[1]
+        got = run(D.gps_rows({"gpsd": {"on": True, "addr": "[::1]:%d" % port}}, container=True, own_net=True, computer=["127.0.0.1"]))[0]
+        assert got["state"] == "ok" and got["detail"] == D.T["gps_ok_via"].format("3.25", "/dev/ttyACM0", "127.0.0.1:%d" % port)
+        plain = run(D.gps_rows({"gpsd": {"on": True, "addr": "[::1]:%d" % port}}, container=True, own_net=False, computer=["127.0.0.1"]))[0]
+        assert plain["state"] == "no"                  # on the computer's own network there is no other address to try
+    finally:
+        srv.close()
+
+
+def test_gps_address_that_takes_the_connection_and_says_nothing():
+    """gpsd serves only the first two network addresses systemd hands it: a third takes connections and never answers
+    (seen with gpsd 3.25). The check says so instead of "can't reach"."""
+    quiet = socket.socket()
+    quiet.bind(("127.0.0.1", 0))
+    quiet.listen(1)
+    try:
+        got = run(D.gps_rows({"gpsd": {"on": True, "addr": "127.0.0.1:%d" % quiet.getsockname()[1]}}))[0]
+        assert got["state"] == "no" and got["fix"] == D.T["gps_silent_fix"] and "says nothing" in got["detail"]
+    finally:
+        quiet.close()
+
+
+def test_print_socket_that_went_dead(tmp_path, monkeypatch):
+    """A CUPS socket file handed into the container by itself is the old one after CUPS restarts on the computer
+    (seen on a real machine: the printers were gone until MeshFu's own restart)."""
+    monkeypatch.setattr(D.shutil, "which", lambda n: "/usr/bin/" + n)
+    path = str(tmp_path / "cups.sock")
+    old = socket.socket(socket.AF_UNIX)
+    old.bind(path)
+    old.close()                                        # the file stays, nothing listens behind it
+    assert D.stale_socket(path) and not D.stale_socket(str(tmp_path / "none.sock"))
+    down = lambda cmd, timeout=10: _done(1, "", "lpstat: Bad file descriptor")
+    assert run(D.printer_rows(container=True, runner=down, sock=path))[0]["fix"] == D.T["lp_stale_fix"]
+    assert run(D.printer_rows(container=True, runner=down, sock=str(tmp_path / "none.sock")))[0]["fix"] == D.T["lp_down_fix_c"]
+    live = socket.socket(socket.AF_UNIX)
+    live.bind(str(tmp_path / "live.sock"))
+    live.listen(1)
+    try:
+        assert not D.stale_socket(str(tmp_path / "live.sock"))
+    finally:
+        live.close()
 
 
 def test_printers_and_docker(monkeypatch):

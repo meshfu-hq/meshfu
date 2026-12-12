@@ -3,6 +3,7 @@
   import { app, attempt, clock, say } from '../lib/state.svelte'
   import { locale } from '../lib/prefs.svelte'
   import { api } from '../lib/api'
+  import { t } from '../lib/i18n.svelte'
   import { sorter } from '../lib/sorting.svelte'
   import SortPick from './SortPick.svelte'
   import SortTh from './SortTh.svelte'
@@ -51,8 +52,18 @@
     else await load()
   }
 
-  let placeNames = $state<any>(null)
-  onMount(async () => { placeNames = await attempt(() => api('/api/places')) })
+  let placeNames = $state<any>(null), placeTimer: ReturnType<typeof setTimeout> | undefined
+  // the list of place names can be fetched from here (it was a command on the server only); its progress is read until it ends
+  async function readPlaces() {
+    placeNames = (await api('/api/places').catch(() => null)) || placeNames
+    clearTimeout(placeTimer)
+    if (placeNames?.job?.step === 'fetching') placeTimer = setTimeout(readPlaces, 2500)
+  }
+  async function fetchPlaces(which: 'us' | 'world') {
+    const out = await attempt(() => api('/api/places/fetch', 'POST', { which }))
+    if (out) { placeNames = out; clearTimeout(placeTimer); placeTimer = setTimeout(readPlaces, 2500) }
+  }
+  onMount(() => { readPlaces(); return () => clearTimeout(placeTimer) })
 </script>
 
 <div class="page">
@@ -90,7 +101,19 @@
       <p>{placeNames.places.toLocaleString(locale())} places are stored on this server for the Town locator and other plugins. No lookups are made over the internet.</p>
       <div class="small soft">{#each placeNames.sources as s}{s.name}: {s.rows.toLocaleString(locale())}{s.credit ? ' · ' + s.credit : ''}<br />{/each}</div>
     {:else}
-      <p>No place names are stored yet. On the server, run <code>meshfu places fetch us</code> (United States) or <code>meshfu places fetch world</code> (cities worldwide) once, while it has internet access.</p>
+      <p>No place names are stored yet. Without them MeshFu cannot name the nearest town: quick responses leave the municipality and administrative division open, and the Town locator has nothing to show.</p>
+    {/if}
+    {#if placeNames?.job?.step === 'fetching'}
+      <p role="status">Fetching the place names… This can take a minute.</p>
+    {:else}
+      {#if placeNames?.job?.step === 'failed'}<p class="bad">{t('The place names could not be fetched: {why}', { why: placeNames.job.error })}</p>{/if}
+      {#if placeNames?.job?.step === 'done'}<p class="small soft" role="status">{t('{n} places were added.', { n: (placeNames.job.added || 0).toLocaleString(locale()) })}</p>{/if}
+      <div class="row" style="flex-wrap:wrap">
+        <button onclick={() => fetchPlaces('us')}>Fetch the United States</button>
+        <button onclick={() => fetchPlaces('world')}>Fetch cities worldwide</button>
+      </div>
+      <p class="small soft">Fetched once, over the internet: the United States from the US Census Bureau (about 3 MB), cities worldwide from GeoNames (about 14 MB). After that nothing is looked up outside.</p>
+      <p class="small soft"><span>The same can be done with a command on the server:</span><br /><code translate="no">meshfu places fetch us</code><br /><code translate="no">meshfu places fetch world</code></p>
     {/if}
   </div>
 

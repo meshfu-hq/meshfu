@@ -241,19 +241,41 @@ export function startPagePlugins(): Promise<void> {
   passes = passes.then(startPass, startPass)
   return passes
 }
+/** The list of plugins. Parts of the page that start together (the plugins' page parts, the first-start card, a plugin's
+ *  pane) share one answer when they ask within a few seconds of each other; `fresh` always asks. */
+let listed: { at: number; got: Promise<any> } | null = null
+export function pluginList(fresh = false): Promise<any> {
+  if (fresh || !listed || Date.now() - listed.at > 4000) {
+    const mine = { at: Date.now(), got: api('/api/plugins/v2') }
+    mine.got.catch(() => { if (listed === mine) listed = null })
+    listed = mine
+  }
+  return listed.got
+}
+
+/** Where a plugin's page part is. With the fingerprint of the plugin's files the browser keeps it until they change.
+ *  Every import goes through here: the same address is the same running module. */
+export const pagePart = (p: { id: string; version: string; stamp?: string }) => `/plugins/${p.id}/${p.version}/index.js` + (p.stamp ? '?d=' + p.stamp : '')
+
 async function startPass() {
-  const d = await api('/api/plugins/v2').catch(() => null)
+  const d = await pluginList().catch(() => null)
   if (!d) return
-  for (const p of d.plugins) {
-    if (!p.enabled || running[p.id] || !(p.kind || []).includes('page')) continue
+  const mode = (p: any) => (p.trust === 'official' && d.mode === 'standard' ? 'module' : 'frame')
+  const todo = d.plugins.filter((p: any) => p.enabled && !running[p.id] && (p.kind || []).includes('page'))
+  // their files are asked for together; each plugin then starts in its turn, in the list's order
+  const files = new Map<string, Promise<any>>(todo.filter((p: any) => mode(p) === 'module').map((p: any) => [p.id, import(/* @vite-ignore */ pagePart(p)).then((mod) => ({ mod }), (failed) => ({ failed }))]))
+  for (const p of todo) {
+    if (running[p.id]) continue
     try {
-      p.routes = (await api('/api/plugins/v2-routes/' + p.id).catch(() => ({ routes: [] }))).routes
+      // the routes its screen may call come with the list; a server from before that is asked for each
+      if (!p.routes) p.routes = (await api('/api/plugins/v2-routes/' + p.id).catch(() => ({ routes: [] }))).routes
       const meshfu = makeMeshfu(p)
-      running[p.id] = { info: p, meshfu, mode: p.trust === 'official' && d.mode === 'standard' ? 'module' : 'frame' }
+      running[p.id] = { info: p, meshfu, mode: mode(p) }
       if (running[p.id].mode === 'module') {
-        const mod = await import(/* @vite-ignore */ `/plugins/${p.id}/${p.version}/index.js`)
-        running[p.id].mod = mod
-        await mod.register?.(meshfu)
+        const got = await files.get(p.id)
+        if (got.failed) throw got.failed
+        running[p.id].mod = got.mod
+        await got.mod.register?.(meshfu)
       }
     } catch (e) { console.warn('plugin', p.id, 'could not start', e) }
   }
@@ -264,7 +286,7 @@ export function pluginRunning(id: string) { return running[id] }
 // after a change in the Plugin manager: each running plugin's page learns what it may do now, without a reload, and
 // hears "granted" (with its permissions) when they changed; plugins just switched on start
 export async function refreshPagePlugins() {
-  const d = await api('/api/plugins/v2').catch(() => null)
+  const d = await pluginList(true).catch(() => null)
   if (!d) return
   for (const p of d.plugins) {
     const r = running[p.id]

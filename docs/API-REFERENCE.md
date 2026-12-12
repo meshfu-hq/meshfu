@@ -5,7 +5,7 @@ tokens, roles, live events, examples) is in [API.md](API.md).
 
 **Role** is the least an account needs: `viewer` < `operator` < `admin`; `none` means no sign-in. **Plugin**: the
 route answers 404 while that plugin is switched off. A description in italics is the handler's name: that route
-has no written description yet. 423 routes.
+has no written description yet. 425 routes.
 
 ## accounts
 
@@ -442,6 +442,7 @@ has no written description yet. 423 routes.
 | Method | Path | Role | Plugin | What it does |
 |---|---|---|---|---|
 | GET | `/api/places` | viewer |  | _places status_ |
+| POST | `/api/places/fetch` | admin |  | Fetch a list of place names to keep on this server, in the background: {"which": "us"} (the United States, from the US Census Bureau) or {"which": "world"} (cities worldwide, from GeoNames). Its progress is in GET /api/places ("job"). The same as `meshfu places fetch` on the server. Not while dark. |
 | GET | `/api/places/near` | viewer |  | _places near_ |
 | GET | `/api/places/search` | viewer |  | _places search_ |
 
@@ -527,9 +528,9 @@ has no written description yet. 423 routes.
 | DELETE | `/api/radios/{radio_id}/files/{file_id}` | operator |  | _files forget_ |
 | GET | `/api/radios/{radio_id}/findings` | viewer |  | _radio findings_ |
 | GET | `/api/radios/{radio_id}/graph` | viewer |  | _radio graph_ |
-| GET | `/api/radios/{radio_id}/keys` | viewer |  | How this radio gets other nodes' keys: {"mode": "off" \| "contacts" \| "direct" (fetched ahead of time), "mqtt": keys that came over MQTT are used too, "mqtt_sources": how many MQTT connections here hear keys for it, "applies": the radio uses keys for direct messages, "code": it has a contact code of its own}. |
-| PUT | `/api/radios/{radio_id}/keys` | admin |  | {"mode"}: fetch keys ahead of time for "off" (only when a conversation is opened), "contacts" (the nodes of people in Contacts) or "direct" (every node heard directly); one node at most every 5 minutes, each once a day. {"mqtt": true}: also use keys that came over MQTT (less sure: anyone who can send to the broker can send a false key; a key heard over the air takes its place). Either or both. |
-| POST | `/api/radios/{radio_id}/keys/ready` | operator |  | A conversation with one node ({"peer"}) was opened: MeshFu sees that the radio has that node's key before the first message is written, putting in a key it already holds or asking the node for it (at most once an hour; a node may answer only now and then). {needed, ready, asked, from}; needed is false on radios that use no keys for direct messages; from says where a key not heard over the air came from ("code" or "mqtt"). |
+| GET | `/api/radios/{radio_id}/keys` | viewer |  | How this radio gets other nodes' keys: {"mode": "off" \| "contacts" \| "direct" (fetched ahead of time), "mqtt": keys that came over MQTT are used too, "mqtt_sources": how many MQTT connections here hear keys for it, "applies": the radio uses keys for direct messages, "code": it has a contact code of its own, "keep": contacts' nodes are marked as favorites in the radio so it does not drop them when its list is full, "keep_applies": the radio can be told so, "keep_note": why it cannot be done on this radio, if so}. |
+| PUT | `/api/radios/{radio_id}/keys` | admin |  | {"mode"}: fetch keys ahead of time for "off" (only when a conversation is opened), "contacts" (the nodes of people in Contacts) or "direct" (every node heard directly); one node at most every 5 minutes, each once a day. {"mqtt": true}: also use keys that came over MQTT (less sure: anyone who can send to the broker can send a false key; a key heard over the air takes its place). {"keep": true}: mark the nodes of people in Contacts as favorites in the radio, which it then does not drop when its list is full (within a minute, a few at a time; switching it off sets no more marks and takes none away). Any of them. |
+| POST | `/api/radios/{radio_id}/keys/ready` | operator |  | A conversation with one node ({"peer"}) was opened: MeshFu sees that the radio has that node's key before the first message is written, putting in a key it already holds or asking the node for it (once in 12 hours: a node on current firmware answers one asker once in that time, and asking again starts it over). {needed, ready, asked, asked_at, ask_again_at, from, changed, changed_at}; needed is false on radios that use no keys for direct messages; from says where a key not heard over the air came from ("code" or "mqtt"); changed says the node has been heard announcing another key than the one the radio uses for it. |
 | POST | `/api/radios/{radio_id}/mecp` | operator |  | _mecp send_ |
 | GET | `/api/radios/{radio_id}/messages` | viewer |  | The messages of one conversation: ?channel=N for a channel, ?peer=ID for a direct conversation. |
 | POST | `/api/radios/{radio_id}/messages` | operator |  | Send a text: {text, channel} to a channel or {text, peer} to one node; optional reply_to. |
@@ -540,6 +541,7 @@ has no written description yet. 423 routes.
 | PATCH | `/api/radios/{radio_id}/nodes/{node_id}` | operator |  | Change what this server keeps about a node: nickname, notes, color, team, tags, the person it belongs to, and whether it is one of ours. |
 | DELETE | `/api/radios/{radio_id}/nodes/{node_id}` | operator |  | Forget a node; with radio=1 also drop it from the radio's own list. |
 | GET | `/api/radios/{radio_id}/nodes/{node_id}/history` | viewer |  | A node's readings and positions over time. |
+| POST | `/api/radios/{radio_id}/nodes/{node_id}/key` | operator |  | A node was heard announcing another key than the one this radio uses for it (the radio keeps the first key it has for a node). {"use": "new"} puts the new key into the radio in place of the old one; {"use": "old"} keeps the old one and ends the notice for that other key. Returns the node. |
 | POST | `/api/radios/{radio_id}/nodes/{node_id}/picture` | operator |  | _node picture_ |
 | DELETE | `/api/radios/{radio_id}/nodes/{node_id}/picture` | operator |  | _node picture remove_ |
 | GET | `/api/radios/{radio_id}/nodes/{node_id}/positions/by-channel` | viewer |  | A node's latest position on each channel it gave one, newest first, each with the precision it was given at (bits: 32 exact, fewer is rounded to a grid cell; none when not said), so the map can say where each came from. |

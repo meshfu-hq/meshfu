@@ -105,3 +105,29 @@ def test_translation_pack_needs_the_translate_plugin(tmp_path, monkeypatch):
             return
         r = c.post("/api/datapacks/get", json={"id": "tr-es"}, headers=H)
         assert r.status_code == 409 and r.json()["code"] == "plugin_needed" and r.json()["plugin"] == "translate"
+
+
+def test_the_projects_list_is_kept_between_readings(tmp_path):
+    """The page reads the catalog every few seconds while a pack is installed; each reading asked the internet for the
+    project's list (measured on a real machine: a quarter of a second every time). It is kept for a quarter of an hour,
+    and a failure is tried again after a minute with the last list still shown."""
+    from meshfu.services import datapacks as D
+    asked, fail = [], [False]
+
+    def fetch(url, to=None):
+        asked.append(url)
+        if fail[0]:
+            raise OSError("no internet")
+        return json.dumps([{"id": "translate-en-fr", "name": "English and French", "kind": "translation", "version": "1", "file": "en-fr.mfdata", "sha256": "", "bytes": 10}])
+    packs = D.DataPacks(None, str(tmp_path), fetch=fetch)
+    assert list(packs.catalog()) == ["translate-en-fr"] and len(asked) == 1
+    for _ in range(5):
+        packs.catalog()
+    assert len(asked) == 1                                  # read six times, asked once
+    packs._listed = (0, packs._listed[1])                   # the quarter of an hour is over
+    fail[0] = True
+    assert list(packs.catalog()) == ["translate-en-fr"] and len(asked) == 2      # the project does not answer: the last list stays
+    assert list(packs.catalog()) == ["translate-en-fr"] and len(asked) == 2      # and it is not asked again at once
+    packs._listed = (0, packs._listed[1])
+    fail[0] = False
+    assert list(packs.catalog()) == ["translate-en-fr"] and len(asked) == 3

@@ -65,3 +65,13 @@ def test_sources_order_and_following(client):
     assert client.get("/api/location", headers=H).json()["fix"]["source"] == "fixed"     # what we wrote to the radio does not come back as the radio's own GPS
     assert client.post("/api/radios/%s/position" % rid, json={"mode": "off"}, headers=H).json()["follow"] == {}
     assert client.app.state.store.pref("location")["fixed"]["lat"] == 47.0
+
+
+def test_a_modem_that_refuses_is_not_no_modem():
+    """ModemManager answers only root and people logged in at the computer; what it writes then is told from
+    "no modem" (seen on a real machine: the modem was listed, and Location said "No modem found")."""
+    from meshfu.services import location as L
+    assert L.not_allowed("error: couldn't get location from the modem: 'GDBus.Error:org.freedesktop.ModemManager1.Error.Core.Unauthorized: "
+                         "PolicyKit authorization failed: not authorized for 'org.freedesktop.ModemManager1.Location''")
+    assert not L.not_allowed("error: couldn't find modem") and not L.not_allowed("")
+    assert "root" in L.MODEM_NOT_ALLOWED

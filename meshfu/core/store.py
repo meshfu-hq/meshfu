@@ -177,6 +177,10 @@ DROP TABLE history_levels;
 ALTER TABLE nodes ADD COLUMN key_from TEXT;
 UPDATE nodes SET key_from='mqtt' WHERE public_key IS NOT NULL AND public_key != '' AND radio_id IN (SELECT id FROM radios WHERE protocol='meshtastic-mqtt');
 """, "ALTER TABLE nodes DROP COLUMN key_from;"),     # where a node's public key came from when not heard over the air: "code" (a contact code) or "mqtt"
+    ("ALTER TABLE nodes ADD COLUMN key_new TEXT; ALTER TABLE nodes ADD COLUMN key_new_t REAL;",
+     "ALTER TABLE nodes DROP COLUMN key_new; ALTER TABLE nodes DROP COLUMN key_new_t;"),
+            # a node heard announcing another public key than the one kept for it (which is the one its radio here uses):
+            # that key and when it was first heard; key_new_t is -1 once someone here chose to keep the old key
 ]
 
 NODE_HEARD = ("long_name", "short_name", "hw", "role", "public_key", "battery", "voltage", "snr", "rssi", "hops", "via")
@@ -426,15 +430,25 @@ class Store:
     def _key_rule(self, db, radio_id, node_id, f, pkt, sets, args):
         """Which public key is kept for a node, and where it came from (key_from). A key from a contact code stays
         until another code replaces it, as in the radio itself. A key that came over MQTT never takes the place of
-        one heard over the air; one heard over the air takes the place of one that came over MQTT."""
-        cur = db.execute("SELECT public_key, key_from FROM nodes WHERE radio_id=? AND node_id=?", (radio_id, node_id)).fetchone()
+        one heard over the air; one heard over the air takes the place of one that came over MQTT.
+
+        The key kept is the one the radio here uses. A radio keeps the first key it has for a node and drops details
+        that carry another (seen on a real radio), so when a node is heard over the air announcing another key than
+        the one kept, the kept one stays and the other is noted beside it (key_new, key_new_t) for a person to decide:
+        the node's owner may have reset it, or someone is posing as it."""
+        cur = db.execute("SELECT public_key, key_from, key_new, key_new_t FROM nodes WHERE radio_id=? AND node_id=?", (radio_id, node_id)).fetchone()
         have, was = cur["public_key"] or None, cur["key_from"]
         same = have == f["public_key"]
+        over_air = bool(pkt.get("src")) and not pkt.get("nolog") and pkt.get("via", "radio") == "radio" and pkt.get("dir") != "tx"
+        other = None                                         # another key than the one kept, heard over the air
         if f.get("key_from") in ("code", "mqtt"):            # put there by MeshFu itself (core/radios.py)
             now = f["key_from"]
+        elif f.get("key_accepted"):                          # the other key, taken by a person's choice: it is the one in use now
+            now = None
         elif was == "code" and have:
             now = was
             if not same:
+                other = f["public_key"] if over_air else None
                 f = dict(f, public_key=None)
         elif pkt.get("via") == "mqtt":
             now = "mqtt" if not have or was == "mqtt" else was
@@ -442,12 +456,30 @@ class Store:
                 f = dict(f, public_key=None)
         elif same and (pkt.get("nolog") or not pkt.get("src")):
             now = was                                        # the radio's own list repeats what was put into it
+        elif over_air and have and not same and was != "mqtt":
+            now = was
+            other = f["public_key"]
+            f = dict(f, public_key=None)
         else:
             now = None                                       # heard over the air, or the radio's own list says otherwise
         if now != was:
             sets.append("key_from=?")
             args.append(now)
+        if other and other != cur["key_new"]:
+            sets += ["key_new=?", "key_new_t=?"]
+            args += [other, pkt.get("t") or time.time()]
+        elif cur["key_new"] and f.get("public_key") and (f["public_key"] == cur["key_new"] or not over_air):
+            sets += ["key_new=NULL", "key_new_t=NULL"]       # the kept key is that one now, or the radio's own list settled it
         return f
+
+    def key_change(self, radio_id, node_id, keep=False):
+        """A node's other key, decided: keep=True keeps the key in use and stops saying so for that other key; otherwise
+        the note is cleared (the new key itself is stored when the radio has taken it, see core/radios.py)."""
+        if keep:
+            self._run("UPDATE nodes SET key_new_t=-1 WHERE radio_id=? AND node_id=? AND key_new IS NOT NULL", (radio_id, node_id))
+        else:
+            self._run("UPDATE nodes SET key_new=NULL, key_new_t=NULL WHERE radio_id=? AND node_id=?", (radio_id, node_id))
+        return self.node(radio_id, node_id)
 
     def packets(self, radio_id, before=None, limit=200):
         rows = self._all("SELECT id, radio_id, t, dir, via, src, dst, channel, kind, packet_id, hops, hop_limit, snr, rssi, size, info FROM packets "
@@ -599,6 +631,15 @@ class Store:
         if peer:
             sql, args = sql + " AND peer=?", args + [peer]
         return self._all(sql + " ORDER BY id", args)
+
+    def unconfirmed_messages(self, radio_id, before, limit=200):
+        """Sent messages the radio has said nothing about since they were handed to it before that time, oldest first."""
+        return self._all("SELECT * FROM messages WHERE radio_id=? AND direction='tx' AND ack='pending' AND t<? ORDER BY id LIMIT ?", (radio_id, before, limit))
+
+    def give_up_message(self, message_id, ack):
+        """Mark one of those; only while the radio has still said nothing (its word, coming at that moment, stands)."""
+        self._run("UPDATE messages SET ack=? WHERE id=? AND ack='pending'", (ack, message_id))
+        return self.message(message_id)
 
     def set_message_sent(self, message_id, packet_id=None, ack=None):
         """A kept-back message that has now gone out (or given up): its packet id, so acknowledgements find it."""

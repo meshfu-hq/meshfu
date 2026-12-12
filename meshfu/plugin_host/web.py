@@ -121,6 +121,11 @@ def view(host, pid, who):
     v.update(api=2, options=e.manifest["options"], values=host.options(pid), enabled=host.enabled(pid), status=host.status(pid), loaded=pid in host.loaded, missing=host.missing(pid),
              granted=[str(s) for s in host.granted(pid)], mine=[str(s) for s in host.granted(pid, who["name"])])
     v["grants"] = host.store.grants(pid) if who["role"] == "admin" else []
+    if v["enabled"]:
+        # with the list, so the page starts every plugin from one answer: the routes its screen may call, and the
+        # fingerprint of its files (for a browser to keep its page part until the files change)
+        v["routes"] = e.manifest["routes"] + ["/api/p/%s" % pid]
+        v["stamp"] = "" if host.dev_trust else e.digest[:16]
     return v
 
 
@@ -384,7 +389,11 @@ def attach(app, host, viewer, operator, admin, hub, restart):
         kind = mimetypes.guess_type(full)[0] or "application/octet-stream"
         if full.endswith((".js", ".mjs")):
             kind = "text/javascript"
-        return FileResponse(full, media_type=kind, headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
+        # asked for by the fingerprint of the plugin's files (?d=, from the list): a browser may keep it for good, since
+        # changed files have another fingerprint. Without it, or while plugins are being developed, it asks each time.
+        named = request.query_params.get("d")
+        keep = "private, max-age=31536000, immutable" if named and not host.dev_trust and named == e.digest[:16] else "no-cache"
+        return FileResponse(full, media_type=kind, headers={"Cache-Control": keep, "X-Content-Type-Options": "nosniff"})
 
     # ---- what a plugin's page part may read and do: through its own grants, for the person using it
     DATA = ("radios", "nodes", "tracks", "location", "messages", "granted", "channels", "members", "ports")

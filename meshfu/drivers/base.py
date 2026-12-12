@@ -32,6 +32,8 @@ class Driver:
     protocol = ""
     title = ""
     capabilities = ()           # names of what this protocol and radio can do; the page shows only these
+                                # ("acks_always": the radio says what became of every text within minutes, so one it
+                                # never reported on is shown as not confirmed, with Resend; see core/radios.py)
     max_text = 200              # longest message in bytes
     mark = ""                   # two letters that stand for this network in a bridged message
 
