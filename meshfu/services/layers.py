@@ -9,7 +9,7 @@ The page never fetches a map from anywhere but this server. For each layer the s
 
 A layer that changes (weather, for example) has a refresh time: its copies are fetched again when older than that.
 """
-import asyncio, errno, io, json, math, os, re, shutil, sqlite3, time, urllib.parse, urllib.request, uuid, xml.etree.ElementTree as ET, zipfile
+import asyncio, errno, io, json, math, os, re, shutil, sqlite3, time, urllib.error, urllib.parse, urllib.request, uuid, xml.etree.ElementTree as ET, zipfile
 
 from . import mapfiles, netcheck
 from .mapfiles import MapFileError
@@ -170,19 +170,246 @@ def gpx_to_geojson(data):
     return {"type": "FeatureCollection", "features": feats}
 
 
-def _get(url, timeout=20):
+def _get(url, timeout=20, auth=None):
+    if auth is not None:
+        try:
+            with _open(url, {"Accept": "image/*,*/*"}, timeout, auth) as r:
+                return r.read(), r.headers.get("Content-Type") or "image/png"
+        except urllib.error.HTTPError as e:             # rebuilt, so nothing of the request (its address) rides along
+            raise FetchError("HTTP Error %d: %s" % (e.code, auth.scrub(str(e.reason or ""))[:80]), e.code) from None
+        except Exception as e:
+            raise FetchError(auth.scrub(str(e))[:200] or e.__class__.__name__) from None
     req = urllib.request.Request(url, headers={"User-Agent": AGENT, "Accept": "image/*,*/*"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read(), r.headers.get("Content-Type") or "image/png"
 
 
+# ---- signing in to a secured map server. The details stay on this server: sealed in the database, opened only for
+# a fetch, sent only to the layer's own host (scheme, name and port), never handed to the page.
+AUTH_KINDS = ("none", "basic", "bearer", "header", "query")
+REFUSED = "The server refused the sign-in."
+ASKS = "The server asks for a sign-in."
+_HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}")
+_PARAM_NAME = re.compile(r"[A-Za-z0-9._~-]{1,64}")
+_NOT_HEADERS = {"host", "cookie", "cookie2", "set-cookie", "content-length", "content-type", "content-encoding", "content-range", "transfer-encoding", "connection",
+                "keep-alive", "upgrade", "te", "trailer", "expect", "range", "if-range", "accept", "accept-encoding", "user-agent", "forwarded", "via", "origin", "referer",
+                "max-forwards", "date"}
+_NOT_HEADER_STARTS = ("proxy-", "sec-", "x-forwarded-", "x-real-ip", "access-control-")
+MOST_USER, MOST_SECRET = 256, 4096
+
+
+class FetchError(Exception):
+    def __init__(self, text, code=None):
+        super().__init__(text)
+        self.code = code
+
+
+def _origin(url):
+    p = urllib.parse.urlsplit(url.replace("{", "").replace("}", ""))
+    return p.scheme.lower(), (p.hostname or "").lower(), p.port or (443 if p.scheme.lower() == "https" else 80)
+
+
+def _drop_param(url, name):
+    """url without the query parameter `name` (the other parameters exactly as written)."""
+    head, q, rest = url.partition("?")
+    if not q:
+        return url
+    query, h, frag = rest.partition("#")
+    keep = [p for p in query.split("&") if p and urllib.parse.unquote_plus(p.split("=", 1)[0]) != name]
+    return head + ("?" + "&".join(keep) if keep else "") + h + frag
+
+
+class Signed:
+    """A layer's sign-in, opened from the vault for fetching."""
+
+    def __init__(self, kind, home, user="", name="", secret=""):
+        self.kind, self.home, self.user, self.name, self.secret = kind, _origin(home), user, name, secret
+
+    def applies(self, url):
+        """Only the layer's own host gets the details: the same name and port, and https (or the very scheme it was added with)."""
+        scheme, host, port = _origin(url)
+        if not (host == self.home[1] and port == self.home[2] and scheme in ("https", self.home[0])):
+            return False
+        # plain http only while the host is still this machine or a private network: a name that pointed there when the
+        # sign-in was saved may point elsewhere now (a laptop on another network)
+        return scheme == "https" or netcheck.is_local(host)
+
+    def headers(self):
+        if self.kind == "basic":
+            import base64
+            return {"Authorization": "Basic " + base64.b64encode(("%s:%s" % (self.user, self.secret)).encode("utf-8")).decode("ascii")}
+        if self.kind == "bearer":
+            return {"Authorization": "Bearer " + self.secret}
+        if self.kind == "header":
+            return {self.name: self.secret}
+        return {}
+
+    def sign_url(self, url):
+        if self.kind != "query" or not self.applies(url):
+            return url
+        url = _drop_param(url, self.name)
+        head, h, frag = url.partition("#")
+        return head + ("&" if "?" in head else "?") + urllib.parse.quote(self.name, safe="") + "=" + urllib.parse.quote(self.secret, safe="") + h + frag
+
+    def strip(self, url):
+        """An address as it may be kept or shown: without the key, when the key belongs in it."""
+        return _drop_param(url, self.name) if self.kind == "query" and self.applies(url) else url
+
+    def scrub(self, text):
+        """Text (an error message) with the secret taken out, in every form it may have been written in."""
+        for s in {self.secret, urllib.parse.quote(self.secret, safe=""), urllib.parse.quote_plus(self.secret)} - {""}:
+            text = text.replace(s, "…")
+        return text
+
+
+class _SameHostOnly(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect, signing the next request only when it goes to the layer's own host. The sign-in headers are
+    "unredirected" headers, so the standard handler never carries them; they are added again only here."""
+
+    def __init__(self, auth):
+        self.auth = auth
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if self.auth.kind == "query":
+            newurl = self.auth.sign_url(newurl)
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and self.auth.applies(new.full_url):
+            for k, v in self.auth.headers().items():
+                new.add_unredirected_header(k, v)
+        return new
+
+
+def _open(url, headers, timeout, auth):
+    """An open response for url, signed in with auth (a Signed) where it applies."""
+    url = auth.sign_url(url)
+    req = urllib.request.Request(url, headers={"User-Agent": AGENT, **headers})
+    if auth.applies(url):
+        for k, v in auth.headers().items():
+            req.add_unredirected_header(k, v)
+    return urllib.request.build_opener(_SameHostOnly(auth)).open(req, timeout=timeout)
+
+
+def _fetch(url, timeout=20, auth=None):
+    return _get(url, timeout=timeout) if auth is None else _get(url, timeout=timeout, auth=auth)
+
+
+def _control(text):
+    return any(ord(c) < 32 or ord(c) == 127 for c in text)
+
+
+def check_auth(body, url, old=None):
+    """The sign-in asked for (body: {kind, user, password, token, name, value}) checked: -> (kind, user, name, secret).
+    secret is None when an unchanged one is kept (old: the layer's stored sign-in, same kind)."""
+    body = body if isinstance(body, dict) else {}
+    kind = str(body.get("kind") or "none")
+    if kind not in AUTH_KINDS:
+        raise LayerError("Select a kind of sign-in.")
+    if kind == "none":
+        return "none", "", "", ""
+    same = bool(old) and old.get("kind") == kind
+    field = {"basic": "password", "bearer": "token"}.get(kind, "value")
+    secret = body.get(field)
+    secret = None if secret in (None, "") else str(secret)
+    user = name = ""
+    if kind == "basic":
+        user = str(body.get("user") if body.get("user") is not None else (old or {}).get("user", "") if same else "").strip()
+        if not user:
+            raise LayerError("Enter the user name.")
+        if ":" in user:
+            raise LayerError("A user name cannot contain a colon.")
+        if len(user) > MOST_USER:
+            raise LayerError("A sign-in detail is too long.")
+        if secret is None and not same:
+            secret = ""                                  # Basic sign-in with an empty password
+    elif kind in ("header", "query"):
+        name = str(body.get("name") if body.get("name") is not None else (old or {}).get("name", "") if same else "").strip()
+        if not name:
+            raise LayerError("Enter the header name." if kind == "header" else "Enter the parameter name.")
+        if kind == "header" and (not _HEADER_NAME.fullmatch(name) or name.lower() in _NOT_HEADERS or name.lower().startswith(_NOT_HEADER_STARTS)):
+            raise LayerError("That header name is not allowed.")
+        if kind == "query" and not _PARAM_NAME.fullmatch(name):
+            raise LayerError("That parameter name is not allowed.")
+    if secret is None and not same:
+        raise LayerError({"bearer": "Enter the token.", "header": "Enter the header value.", "query": "Enter the key."}[kind])
+    if secret is not None:
+        if kind != "basic":
+            secret = secret.strip()
+        if len(secret) > MOST_SECRET:
+            raise LayerError("A sign-in detail is too long.")
+        if _control(secret) or _control(user):
+            raise LayerError("Sign-in details cannot contain line breaks or other control characters.")
+        if kind in ("bearer", "header") and not all(32 <= ord(c) < 127 for c in secret):
+            raise LayerError("A token or header value can hold only plain letters, digits and punctuation.")
+        if kind == "bearer" and " " in secret:
+            raise LayerError("A token cannot contain spaces.")
+        if not secret and kind != "basic":
+            raise LayerError({"bearer": "Enter the token.", "header": "Enter the header value.", "query": "Enter the key."}[kind])
+    scheme, host, _port = _origin(url)
+    if scheme != "https" and not (scheme == "http" and host and netcheck.is_local(host)):
+        raise LayerError("Sign-in details can be sent only to an https address. Use https, or an address on this machine or a private network.")
+    return kind, user, name, secret
+
+
 class Layers:
-    def __init__(self, store, cfg, is_dark=lambda: False, extra=lambda: []):
+    def __init__(self, store, cfg, is_dark=lambda: False, extra=lambda: [], seal=None, unseal=None):
         self.store, self.cfg, self.is_dark, self.extra = store, cfg, is_dark, extra       # extra: map layers plugins offer
+        self.seal, self.unseal = seal, unseal           # the vault's, for the sign-in details of secured map servers
         self.files = os.path.join(cfg.data_dir, "layers")
         self.cache = os.path.join(cfg.data_dir, "tilecache")
         self.jobs = {}
+        self.refused = {}                               # layer id -> the status (401, 403) its server last answered a fetch with
         self._server_local = ("", False)
+
+    # ---- sign-in to a secured map server
+    def _signed(self, r):
+        """The layer's sign-in, opened for a fetch (None when it has none)."""
+        a = r.get("auth")
+        if not a or a.get("kind") in (None, "none") or not r.get("url"):
+            return None
+        try:
+            secret = (self.unseal or (lambda v: v))(a.get("secret") or "") or ""
+        except Exception:
+            raise LayerError("The sign-in of this layer could not be read. Enter it again.")
+        return Signed(a["kind"], r["url"], a.get("user", ""), a.get("name", ""), secret)
+
+    def _set_auth(self, row, body):
+        """Set, change or remove the sign-in of an online layer from body["auth"]; an unchanged secret need not be given again."""
+        old = row.get("auth")
+        kind, user, name, secret = check_auth(body, row["url"], old)
+        if kind == "none":
+            row.pop("auth", None)
+        else:
+            if not self.seal:
+                raise LayerError("This server cannot keep sign-in details.")
+            row["auth"] = {"kind": kind, "user": user, "name": name, "secret": self.seal(secret) if secret is not None else old["secret"]}
+            if kind == "query":
+                row["url"] = _drop_param(row["url"], name)     # a key written into the address is kept sealed instead
+        self.refused.pop(row["id"], None)
+
+    def _noted(self, lid, err):
+        """Remember a refusal (401 or 403) so the layer list can say so."""
+        code = getattr(err, "code", None)
+        if code in (401, 403) and lid:
+            self.refused[lid] = code
+
+    def _public(self, r, admin):
+        row = {k: r.get(k) for k in ("id", "name", "type", "role", "attribution", "minzoom", "maxzoom", "opacity", "refresh_s", "enabled", "ahead", "key", "bounds", "color")}
+        row["online"] = r["type"] in ("xyz", "wms") or bool(r.get("url"))
+        if r.get("format") == "pbf":
+            row["vector_layers"] = r.get("vector_layers") or []       # vector tiles: the page draws them itself
+        a = r.get("auth")
+        if admin:
+            row["url"], row["file"] = r.get("url"), r.get("file")
+            if a:                                       # which sign-in is set, never the secret
+                row["auth"] = {"kind": a["kind"], "set": True, **({"user": a.get("user", "")} if a["kind"] == "basic" else {}),
+                               **({"name": a.get("name", "")} if a["kind"] in ("header", "query") else {}), "plain_http": _origin(r["url"])[0] == "http"}
+        code = self.refused.get(r["id"])
+        if code and (a or code == 401):
+            row["problem"] = REFUSED if a else ASKS
+        return row
+
+    def public(self, lid):
+        return next(r for r in self.list(admin=True) if r["id"] == lid)
 
     def server_local(self):
         """Whether the server's configured map is on this machine or a private network. Only then is it fetched while
@@ -208,13 +435,7 @@ class Layers:
             out.append({"id": "server", "name": "Server map", "type": "xyz", "role": "base", "attribution": self.cfg.tiles_attribution or "", "minzoom": 0, "maxzoom": 19,
                         "opacity": 1, "refresh_s": 0, "enabled": True, "fixed": True, "online": False, "ahead": self.server_local()})
         for r in self._rows():
-            row = {k: r.get(k) for k in ("id", "name", "type", "role", "attribution", "minzoom", "maxzoom", "opacity", "refresh_s", "enabled", "ahead", "key", "bounds", "color")}
-            row["online"] = r["type"] in ("xyz", "wms") or bool(r.get("url"))
-            if r.get("format") == "pbf":
-                row["vector_layers"] = r.get("vector_layers") or []       # vector tiles: the page draws them itself
-            if admin:
-                row["url"], row["file"] = r.get("url"), r.get("file")
-            out.append(row)
+            out.append(self._public(r, admin))
         out += [dict(r) for r in (self.extra() or [])]
         looks = self.store.pref("layer_looks") or {}
         for row in out:                       # how an overlay is drawn, as set in the layer manager: any overlay, a plugin's too
@@ -298,25 +519,38 @@ class Layers:
             url = str(body.get("url") or "").strip()
             if not re.match(r"^https?://[^\s]+$", url):
                 raise LayerError("Enter the address of the map server, starting with http:// or https://.")
+            lid = uuid.uuid4().hex[:10]
+            signin = {"id": lid, "url": url}
+            if body.get("auth"):
+                self._set_auth(signin, body["auth"])     # checked (and the key taken out of the address) before anything is fetched
+                url = signin["url"]
+            auth = self._signed(signin)
             if kind in ("pmtiles", "style"):
                 if self.is_dark():
                     raise LayerError("MeshFu is dark: nothing is fetched from outside.")
-                lid = uuid.uuid4().hex[:10]
                 row = {"id": lid, "name": str(body.get("name") or "Layer")[:60], "type": kind, "url": url, "enabled": True, "attribution": str(body.get("attribution") or "")[:200], "ahead": False}
+                if signin.get("auth"):
+                    row["auth"] = signin["auth"]
                 if kind == "pmtiles":
+                    seen = {}
                     try:
-                        about = mapfiles.pmtiles_about(url=url, agent=AGENT)
-                    except MapFileError as e:
-                        raise LayerError(str(e))
+                        about = mapfiles.pmtiles_about(url=url, agent=AGENT, **self._pm_open(auth, seen))
                     except Exception as e:
-                        raise LayerError("The archive could not be reached: %s" % (str(e)[:120] or e.__class__.__name__))
+                        if seen.get("code") in (401, 403) and auth:
+                            raise LayerError(REFUSED)
+                        if isinstance(e, MapFileError):
+                            raise LayerError(auth.scrub(str(e)) if auth else str(e))
+                            raise LayerError(REFUSED)
+                        raise LayerError("The archive could not be reached: %s" % ((auth.scrub(str(e)) if auth else str(e))[:120] or e.__class__.__name__))
                     self._pmtiles_row(row, about, body)
                 else:
                     try:
-                        data, _ = _get(url, timeout=30)
+                        data, _ = _fetch(url, 30, auth)
                     except Exception as e:
+                        if getattr(e, "code", None) in (401, 403) and auth:
+                            raise LayerError(REFUSED)
                         raise LayerError("The style could not be reached: %s" % (str(e)[:120] or e.__class__.__name__))
-                    self._style_row(row, data, url)
+                    self._style_row(row, data, url, auth)
                 self._tune(row, body)
                 self._save(self._rows() + [row])
                 return row
@@ -328,12 +562,31 @@ class Layers:
                                   ("format=", "FORMAT=image/png"), ("transparent=", "TRANSPARENT=true"), ("version=", "VERSION=1.1.1"), ("styles=", "STYLES=")):
                     if want not in url.lower().replace("crs=", "srs="):
                         url += "&" + add
-            base = {"type": kind, "url": url, "ahead": bool(body.get("ahead"))}
-        base.update(id=uuid.uuid4().hex[:10], name=str(body.get("name") or base.get("name") or "Layer")[:60], role="overlay" if (body.get("role") or base.get("role")) == "overlay" else "base",
+            base = {"type": kind, "url": url, "ahead": bool(body.get("ahead")), "id": lid}
+            if signin.get("auth"):
+                base["auth"] = signin["auth"]
+        base.update(id=base.get("id") or uuid.uuid4().hex[:10], name=str(body.get("name") or base.get("name") or "Layer")[:60], role="overlay" if (body.get("role") or base.get("role")) == "overlay" else "base",
                     attribution=str(body.get("attribution") or base.get("attribution") or "")[:200], enabled=True)
         self._tune(base, body)
         self._save(self._rows() + [base])
         return base
+
+    @staticmethod
+    def _pm_open(auth, seen=None):
+        """How a PMTiles archive on the web is read with the layer's sign-in: {"open_url": ...} for mapfiles, or {} without one."""
+        if auth is None:
+            return {}
+
+        def open_url(url, headers):
+            try:
+                return _open(url, headers, 20, auth)
+            except urllib.error.HTTPError as e:
+                if seen is not None:
+                    seen["code"] = e.code
+                raise FetchError("HTTP Error %d" % e.code, e.code) from None
+            except Exception as e:
+                raise FetchError(auth.scrub(str(e))[:200] or e.__class__.__name__) from None
+        return {"open_url": open_url}
 
     def _pmtiles_row(self, row, about, body):
         row.update(format=about["format"], minzoom=about["minzoom"], maxzoom=about["maxzoom"], bounds=about["bounds"], vector_layers=about["vector_layers"],
@@ -341,7 +594,7 @@ class Layers:
         if about["format"] == "pbf" and not about["vector_layers"]:
             raise LayerError("That archive holds vector tiles but does not list their layers, so MeshFu cannot draw it. Add it through a map style instead.")
 
-    def _style_row(self, row, data, origin=""):
+    def _style_row(self, row, data, origin="", auth=None):
         """A vector map style: its sources are worked out once, so the page asks only this server for its tiles, fonts and pictures."""
         try:
             style = data if isinstance(data, dict) else json.loads(data.decode("utf-8") if isinstance(data, bytes) else data)
@@ -367,7 +620,7 @@ class Layers:
             if src["type"] == "geojson":
                 if isinstance(src.get("data"), str):
                     try:
-                        src["data"] = json.loads(_get(join(src["data"]), timeout=60)[0])
+                        src["data"] = json.loads(_fetch(join(src["data"]), 60, auth)[0])
                     except Exception as e:
                         raise LayerError('The shapes of the style\'s source "%s" could not be fetched: %s' % (str(name)[:40], str(e)[:100]))
                 continue
@@ -384,7 +637,7 @@ class Layers:
             else:
                 if ref:                                 # a TileJSON address: read once for where the tiles are
                     try:
-                        tj = json.loads(_get(join(ref), timeout=30)[0])
+                        tj = json.loads(_fetch(join(ref), 30, auth)[0])
                         tiles = [join(urllib.parse.urljoin(join(ref), t)) for t in tj["tiles"]]
                     except Exception as e:
                         raise LayerError('The style\'s source "%s" could not be read: %s' % (str(name)[:40], str(e)[:100] or e.__class__.__name__))
@@ -396,13 +649,14 @@ class Layers:
                     tiles = [join(t) for t in src.get("tiles") or [] if isinstance(t, str)]
                 if not tiles or not re.match(r"^https?://", tiles[0]):
                     raise LayerError('The style\'s source "%s" does not say where its tiles are.' % str(name)[:40])
-                remote.append({"tiles": tiles[0]})
+                remote.append({"tiles": auth.strip(tiles[0]) if auth else tiles[0]})     # a key is added again when fetching
             src["tiles"] = [len(remote) - 1]            # which entry of "remote": turned into an address of this server when handed out
             zooms.append(int(src.get("maxzoom") or 14))
         sprite = style.get("sprite")
         sprite = sprite if isinstance(sprite, str) else sprite[0].get("url") if isinstance(sprite, list) and sprite and isinstance(sprite[0], dict) else None
+        strip = auth.strip if auth else (lambda u: u)
         keep = {"style": {k: style[k] for k in ("version", "name", "sources", "layers") if k in style}, "remote": remote,
-                "glyphs": join(style["glyphs"]) if isinstance(style.get("glyphs"), str) else None, "sprite": join(sprite) if sprite else None}
+                "glyphs": strip(join(style["glyphs"])) if isinstance(style.get("glyphs"), str) else None, "sprite": strip(join(sprite)) if sprite else None}
         os.makedirs(self.files, exist_ok=True)
         with open(os.path.join(self.files, row["id"] + ".style.json"), "w", encoding="utf-8") as fh:
             json.dump(keep, fh)
@@ -435,12 +689,13 @@ class Layers:
             raise LayerError("This layer is not a map style.")
         with open(os.path.join(self.files, r["file"]), encoding="utf-8") as fh:
             keep = json.load(fh)
+        signed = {"auth": self._signed(r), "owner": lid}
         if what == "tile":
             n, z, x, y = args
             if not (0 <= n < len(keep["remote"]) and "tiles" in keep["remote"][n] and 0 <= z <= 24 and 0 <= x < 2 ** z and 0 <= y < 2 ** z):
                 raise LayerError("Tile not found.")
             url = keep["remote"][n]["tiles"].replace("{z}", str(z)).replace("{x}", str(x)).replace("{y}", str(y)).replace("{ratio}", "").replace("{r}", "")
-            data, ctype = await self._kept(os.path.join(self.cache, lid, "s%d" % n, str(z), str(x), str(y)), url, STATIC_KEEP, self.is_dark(), any_kind=True)
+            data, ctype = await self._kept(os.path.join(self.cache, lid, "s%d" % n, str(z), str(x), str(y)), url, STATIC_KEEP, self.is_dark(), any_kind=True, **signed)
             data = mapfiles.unzipped(data)
             return data, _kind(None, data) if data[:1] in (b"\x89", b"\xff", b"R") else VECTOR_TILE
         if what == "glyphs":
@@ -449,13 +704,13 @@ class Layers:
                 raise LayerError("Font not found.")
             url = keep["glyphs"].replace("{fontstack}", urllib.parse.quote(stack)).replace("{range}", rng)
             safe = re.sub(r"[^A-Za-z0-9 ,_-]", "_", stack)
-            return (await self._kept(os.path.join(self.cache, lid, "_glyphs", safe, rng), url, STATIC_KEEP, self.is_dark(), any_kind=True))[0], VECTOR_TILE
+            return (await self._kept(os.path.join(self.cache, lid, "_glyphs", safe, rng), url, STATIC_KEEP, self.is_dark(), any_kind=True, **signed))[0], VECTOR_TILE
         suffix = args[0]
         if not keep.get("sprite") or suffix not in (".json", ".png", "@2x.json", "@2x.png"):
             raise LayerError("Picture not found.")
         parts = urllib.parse.urlsplit(keep["sprite"])
         url = urllib.parse.urlunsplit(parts._replace(path=parts.path + suffix))
-        data = (await self._kept(os.path.join(self.cache, lid, "_sprite", suffix.replace("@", "at")), url, STATIC_KEEP, self.is_dark(), any_kind=True))[0]
+        data = (await self._kept(os.path.join(self.cache, lid, "_sprite", suffix.replace("@", "at")), url, STATIC_KEEP, self.is_dark(), any_kind=True, **signed))[0]
         return data, "application/json" if suffix.endswith(".json") else "image/png"
 
     @staticmethod
@@ -599,6 +854,10 @@ class Layers:
             r["attribution"] = str(body["attribution"])[:200]
         if "role" in body and r["type"] in TILED:
             r["role"] = "overlay" if body["role"] == "overlay" else "base"
+        if "auth" in body:
+            if not r.get("url") or r.get("key"):
+                raise LayerError("Only a layer added by its address can have a sign-in.")
+            self._set_auth(r, body["auth"])
         if "move" in body:
             i = rows.index(r)
             j = max(0, min(len(rows) - 1, i + (1 if int(body["move"]) > 0 else -1)))
@@ -649,10 +908,16 @@ class Layers:
                     return fh.read(), kind
             if r.get("url") and self.is_dark():
                 raise LayerError("MeshFu is dark: nothing is fetched from outside.")
+            auth, seen = self._signed(r), {}
             try:
-                data = await asyncio.to_thread(lambda: mapfiles.pmtiles_tile(z, x, y, path=None if r.get("url") else os.path.join(self.files, r["file"]), url=r.get("url"), agent=AGENT))
+                data = await asyncio.to_thread(lambda: mapfiles.pmtiles_tile(z, x, y, path=None if r.get("url") else os.path.join(self.files, r["file"]), url=r.get("url"), agent=AGENT,
+                                                                             **self._pm_open(auth, seen)))
             except Exception as e:
-                raise LayerError("The archive could not be read: %s" % (str(e)[:120] or e.__class__.__name__))
+                self._noted(lid, FetchError("", seen.get("code") or getattr(e, "code", None)))
+                if seen.get("code") in (401, 403) and auth:
+                    raise LayerError(REFUSED)
+                raise LayerError("The archive could not be read: %s" % ((auth.scrub(str(e)) if auth else str(e))[:120] or e.__class__.__name__))
+            self.refused.pop(lid, None)
             if not data:
                 raise LayerError("Tile not found.")
             if r.get("url"):
@@ -686,9 +951,10 @@ class Layers:
             if not os.path.isfile(path):
                 raise LayerError("This layer has no tiles at that zoom.")
         url = r["url"].replace("{z}", str(z)).replace("{x}", str(x)).replace("{y}", str(y)).replace("{bbox}", tile_bbox(z, x, y)).replace("{bbox-epsg-3857}", tile_bbox(z, x, y))
-        return await self._kept(self._cache_path(lid, z, x, y), url, int(r.get("refresh_s") or 0) or STATIC_KEEP, self.is_dark() and not r.get("local"), fetch_only)
+        return await self._kept(self._cache_path(lid, z, x, y), url, int(r.get("refresh_s") or 0) or STATIC_KEEP, self.is_dark() and not r.get("local"), fetch_only,
+                                auth=self._signed(r), owner=lid)
 
-    async def _kept(self, path, url, keep, blocked, fetch_only=False, any_kind=False):
+    async def _kept(self, path, url, keep, blocked, fetch_only=False, any_kind=False, auth=None, owner=None):
         """What is at url, from the kept copy while that is fresh enough (or the source cannot be asked), otherwise fetched and kept."""
         age = time.time() - os.path.getmtime(path) if os.path.isfile(path) else None
         if age is not None and (age < keep or blocked) and not fetch_only:
@@ -699,12 +965,16 @@ class Layers:
         if blocked:
             raise LayerError("MeshFu is dark: nothing is fetched from outside.")
         try:
-            data, ctype = await asyncio.to_thread(_get, url)
+            data, ctype = await (asyncio.to_thread(_get, url) if auth is None else asyncio.to_thread(_get, url, 20, auth))
         except Exception as e:
+            self._noted(owner, e)
             if age is not None:                                   # the source is unreachable: an old copy is better than none
                 with open(path, "rb") as fh:
                     return fh.read(), _kind(path)
+            if getattr(e, "code", None) in (401, 403) and auth:
+                raise LayerError(REFUSED)
             raise LayerError("The map source could not be reached: %s" % (str(e)[:120] or e.__class__.__name__))
+        self.refused.pop(owner, None)
         if not data or not (any_kind or ctype.startswith("image/")):
             raise LayerError("The map source did not return a picture.")
         os.makedirs(os.path.dirname(path), exist_ok=True)

@@ -6,7 +6,8 @@
   import { chooseEmoji } from '../lib/emoji'
   import { t } from '../lib/i18n.svelte'
   import { api } from '../lib/api'
-  import { prefs, coords, filteredOut, trackKey, toggleTrack, dist as inUnits, showRadio, paneOpt, mapLook, resetMapLook } from '../lib/prefs.svelte'
+  import { prefs, coords, filteredOut, trackKey, toggleTrack, dist as inUnits, showRadio, paneOpt, mapLook, resetMapLook, setModeChange } from '../lib/prefs.svelte'
+  import { MAP_MODES, modeOf, basePaint, redFilter } from '../lib/mapmodes'
   import { sorter } from '../lib/sorting.svelte'
   import SortPick from './SortPick.svelte'
   import BackToCar from './BackToCar.svelte'
@@ -189,10 +190,10 @@
           if (name === 'contours') {
             // contour lines (layer "contours", idx on every fifth line): thin and light, as on a topo map
             if (kind !== 'line') continue
-            // the look in use (day or night) may give the lines another color and strength: on an inverted map the
-            // usual brown is hard to see, so night has its own
-            const lookNow = mapLook(), strong = Math.max(0.2, Math.min(3, +lookNow.contourStrength || 1))
-            const wm = (l.width || 1) * (strong > 1 ? 1 + (strong - 1) * 0.6 : strong), w = (lo: number, hi: number) => ['case', ['to-boolean', ['get', 'idx']], hi * wm, lo * wm], cc = lookNow.contourColor || l.color || '#a0826a'
+            // the view mode in use gives the lines a color and strength worked out for it (lib/mapmodes.ts), or
+            // what this device chose for that mode
+            const lookNow = mapLook(l.color || '#a0826a'), strong = Math.max(0.2, Math.min(3, +lookNow.contourStrength || 1))
+            const wm = (l.width || 1) * (strong > 1 ? 1 + (strong - 1) * 0.6 : strong), w = (lo: number, hi: number) => ['case', ['to-boolean', ['get', 'idx']], hi * wm, lo * wm], cc = lookNow.contourColor
             const co = Math.max(0.05, Math.min(1, o * strong))
             map.addLayer({ id: lid, source: id, 'source-layer': name, type: 'line', layout: { 'line-join': 'round' },
               paint: { 'line-color': cc, 'line-width': ['interpolate', ['linear'], ['zoom'], 9, w(0.25, 0.45), 14, w(0.45, 0.9), 17, w(0.7, 1.3)], 'line-opacity': co } } as any, above)
@@ -205,7 +206,7 @@
               map.addLayer({ id: lid + '-heights', source: id, 'source-layer': name, type: 'symbol', minzoom: 13, filter,
                 layout: { 'symbol-placement': 'line', 'text-field': ['to-string', metric ? ['round', ['get', 'ele_m']] : ['get', 'ele']], 'text-font': ['Noto Sans Regular'], 'text-size': 10,
                   'symbol-spacing': 400, 'text-max-angle': 30, 'text-padding': 4, 'text-keep-upright': true },
-                paint: { 'text-color': cc, 'text-halo-color': lookNow.invert ? 'rgba(0,0,0,0.8)' : 'rgba(255,255,255,0.8)', 'text-halo-width': 1.2, 'text-opacity': Math.min(1, 0.4 + co) } } as any, above)
+                paint: { 'text-color': cc, 'text-halo-color': lookNow.dark ? 'rgba(0,0,0,0.8)' : 'rgba(255,255,255,0.8)', 'text-halo-width': 1.2, 'text-opacity': Math.min(1, 0.4 + co) } } as any, above)
               extra.layers.push(lid + '-heights')
             }
             continue
@@ -219,7 +220,7 @@
       } else {
         if (map.getSource(id)) continue
         map.addSource(id, { type: 'raster', tiles: [`${location.origin}/api/layers/${l.id}/{z}/{x}/{y}`], tileSize: 256, minzoom: l.minzoom || 0, maxzoom: l.maxzoom || 19, attribution: l.attribution || '' })
-        map.addLayer({ id, type: 'raster', source: id, paint: l.role === 'base' ? (mapLook().invert ? { 'raster-brightness-min': 1, 'raster-brightness-max': 0, 'raster-hue-rotate': 180, 'raster-saturation': -0.3 } : {}) : { 'raster-opacity': l.opacity || 1 } }, above)
+        map.addLayer({ id, type: 'raster', source: id, paint: l.role === 'base' ? basePaint(mapLook()) : { 'raster-opacity': l.opacity || 1 } }, above)
       }
       drawn.push(id)
     }
@@ -246,7 +247,13 @@
   }
   const flipHeights = (id: string, on: boolean) => { const h = (prefs.contourHeights || []).filter((x) => x !== id); prefs.contourHeights = on ? [...h, id] : h }
   const isContours = (l: any) => (l.vector_layers || []).includes('contours')
-  const look2 = $derived<'day' | 'night'>(prefs.mapMode === 'night' ? 'night' : 'day')      // the look whose settings are shown
+  const look2 = $derived(modeOf(prefs.mapMode).id)                                 // the mode whose settings are shown
+  const lookShown = $derived.by(() => { void JSON.stringify(prefs.mapLooks); return mapLook() })
+  // red night vision: the whole map, markers drawn on it included, in red
+  $effect(() => { const f = redFilter(lookShown); if (ready && map) map.getCanvas().style.filter = f })
+  const favs = $derived(MAP_MODES.filter((m) => (prefs.mapFavs || []).includes(m.id)))
+  function nextFav() { const ids = favs.map((m) => m.id), i = ids.indexOf(prefs.mapMode); prefs.mapMode = ids[(i + 1) % ids.length] || 'day' }
+  function toggleFav(id: string) { const f = prefs.mapFavs || []; prefs.mapFavs = f.includes(id) ? f.filter((x) => x !== id) : [...f, id] }
   const flipOverlay = (id: string, on: boolean) => { prefs.overlays = on ? [...prefs.overlays.filter((x) => x !== id), id] : prefs.overlays.filter((x) => x !== id) }
 
   // A Meshtastic position given at fewer than 32 bits is cut to a grid cell 2^(32 - bits) × 1e-7 degrees on a side, and
@@ -1233,6 +1240,7 @@
       <button class="ctl" onclick={() => homeView()} title="Back to the default view" aria-label="Default view">🏠</button>
       {#if canDraw}<button class="ctl" class:on={!!drawing} onclick={() => (drawing = drawing ? null : { shape: 'Polygon', kind: 'flood', name: '', pts: [] })} aria-label="Draw a boundary or mark" title="Draw a boundary, a line or a mark for everyone to see">✏️ Draw</button>{/if}
       <button class="ctl" class:on={layersOpen} onclick={() => (layersOpen = !layersOpen)} aria-expanded={layersOpen} aria-label="Map layers">🗺️ Layers</button>
+      {#if favs.length > 1}<button class="ctl" onclick={nextFav} title={t('Next favorite view mode') + ': ' + t(modeOf(favs[(favs.findIndex((m) => m.id === prefs.mapMode) + 1) % favs.length].id).name)} aria-label="Next favorite view mode">{lookShown.dark ? '🌙' : '☀️'}</button>{/if}
       <button class="ctl" class:on={carOpen} onclick={() => (carOpen = !carOpen)} aria-expanded={carOpen} aria-label="Back to the car" title="Mark the car or the tent, and find the way back">🚗{car.mark && car.here ? ' ' + inUnits(metresTo(car.here, car.mark)) : ''}</button>
       {#if carOpen || car.mark}<BackToCar {map} open={carOpen} onclose={() => (carOpen = false)} />{/if}
       <button class="ctl" class:on={friendsOpen} onclick={() => (friendsOpen = !friendsOpen)} aria-expanded={friendsOpen} aria-label="Where are my friends" title="Your friends on the map, and the way to each">👥</button>
@@ -1254,19 +1262,27 @@
           <select value={base?.id || ''} onchange={(e) => (prefs.baseLayer = e.currentTarget.value)} aria-label="Base map">
             {#each bases as l (l.id)}<option value={l.id}>{l.name}</option>{:else}<option value="">None configured</option>{/each}
           </select>
-          <!-- the map has two looks, day and night, each with settings of its own that are kept on this device -->
-          <div class="row pick" role="radiogroup" aria-label="Map mode">
-            <label class="row pick"><input type="radio" name="map-look" checked={prefs.mapMode !== 'night'} onchange={() => (prefs.mapMode = 'day')} /> <span>Day map</span></label>
-            <label class="row pick"><input type="radio" name="map-look" checked={prefs.mapMode === 'night'} onchange={() => (prefs.mapMode = 'night')} /> <span>Night map</span></label>
+          <!-- the view modes (lib/mapmodes.ts): each with settings worked out for it, which this device can change and
+               keeps per mode; the starred ones are the favorites the map's mode button steps through -->
+          <div class="head">View mode</div>
+          <div role="radiogroup" aria-label="View mode">
+            {#each MAP_MODES as m (m.id)}
+              <div class="row pick mode">
+                <label class="row pick grow" title={m.about}><input type="radio" name="map-look" checked={look2 === m.id} onchange={() => (prefs.mapMode = m.id)} /> <span>{m.name}</span></label>
+                <button class="mini fav" class:on={(prefs.mapFavs || []).includes(m.id)} onclick={() => toggleFav(m.id)} aria-pressed={(prefs.mapFavs || []).includes(m.id)} title="Favorite: the mode button on the map steps through the favorites" aria-label="Favorite">{(prefs.mapFavs || []).includes(m.id) ? '★' : '☆'}</button>
+              </div>
+            {/each}
           </div>
+          <p class="soft" style="margin:0.2em 0">{modeOf(look2).about}</p>
           <details class="looks">
-            <summary>{prefs.mapMode === 'night' ? 'Night map settings' : 'Day map settings'}</summary>
-            <label class="row pick"><input type="checkbox" bind:checked={prefs.mapLooks[look2].invert} /> <span>Invert the base map (dark)</span></label>
-            <label class="row pick"><span>Contour line color</span> <input type="color" value={prefs.mapLooks[look2].contourColor || '#a0826a'} oninput={(e) => (prefs.mapLooks[look2].contourColor = e.currentTarget.value)} aria-label="Contour line color" style="width:3em;padding:0" />
-              {#if prefs.mapLooks[look2].contourColor}<button class="mini" style="color:var(--accent)" onclick={() => (prefs.mapLooks[look2].contourColor = '')}>Layer default</button>{/if}</label>
-            <label class="row pick"><span>Contour line intensity</span> <input type="range" min="0.3" max="2.5" step="0.1" bind:value={prefs.mapLooks[look2].contourStrength} aria-label="Contour line intensity" style="width:7em" /></label>
-            <button class="mini" style="color:var(--accent);padding-left:0" onclick={() => resetMapLook(look2)}>Reset to default</button>
-            <p class="soft" style="margin:0.3em 0 0">Each mode keeps its own settings on this device.</p>
+            <summary>Settings for this mode</summary>
+            <label class="row pick"><span>Base map brightness</span> <input type="range" min="0.2" max="1.2" step="0.05" value={lookShown.brightness} oninput={(e) => setModeChange(look2, 'brightness', +e.currentTarget.value)} aria-label="Base map brightness" style="width:7em" /></label>
+            <label class="row pick"><span>Base map contrast</span> <input type="range" min="-0.5" max="0.6" step="0.05" value={lookShown.contrast} oninput={(e) => setModeChange(look2, 'contrast', +e.currentTarget.value)} aria-label="Base map contrast" style="width:7em" /></label>
+            <label class="row pick"><span>Contour line color</span> <input type="color" value={lookShown.contourColor} oninput={(e) => setModeChange(look2, 'contourColor', e.currentTarget.value)} aria-label="Contour line color" style="width:3em;padding:0" />
+              {#if prefs.mapLooks[look2]?.contourColor}<button class="mini" style="color:var(--accent)" onclick={() => setModeChange(look2, 'contourColor', undefined)}>Calculated</button>{/if}</label>
+            <label class="row pick"><span>Contour line intensity</span> <input type="range" min="0.3" max="2.5" step="0.1" value={lookShown.contourStrength} oninput={(e) => setModeChange(look2, 'contourStrength', +e.currentTarget.value)} aria-label="Contour line intensity" style="width:7em" /></label>
+            {#if lookShown.changed}<button class="mini" style="color:var(--accent);padding-left:0" onclick={() => resetMapLook(look2)}>Reset to calculated</button>{/if}
+            <p class="soft" style="margin:0.3em 0 0">Contour lines start with a color and strength calculated for each mode. Changes are kept for each mode on this device and used whenever it is chosen.</p>
           </details>
 
           <div class="head">Overlays</div>
@@ -1443,6 +1459,7 @@
   .layers select { padding: 0.25em 0.4em; } .layers .sub { width: auto; padding: 0.05em 0.3em; margin-left: 0.3em; }
   .looks { margin: 0.1em 0 0.4em; border-left: 2px solid var(--line); padding-left: 0.6em; } .looks summary { cursor: pointer; color: var(--soft); margin-left: -0.3em; }
   .looks .pick { flex-wrap: wrap; gap: 0.2em 0.5em; align-items: center; }
+  .mode { justify-content: space-between; margin: 0; } .mode .grow { flex: 1; min-width: 0; margin: 0.1em 0; } .fav { color: var(--soft); font-size: 1.1em; padding: 0 0.3em; } .fav.on { color: var(--accent); }
   .ctl, .layers { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.3); }
   /* the background is 1% see-through on purpose: Chrome takes a solid scrolling panel to hide the map down to the
      full height of its content (not its own height), skips painting the map there, and leaves a dark block under the

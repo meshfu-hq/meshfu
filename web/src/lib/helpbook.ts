@@ -193,9 +193,10 @@ export const HELP: HelpSection[] = [
       {
         id: 'map-looks', title: 'Day and night maps',
         paras: [
-          'The map has two looks, Day map and Night map, chosen in its Layers panel.',
-          'Each look has settings of its own, kept on this device: whether the base map is inverted (dark), and the color and strength of contour lines. On a dark map the usual brown lines are hard to see, so the night map starts with lighter, stronger ones.',
-          "Reset to default puts a look's settings back as they were at first.",
+          'The map has five view modes, chosen in its Layers panel: Day, Dimmed, Dark gray, Red night vision and Inverted. Dark gray is the easiest to read at night; Red night vision keeps your eyes used to the dark.',
+          'Contour lines get a color and strength calculated for each mode, so they stand out from the base map in it.',
+          'Each mode has settings of its own: base map brightness and contrast, and the contour color and intensity. Changes are kept for each mode on this device and used whenever it is chosen. Reset to calculated puts a mode back as it comes.',
+          'Star the modes you use most. The mode button beside Layers steps through the starred ones.',
         ],
       },
     ],
@@ -412,7 +413,7 @@ export const PLUGIN_HELP: Record<string, HelpItem[]> = {
   ],
   contours: [
     "Download the dataset for your administrative division on the Contour lines page, then enable Contour lines in the map's Layers panel.",
-    'On the night map the lines have a color and strength of their own: see Day and night maps.',
+    'In each view mode the lines have a color and strength calculated for it: see Day and night maps.',
   ],
   structures: ['Places are fetched one administrative division at a time on the Places page, and then work with no internet. On the map they show as icons or as dots, as you choose on that page.'],
   towns: ["If it names the neighboring municipality, an administrator can fetch your administrative division's boundaries: see The municipality named is the neighboring one."],

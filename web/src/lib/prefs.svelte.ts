@@ -4,9 +4,7 @@ import { COLOR_KEYS, offered, type ThemeDef } from './themes.svelte'
 
 // system, light, dark, night, contrast, dark:<palette>, my:<id> (this device's own) or srv:<id> (offered by the server)
 export type Theme = string
-/** One of the map's two looks. */
-export type MapLook = { invert: boolean; contourColor: string; contourStrength: number }
-export const MAP_LOOKS: Record<'day' | 'night', MapLook> = { day: { invert: false, contourColor: '', contourStrength: 1 }, night: { invert: true, contourColor: '#e6b77a', contourStrength: 1.5 } }
+import { lookFor, MAP_MODES, type ModeChanges } from './mapmodes'
 export const THEMES: [Theme, string][] = [['system', 'Device theme'], ['light', 'Light'], ['dark', 'Dark'], ['night', 'Night (red on black)'], ['contrast', 'High contrast']]
 export const ACCENTS: [string, string][] = [['', 'Default'], ['#1f6fd0', 'Blue'], ['#0b8a6f', 'Teal'], ['#2e7d32', 'Green'], ['#b7791f', 'Amber'], ['#c2410c', 'Orange'], ['#b91c1c', 'Red'], ['#7c3aed', 'Violet'], ['#be185d', 'Pink']]
 
@@ -54,10 +52,11 @@ const first = {
   heat: 'off' as string,                         // on the map: off, node density, where packets were heard (wardrive), or each node's estimated reach (terrain and hardware)
   mapShow: { nodes: true, areas: false, waypoints: true, incidents: true, tak: true, home: true, drawings: true } as Record<string, boolean>,   // which kinds of marker the map draws
   darkMap: false,                            // (before day and night maps: the base map shown inverted; read once, into mapMode)
-  mapMode: 'day' as 'day' | 'night',         // which of the map's two looks is shown on this device
-  // each look has settings of its own, kept on this device: the base map inverted or not, and the contour lines'
-  // color ('' = the layer's own) and strength (their width and how solid they are; 1 = as the layer has them)
-  mapLooks: { day: { invert: false, contourColor: '', contourStrength: 1 }, night: { invert: true, contourColor: '#e6b77a', contourStrength: 1.5 } } as Record<'day' | 'night', MapLook>,
+  mapMode: 'day' as string,                  // the map's view mode on this device (lib/mapmodes.ts: day, dim, gray, red, night = inverted)
+  // what a person changed in each mode, kept on this device and used each time that mode is chosen: base map
+  // brightness and contrast, contour color and strength (anything not set: the mode's own, and the calculated lines)
+  mapLooks: {} as Record<string, ModeChanges>,
+  mapFavs: ['day', 'night'] as string[],     // the favorite modes, which the map's mode button steps through
   pins: [] as { id: string; lat: number; lon: number; name: string; color: string }[],   // this device's own pins on the map
   baseLayer: '',                             // the base map chosen on this device ('' = the first one)
   overlays: [] as string[],                  // overlay layers shown on this device
@@ -77,13 +76,33 @@ if (saved.mapMode === undefined && saved.darkMap) saved.mapMode = 'night'       
 // an object saved before a key was added to it gets that key's default (else the map draws a kind its box shows unticked)
 if (saved.mapShow) saved.mapShow = { ...first.mapShow, ...saved.mapShow }
 if (saved.contourStep) saved.contourStep = { ...first.contourStep, ...saved.contourStep }
-if (saved.mapLooks) saved.mapLooks = { day: { ...first.mapLooks.day, ...(saved.mapLooks.day || {}) }, night: { ...first.mapLooks.night, ...(saved.mapLooks.night || {}) } }
+// before the view modes, both looks were kept whole even when unchanged: keep only what differs from those old defaults
+if (saved.mapLooks) {
+  const old: Record<string, [string, number]> = { day: ['', 1], night: ['#e6b77a', 1.5] }, out: Record<string, ModeChanges> = {}
+  for (const [id, v] of Object.entries(saved.mapLooks as Record<string, any>)) {
+    if (!v || typeof v !== 'object') continue
+    const keep: ModeChanges = {}
+    for (const k of ['brightness', 'contrast', 'contourStrength'] as const) if (typeof v[k] === 'number' && !(old[id] && k === 'contourStrength' && v[k] === old[id][1])) keep[k] = v[k]
+    if (typeof v.contourColor === 'string' && v.contourColor && !(old[id] && v.contourColor === old[id][0])) keep.contourColor = v.contourColor
+    if (Object.keys(keep).length) out[id] = keep
+  }
+  saved.mapLooks = out
+}
+if (saved.mapMode && !MAP_MODES.some((m) => m.id === saved.mapMode)) saved.mapMode = 'day'
 export const prefs = $state({ ...first, ...saved })
 
-/** The settings of the map's look in use (day or night). */
-export function mapLook(): MapLook { return prefs.mapLooks?.[prefs.mapMode === 'night' ? 'night' : 'day'] || MAP_LOOKS[prefs.mapMode === 'night' ? 'night' : 'day'] }
-/** Put one of the map's looks back as it comes. */
-export function resetMapLook(mode: 'day' | 'night') { prefs.mapLooks = { ...prefs.mapLooks, [mode]: { ...MAP_LOOKS[mode] } } }
+/** The map's view mode in use, with this device's changes and the contour lines for a layer of this color. */
+export function mapLook(layerColor?: string) { return lookFor(prefs.mapMode, prefs.mapLooks, layerColor) }
+/** Change one setting of a mode (kept for that mode on this device). */
+export function setModeChange(id: string, key: keyof ModeChanges, value: number | string | undefined) {
+  const cur = { ...(prefs.mapLooks[id] || {}) } as any
+  if (value === undefined || value === '') delete cur[key]; else cur[key] = value
+  const next = { ...prefs.mapLooks }
+  if (Object.keys(cur).length) next[id] = cur; else delete next[id]
+  prefs.mapLooks = next
+}
+/** Put a mode back as it comes: its own settings and the calculated contour lines. */
+export function resetMapLook(id: string) { const next = { ...prefs.mapLooks }; delete next[id]; prefs.mapLooks = next }
 
 /** The locale for Intl (numbers, sorting, zone names): the region chosen for formats, else the chosen language; US
  *  English if neither is one. */

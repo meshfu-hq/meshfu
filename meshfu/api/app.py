@@ -259,7 +259,7 @@ def create_app(cfg, host_options=None):
     # the one list of variables for every message filled in before it is sent (services/variables.py)
     variables = Variables(node=store.node, message=store.message, radio=store.radio, channels=radios.channels, at=places.at, fix=lambda: location.best,
                           me=lambda rid: ((host.get(rid).status or {}).get("me") if host.get(rid) else None))
-    layers = Layers(store, cfg, lambda: dark["on"], lambda: phost.overlay_rows())
+    layers = Layers(store, cfg, lambda: dark["on"], lambda: phost.overlay_rows(), seal=vault.seal, unseal=vault.open)
     offline_maps = OfflineMaps(layers, cfg.data_dir, lambda: dark["on"])        # offline maps in one press (services/offline_maps.py)
     backup_schedule = BackupSchedule(store, cfg, vault, lambda: dark["on"], store.audit)
     sticks = Sticks(store, host, hub, load_profile(cfg.sticks_path), cfg.usb_root)
@@ -3801,11 +3801,13 @@ def create_app(cfg, host_options=None):
 
     @app.post("/api/layers")
     def layers_add(body: dict = Body(...), who=admin):
-        """Add a map layer from a tile server or map service."""
+        """Add a map layer from a tile server or map service. "auth" (optional) signs in to a secured one: {kind: none, basic
+        (user, password), bearer (token), header (name, value) or query (name, value: a key added to the address)}. Its
+        secret is kept sealed on this server and never returned; the answer says only which kind is set."""
         row = layer_job(lambda: layers.add(body))
-        store.audit(who["name"], "map layer added", row["name"])
+        store.audit(who["name"], "map layer added", row["name"] + (" (with sign-in: %s)" % row["auth"]["kind"] if row.get("auth") else ""))
         hub.publish(None, "layers", None)
-        return row
+        return layers.public(row["id"])
 
     @app.post("/api/layers/file")
     async def layers_add_file(request: Request, name: str, role: str = "", label: str = "", who=admin):
@@ -3842,10 +3844,14 @@ def create_app(cfg, host_options=None):
 
     @app.patch("/api/layers/{layer_id}")
     def layers_edit(layer_id: str, body: dict = Body(...), who=admin):
-        """Change a map layer's settings."""
+        """Change a map layer's settings. "auth" sets, changes or removes its sign-in (as when adding; {"kind": "none"}
+        removes it). A secret left out or empty keeps the one stored, when the kind stays the same."""
         row = layer_job(lambda: layers.edit(layer_id, body))
+        if "auth" in body:
+            kind = (body["auth"] or {}).get("kind") if isinstance(body["auth"], dict) else None
+            store.audit(who["name"], "map layer sign-in removed" if kind in (None, "", "none") else "map layer sign-in changed", "%s (%s)" % (row.get("name", layer_id), kind or "none"))
         hub.publish(None, "layers", None)
-        return row
+        return layers.public(row["id"]) if any(l["id"] == row.get("id") for l in layers.list(True)) else row
 
     @app.delete("/api/layers/{layer_id}")
     def layers_remove(layer_id: str, who=admin):

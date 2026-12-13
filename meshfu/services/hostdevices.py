@@ -14,12 +14,13 @@ KINDS = (("usb-serial", "USB serial radios", "Radios and GPS receivers on a USB 
          ("bluetooth-serial", "Bluetooth serial ports", "Radios paired as Bluetooth serial ports (rfcomm)."),
          ("usb", "Every USB device", "SDR receivers and any other USB device, for the decoders MeshFu runs itself. This is every USB device of the machine."))
 ALWAYS = ("usb-serial",)
-STATUS = os.environ.get("MESHFU_HOST_STATUS", "/host/status.json")
+STATUS = "/host/status.json"                     # where the helper reports (MESHFU_HOST_STATUS for tests)
 
 
 class HostDevices:
-    def __init__(self, data_dir, store, status_path=STATUS):
-        self.dir, self.store, self.status_path = os.path.join(data_dir, "host"), store, status_path
+    def __init__(self, data_dir, store, status_path=None):
+        self.dir, self.store = os.path.join(data_dir, "host"), store
+        self.status_path = status_path or os.environ.get("MESHFU_HOST_STATUS") or STATUS
 
     def enabled(self):
         return bool((self.store.pref("host_devices") or {}).get("on"))

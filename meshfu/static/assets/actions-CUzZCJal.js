@@ -1,0 +1,1 @@
+import{bj as c,b as o,aG as b,bk as i,bl as d}from"./index-wPAbkz1H.js";function m(e,n,f){c(()=>{var r=o(()=>n(e,f==null?void 0:f())||{});if(f&&(r!=null&&r.update)){var a=!1,t={};b(()=>{var s=f();i(s),a&&d(t,s)&&(t=s,r.update(s))}),a=!0}if(r!=null&&r.destroy)return()=>r.destroy()})}export{m as a};

@@ -261,11 +261,11 @@ has no written description yet. 447 routes.
 | Method | Path | Role | Plugin | What it does |
 |---|---|---|---|---|
 | GET | `/api/layers` | viewer |  | The map layers (with the catalog and the cache for administrators). |
-| POST | `/api/layers` | admin |  | Add a map layer from a tile server or map service. |
+| POST | `/api/layers` | admin |  | Add a map layer from a tile server or map service. "auth" (optional) signs in to a secured one: {kind: none, basic (user, password), bearer (token), header (name, value) or query (name, value: a key added to the address)}. Its secret is kept sealed on this server and never returned; the answer says only which kind is set. |
 | POST | `/api/layers/file` | admin |  | Add a map layer from a file sent as the body of the request (?name= the file's name, with its extension). |
 | GET | `/api/layers/jobs/{job_id}` | viewer |  | How far fetching tiles ahead has got. |
 | DELETE | `/api/layers/jobs/{job_id}` | admin |  | Stop fetching tiles ahead. |
-| PATCH | `/api/layers/{layer_id}` | admin |  | Change a map layer's settings. |
+| PATCH | `/api/layers/{layer_id}` | admin |  | Change a map layer's settings. "auth" sets, changes or removes its sign-in (as when adding; {"kind": "none"} removes it). A secret left out or empty keeps the one stored, when the kind stays the same. |
 | DELETE | `/api/layers/{layer_id}` | admin |  | Remove a map layer. |
 | POST | `/api/layers/{layer_id}/ahead` | admin |  | Fetch a layer's tiles for an area ahead of time: {bounds, minzoom, maxzoom}. |
 | DELETE | `/api/layers/{layer_id}/cache` | admin |  | Empty a map layer's tile cache. |

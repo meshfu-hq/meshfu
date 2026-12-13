@@ -81,8 +81,6 @@ def test_the_full_setup_needs_nothing(tmp_path, monkeypatch):
 def test_meshfu_asks_only_when_enabled(tmp_path, monkeypatch):
     status = tmp_path / "status.json"
     monkeypatch.setenv("MESHFU_HOST_STATUS", str(status))
-    import meshfu.services.hostdevices as HD
-    monkeypatch.setattr(HD, "STATUS", str(status))
     with TestClient(create_app(Config(data_dir=str(tmp_path / "data"), demo=True, token="tok"))) as c:
         v = c.get("/api/host-devices", headers=H).json()
         assert v["enabled"] is False and v["helper"] is False and [k["id"] for k in v["kinds"]] == ["usb-serial", "serial", "bluetooth-serial", "usb"]

@@ -14,6 +14,26 @@
   let info = $state<any>(null), pickCatalog = $state(''), kind = $state('xyz'), name = $state(''), url = $state(''), role = $state('base'), ahead = $state(false), refresh = $state(0)
   let picker = $state<HTMLInputElement>(), fileRole = $state('overlay'), busy = $state(false)
   let job = $state<any>(null), aheadFor = $state(''), zmin = $state(6), zmax = $state(13)
+  // sign-in to a secured map server: the secrets go to this server once and are never sent back
+  type Auth = { kind: string; user: string; password: string; token: string; name: string; value: string }
+  const noAuth = (): Auth => ({ kind: 'none', user: '', password: '', token: '', name: '', value: '' })
+  let addAuth = $state<Auth>(noAuth()), signFor = $state(''), signEdit = $state<Auth>(noAuth())
+  function authBody(a: Auth) {
+    if (a.kind === 'basic') return { kind: a.kind, user: a.user, password: a.password }
+    if (a.kind === 'bearer') return { kind: a.kind, token: a.token }
+    if (a.kind === 'header' || a.kind === 'query') return { kind: a.kind, name: a.name, value: a.value }
+    return { kind: 'none' }
+  }
+  const plainHttp = (u: string) => /^http:\/\//i.test(u.trim())
+  function openSign(l: any) {
+    signEdit = { ...noAuth(), kind: l.auth?.kind || 'basic', user: l.auth?.user || '', name: l.auth?.name || '' }
+    signFor = signFor === l.id ? '' : l.id
+  }
+  async function saveSign(l: any, a: object) {
+    if ((await attempt(() => api('/api/layers/' + l.id, 'PATCH', { auth: a }))) !== undefined) { say('Saved.'); signFor = ''; signEdit = noAuth() }
+    load()
+  }
+  async function removeSign(l: any) { if (confirm(t('Remove the sign-in of "{name}"?', { name: l.name }))) saveSign(l, { kind: 'none' }) }
   async function load() { info = await attempt(() => api('/api/layers')); if (info) app.layers = info.layers }
   onMount(load)
   const size = (n: number) => (n < 1048576 ? Math.round(n / 1024) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB')
@@ -31,7 +51,9 @@
   async function addCatalog() { if (pickCatalog && (await attempt(() => api('/api/layers', 'POST', { catalog: pickCatalog })))) { say('Layer added.'); pickCatalog = ''; load() } }
   async function addCustom(e: Event) {
     e.preventDefault()
-    if (await attempt(() => api('/api/layers', 'POST', { type: kind, name, url, role, ahead, refresh_s: refresh }))) { say('Layer added.'); name = ''; url = ''; load() }
+    const body: any = { type: kind, name, url, role, ahead, refresh_s: refresh }
+    if (addAuth.kind !== 'none') body.auth = authBody(addAuth)
+    if (await attempt(() => api('/api/layers', 'POST', body))) { say('Layer added.'); name = ''; url = ''; addAuth = noAuth(); load() }
   }
   async function upload() {
     const f = picker?.files?.[0]
@@ -73,6 +95,24 @@
   }
 </script>
 
+{#snippet authFields(a: Auth, keep: boolean)}
+  <div class="row wrap small auth">
+    <label class="row" style="margin:0">Authentication <select bind:value={a.kind} style="width:auto">
+      <option value="none">None</option><option value="basic">User name and password</option><option value="bearer">Token (Bearer)</option>
+      <option value="header">Custom header</option><option value="query">Key in the address</option></select></label>
+    {#if a.kind === 'basic'}
+      <input bind:value={a.user} placeholder="User name" autocomplete="off" maxlength="256" aria-label="User name" />
+      <input type="password" bind:value={a.password} placeholder={keep ? 'Unchanged' : 'Password'} autocomplete="new-password" maxlength="4096" aria-label="Password" />
+    {:else if a.kind === 'bearer'}
+      <input type="password" bind:value={a.token} placeholder={keep ? 'Unchanged' : 'Token'} autocomplete="new-password" maxlength="4096" aria-label="Token" />
+    {:else if a.kind === 'header' || a.kind === 'query'}
+      <input bind:value={a.name} placeholder={a.kind === 'header' ? 'Header name, such as X-Api-Key' : 'Parameter name, such as key'} autocomplete="off" maxlength="64" aria-label={a.kind === 'header' ? 'Header name' : 'Parameter name'} />
+      <input type="password" bind:value={a.value} placeholder={keep ? 'Unchanged' : a.kind === 'header' ? 'Header value' : 'Key'} autocomplete="new-password" maxlength="4096" aria-label={a.kind === 'header' ? 'Header value' : 'Key'} />
+    {/if}
+  </div>
+  {#if a.kind !== 'none'}<p class="small soft">Sign-in details are kept sealed on this server and never shown again.</p>{/if}
+{/snippet}
+
 <div class="page">
   <h2>Map layers</h2>
   <p class="small soft">All maps are fetched through this server and stored on it, so devices that can only reach this server still get them, and anything viewed once is available offline. Choose the base map and overlays from "Layers" on the map.</p>
@@ -86,9 +126,11 @@
       <div class="lyr" class:off={!l.enabled}>
         <div class="row">
           <strong class="grow ellipsis">{l.name}</strong>
-          <span class="chip" style="background:var(--soft)">{l.role === 'base' ? 'Base map' : 'Overlay'}</span><span class="small soft">{TYPE[l.type]}{l.refresh_s ? ` · refreshes every ${Math.round(l.refresh_s / 60)} min` : ''}</span>
+          <span class="chip" style="background:var(--soft)">{l.role === 'base' ? 'Base map' : 'Overlay'}</span>{#if l.auth}<span class="chip" style="background:var(--accent)" title="This layer signs in to its server.">Sign-in</span>{/if}<span class="small soft">{TYPE[l.type]}{l.refresh_s ? ` · refreshes every ${Math.round(l.refresh_s / 60)} min` : ''}</span>
         </div>
         {#if l.attribution}<div class="small soft">{l.attribution}</div>{/if}
+        {#if l.problem}<div class="small bad">{l.problem}</div>{/if}
+        {#if admin && l.auth?.plain_http}<div class="small soft">Sign-in details are sent unencrypted (http).</div>{/if}
         {#if admin && !l.fixed}
           <div class="row small tools">
             <button onclick={() => edit(l, { enabled: !l.enabled })}>{l.enabled ? 'Disable' : 'Enable'}</button>
@@ -96,8 +138,20 @@
             {#if ['xyz', 'wms', 'mbtiles', 'pmtiles', 'geotiff', 'gpkg-tiles'].includes(l.type)}<select value={l.role} onchange={(e) => edit(l, { role: e.currentTarget.value })} style="width:auto" aria-label="Role"><option value="base">Base map</option><option value="overlay">Overlay</option></select>{/if}
             {#if l.online}<button onclick={() => (aheadFor = aheadFor === l.id ? '' : l.id)} disabled={!l.ahead} title={l.ahead ? '' : 'This source does not allow fetching areas ahead of time. Tiles you view are still stored.'}>Fetch area…</button>
               <button onclick={() => clearTiles(l)}>Clear stored tiles</button>{/if}
+            {#if l.url && !l.key}<button onclick={() => openSign(l)}>{l.auth ? 'Edit sign-in' : 'Add sign-in'}</button>{/if}
             <button class="danger" onclick={() => remove(l)}>Remove</button>
           </div>
+          {#if signFor === l.id}
+            <div class="ahead">
+              {@render authFields(signEdit, !!l.auth && signEdit.kind === l.auth.kind)}
+              {#if signEdit.kind !== 'none' && plainHttp(l.url)}<p class="small bad">Over http, sign-in details travel unencrypted. They are accepted only for addresses on this server or a private network.</p>{/if}
+              <div class="row wrap small" style="margin-top:0.4em">
+                <button class="primary" onclick={() => saveSign(l, authBody(signEdit))}>Save</button>
+                {#if l.auth}<button class="danger" onclick={() => removeSign(l)}>Remove sign-in</button>{/if}
+                <button onclick={() => { signFor = ''; signEdit = noAuth() }}>Cancel</button>
+              </div>
+            </div>
+          {/if}
           {#if aheadFor === l.id}
             <div class="row small ahead">
               <span>Area: the main map's current view{app.mapView ? '' : ' (open the map first)'}.</span>
@@ -140,6 +194,8 @@
         <input bind:value={name} placeholder="Name" required maxlength="60" style="max-width:14em" aria-label="Name" />
       </div>
       <input bind:value={url} required placeholder={kind === 'xyz' ? 'https://example.org/tiles/{z}/{x}/{y}.png' : kind === 'wms' ? 'https://example.org/wms?LAYERS=name' : kind === 'pmtiles' ? 'https://example.org/maps/region.pmtiles' : 'https://example.org/styles/bright/style.json'} aria-label="Address" style="margin-top:0.5em" />
+      <div style="margin-top:0.5em">{@render authFields(addAuth, false)}</div>
+      {#if addAuth.kind !== 'none' && plainHttp(url)}<p class="small bad">Over http, sign-in details travel unencrypted. They are accepted only for addresses on this server or a private network.</p>{/if}
       <div class="row wrap small" style="margin-top:0.5em">
         <label class="row" style="margin:0">Refresh <select bind:value={refresh} style="width:auto"><option value={0}>Never (static map)</option><option value={300}>Every 5 minutes</option><option value={900}>Every 15 minutes</option><option value={3600}>Hourly</option><option value={86400}>Daily</option></select></label>
         <label class="row" style="margin:0;color:var(--ink)"><input type="checkbox" bind:checked={ahead} style="width:auto" /> This source allows fetching areas ahead of time</label>
@@ -163,4 +219,5 @@
   .lyr { padding: 0.5em 0; border-bottom: 1px solid var(--line); } .lyr.off { opacity: 0.6; } .lyr:last-of-type { border: 0; }
   .tools, .ahead, .wrap { flex-wrap: wrap; } .tools { margin-top: 0.3em; } .tools button { padding: 0.2em 0.6em; }
   .ahead { margin-top: 0.4em; padding: 0.5em; background: var(--bg); border-radius: 6px; }
+  .auth { min-width: 0; } .auth input { flex: 1 1 10em; min-width: 0; width: auto; } .auth label { flex-wrap: wrap; }
 </style>
