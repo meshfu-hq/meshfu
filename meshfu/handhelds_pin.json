@@ -1,0 +1,9 @@
+{
+ "commit": "f0c6555975a5d7cf2ff5ac6553f4161fa119cbf0",
+ "date": "2026-12-13T00:48:42Z",
+ "pack": "chirp-f0c6555.tar.gz",
+ "sha256": "dadbe60cb663392fb98674e8de39025ca6d254a42264657174a4f0979081b171",
+ "models": 541,
+ "upstream_sha256": "2f0c11d56060093435aaf15f5c190625fe6231ef329e79b775efbd42beaf349a",
+ "tested": "2026-12-13T08:34:06Z"
+}
