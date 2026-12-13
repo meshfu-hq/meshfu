@@ -189,6 +189,26 @@ else
   $D build -q --build-context plugins="$PLUGINS" --build-arg VARIANT="${VARIANT:-lite}" -t meshfu "$SRC" >/dev/null \
     || fail "the image could not be built. Run:  $D build --build-context plugins=$PLUGINS -t meshfu $SRC   to see why."
 fi
+# ---- the device helper: lets MeshFu's Devices card (Settings, Server) change which devices the container may use,
+# once an administrator enables it there. Standard setup on Linux with systemd only (tools/host/meshfu-devices.py).
+HELPER=""
+for h in "$SRC/tools/host/meshfu-devices.py" "$SRC/meshfu-devices.py"; do [ -f "$h" ] && HELPER="$h" && break; done
+if [ "$DESKTOP" = 0 ] && [ "$FULL" = 0 ] && [ -n "$HELPER" ] && command -v python3 >/dev/null && command -v systemctl >/dev/null && [ -d /run/systemd/system ]; then
+  cp "$HELPER" "$DIR/meshfu-devices.py" && chmod 755 "$DIR/meshfu-devices.py"
+  KINDS="usb-serial"; [ "$MORE_SERIAL" = 1 ] && KINDS="$KINDS serial bluetooth-serial"; [ "$SDR" = 1 ] && KINDS="$KINDS usb"
+  if [ -f "$DIR/compose.devices.yaml" ] || python3 "$DIR/meshfu-devices.py" init "$DIR" $KINDS >/dev/null; then
+    say "Installing the device helper (a small system service; it does nothing until enabled in MeshFu's settings)"
+    UNIT=/etc/systemd/system
+    if printf '[Unit]\nDescription=MeshFu device helper: watches %s\n\n[Path]\nPathChanged=%s/data/host/request.json\nUnit=meshfu-devices.service\n\n[Install]\nWantedBy=multi-user.target\n' "$DIR" "$DIR" | sudo tee "$UNIT/meshfu-devices.path" >/dev/null \
+       && printf '[Unit]\nDescription=MeshFu device helper: applies a change asked for on MeshFu'"'"'s Devices card\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/env python3 %s/meshfu-devices.py apply %s\n' "$DIR" "$DIR" | sudo tee "$UNIT/meshfu-devices.service" >/dev/null \
+       && sudo systemctl daemon-reload && sudo systemctl enable --now meshfu-devices.path >/dev/null 2>&1; then
+      echo "  Installed: meshfu-devices.path and .service. Enable it under Settings, Server, Devices in MeshFu."
+    else
+      echo "  The device helper could not be installed (it needs sudo). MeshFu works without it; devices are then set in compose.yaml."
+    fi
+  fi
+fi
+
 say "Starting MeshFu"
 ( cd "$DIR" && $D compose up -d ) || fail "the container could not be started."
 printf 'Waiting for it to answer'

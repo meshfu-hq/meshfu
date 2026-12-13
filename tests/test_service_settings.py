@@ -70,7 +70,8 @@ def test_defaults_set_test_reset(tmp_path, web):
     with TestClient(create_app(Config(data_dir=str(tmp_path), demo=True, token="tok", router=web))) as c:
         c.put("/api/services/printer", json={"value": web + "/print/"}, headers=H)
     with TestClient(create_app(Config(data_dir=str(tmp_path), demo=True, token="tok", router=web))) as c:
-        assert c.get("/api/services", headers=H).json()["printer"] == {"title": "Map print service", "value": web + "/print", "startup": "", "source": "here"}
+        assert c.get("/api/services", headers=H).json()["printer"] == {"title": "Map print service", "value": web + "/print", "startup": "", "source": "here",
+                                                                 "builtin": {"text": "Plan and print makes the map sheets itself.", "value": ""}}
 
 
 def test_admin_only(tmp_path):

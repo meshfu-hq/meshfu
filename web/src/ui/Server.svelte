@@ -8,6 +8,7 @@
   import SortPick from './SortPick.svelte'
   import ServicesCard from './ServicesCard.svelte'
   import DevicesCard from './DevicesCard.svelte'
+  import HostDevicesCard from './HostDevicesCard.svelte'
   import BackupScheduleCard from './BackupScheduleCard.svelte'
   import { dateText, timeText, locale } from '../lib/prefs.svelte'
   import { t } from '../lib/i18n.svelte'
@@ -279,6 +280,7 @@
         <input type="number" min="1" max="1440" bind:value={d.follow_min} style="width:5em" onchange={() => save(['follow_min'])} /></label>
     </div>
     <ServicesCard />
+    <HostDevicesCard />
     <DevicesCard />
     <BackupScheduleCard />
   {:else if part === 'upkeep'}

@@ -34,7 +34,7 @@
     busy = ''
   }
   const result = (t: any) => (t.ok ? (t.status && t.status !== 200 ? `It answered in ${t.ms} ms (status ${t.status}).` : `It answered in ${t.ms} ms.`) : t.tried ? `No answer: ${t.why}` : t.why)
-  const SOURCE: Record<string, string> = { here: 'Set here', startup: 'From the start-up settings', none: 'None' }
+  const SOURCE: Record<string, string> = { here: 'Set here', startup: 'From the start-up settings', none: 'Built-in default' }
 
   // ---- network check
   let net = $state<any>(null), checking = $state(false)
@@ -55,20 +55,21 @@
 <div class="card">
   <div class="row" style="margin-bottom:0.4em"><h3 class="grow" style="margin:0">Other services MeshFu uses</h3>
     {#if svc && NAMES.some((n) => svc[n].source === 'here')}<button onclick={() => reset()}>Reset all to the defaults</button>{/if}</div>
-  <p class="small soft">Each starts as it was set when MeshFu was started (its default). A value set here is used instead, at once, with no restart. Reset goes back to the default. Leave an address empty to have none.</p>
+  <p class="small soft">Each starts with its default: the address set when MeshFu was started, or else what MeshFu uses by itself. A value set here is used instead, at once, with no restart. Reset goes back to the default.</p>
   {#if !svc}<p class="soft">Loading…</p>
   {:else}
     {#each NAMES as n (n)}
       <div class="svc">
         <div class="row"><strong class="grow">{svc[n].title}</strong><span class="chip" style="background:{svc[n].source === 'here' ? 'var(--accent)' : 'var(--soft)'}">{SOURCE[svc[n].source]}</span></div>
         <p class="small soft">{ABOUT[n]}</p>
-        <div class="row wrap"><input class="grow" bind:value={edit[n].value} placeholder={EXAMPLE[n]} aria-label={svc[n].title} translate="no" />
+        <div class="row wrap"><input class="grow" bind:value={edit[n].value} placeholder={svc[n].startup || svc[n].builtin?.value || EXAMPLE[n]} aria-label={svc[n].title} translate="no" />
           <button class="primary" onclick={() => save(n)}>Save</button>
           <button onclick={() => test(n)} disabled={busy === n}>{busy === n ? 'Trying…' : 'Test'}</button>
           <button onclick={() => reset(n)} disabled={svc[n].source !== 'here'} title="Back to the value MeshFu was started with">Reset to default</button></div>
         {#if n === 'tiles'}<div class="row" style="margin-top:0.3em"><input class="grow" bind:value={edit[n].attribution} placeholder="© OpenStreetMap contributors" aria-label="Credit shown on the map" /></div>{/if}
         {#if tests[n]}<p class="small" class:bad={!tests[n].ok} class:ok={tests[n].ok}>{result(tests[n])}</p>{/if}
-        {#if svc[n].startup}<p class="small soft"><span>Default:</span> <span translate="no">{svc[n].startup}</span></p>{:else}<p class="small soft">No default: none was set when MeshFu was started.</p>{/if}
+        {#if svc[n].startup}<p class="small soft"><span>Default:</span> <span translate="no">{svc[n].startup}</span></p>
+        {:else if svc[n].builtin}<p class="small soft"><span>Default:</span> <span>{svc[n].builtin.text}</span>{#if svc[n].builtin.value} <span translate="no">({svc[n].builtin.value})</span>{/if}</p>{/if}
       </div>
     {/each}
   {/if}

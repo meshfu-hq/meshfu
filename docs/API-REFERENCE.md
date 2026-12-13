@@ -6,7 +6,7 @@ tokens, roles, live events, examples) is in [API.md](API.md).
 **Role** is the least an account needs: `viewer` < `operator` < `admin`; `simple`: only accounts of the simple view's
 and the kids' screen's levels (adult, kid); `none` means no sign-in. **Plugin**: the route answers 404 while that
 plugin is disabled. A description in italics is the handler's name: that route
-has no written description yet. 445 routes.
+has no written description yet. 447 routes.
 
 ## accounts
 
@@ -212,6 +212,13 @@ has no written description yet. 445 routes.
 | PATCH | `/api/hooks/{hook_id}` | admin |  | Change a web hook. |
 | DELETE | `/api/hooks/{hook_id}` | admin |  | Remove a web hook. |
 | POST | `/api/hooks/{hook_id}/test` | admin |  | Call a web hook once with a test event. |
+
+## host-devices
+
+| Method | Path | Role | Plugin | What it does |
+|---|---|---|---|---|
+| GET | `/api/host-devices` | admin |  | Whether the device helper is installed and enabled here, the kinds of devices, which the container has now, and the last change asked for. |
+| PUT | `/api/host-devices` | admin |  | {enabled: bool} switches asking the helper on or off (off at first); {devices: [kinds]} asks for those kinds (MeshFu then restarts with them). |
 
 ## incidents
 

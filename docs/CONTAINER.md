@@ -200,6 +200,19 @@ polkit.addRule(function (action, subject) {
 });
 ```
 
+## Changing devices from MeshFu: the device helper
+
+A container sees only the devices it was given when it was made, and cannot widen that itself. install.sh (Standard
+setup, Linux with systemd) puts a small helper beside the install, `meshfu-devices.py`, and two system units,
+`meshfu-devices.path` and `meshfu-devices.service`. It does nothing until an administrator enables it in MeshFu:
+Settings, Server, Devices MeshFu may use. There, the kinds of devices are ticked (USB serial radios, which are always
+there; the computer's own serial ports; Bluetooth serial ports; every USB device, for SDR receivers) and "Allow these
+devices" asks the helper, which writes `compose.devices.yaml` (the device rules, nothing else), names it in `.env`
+(COMPOSE_FILE), and restarts MeshFu with `docker compose up -d`. It reports to `host/status.json`, which MeshFu reads
+at `/host` without being able to write it. The helper never makes the container privileged, never hands it the Docker
+socket and never adds capabilities; anything not on its list is refused, and it makes at most one change a minute.
+To remove it: `sudo systemctl disable --now meshfu-devices.path`, then delete the two units in /etc/systemd/system.
+
 ## SDR receivers
 
 The LoRa by SDR, Aircraft and ships, Wireless sensors and Weather radio alerts radios read what a decoder program

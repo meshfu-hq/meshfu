@@ -22,6 +22,7 @@ for v in lite super; do
 done
 cp "$DIST/$MACHINE"/*.mfp "$DIST/$MACHINE/plugins-$MACHINE.json" "$B/plugin-store/" || exit 1
 cp "$SRC/install.sh" "$B/" && chmod +x "$B/install.sh"
+cp "$SRC/tools/host/meshfu-devices.py" "$B/" || exit 1            # the device helper install.sh offers
 cat > "$B/README.txt" <<EOF
 MeshFu $VERSION, offline bundle for $MACHINE (no internet needed)
 

@@ -2750,8 +2750,22 @@ def create_app(cfg, host_options=None):
                 "plugins_enabled": sum(1 for p in plugins.list() if p["enabled"]), "schema": store.version(), "checks": checks}
 
     # ---- the other services MeshFu uses, and a check of this server's network (services/netcheck.py)
+    def services_view():
+        """The services as set, each with what MeshFu uses by itself when no address was set (its built-in default): a
+        sentence, and the address where there is one of its own (Plan and print's route planner, on this machine)."""
+        v = services.view()
+        plan = bool(phost.enabled("plan")) if "plan" in phost.entries else False
+        own = {"tiles": {"text": "The base maps under Map layers: online maps, and offline maps added there.", "value": ""},
+               "router": {"text": "The route planner of Plan and print, on this machine, while it runs." if plan else "The route planner of Plan and print, once that plugin is installed and its planner is set up.",
+                          "value": "http://127.0.0.1:17777" if plan else ""},
+               "printer": {"text": "Plan and print makes the map sheets itself.", "value": ""}}
+        for n, b in own.items():
+            if n in v:
+                v[n]["builtin"] = b
+        return v
+
     def services_changed(who_name, what, before):
-        after = services.view()
+        after = services_view()
         if before.get("tiles", {}).get("value") != after["tiles"]["value"]:
             layers.clear_cache("server")                    # tiles kept from the tile server used before
             hub.publish(None, "layers", None)
@@ -2763,7 +2777,7 @@ def create_app(cfg, host_options=None):
     def services_get(who=admin):
         """The map tiles, route engine and map print service in use: each with its start-up value and where the one in
         force comes from (startup, here, none)."""
-        return services.view()
+        return services_view()
 
     @app.put("/api/services/{name}")
     def services_put(name: str, body: dict = Body(...), who=admin):
@@ -2805,6 +2819,32 @@ def create_app(cfg, host_options=None):
         """This server's addresses and default route, and whether each radio with a network address and each service
         answers, from which address, and why not. While dark nothing outside is probed."""
         return await asyncio.to_thread(netcheck.network_check, store.radios(), services.view(), 3.0, dark["on"])
+
+    # ---- which devices the container may use, through the device helper on the machine (services/hostdevices.py)
+    from ..services.hostdevices import HostDevices
+    host_devices = HostDevices(cfg.data_dir, store)
+
+    @app.get("/api/host-devices")
+    def host_devices_get(who=admin):
+        """Whether the device helper is installed and enabled here, the kinds of devices, which the container has now,
+        and the last change asked for."""
+        return host_devices.view()
+
+    @app.put("/api/host-devices")
+    def host_devices_put(body: dict = Body(...), who=admin):
+        """{enabled: bool} switches asking the helper on or off (off at first); {devices: [kinds]} asks for those kinds
+        (MeshFu then restarts with them)."""
+        if "enabled" in body:
+            host_devices.set_enabled(bool(body["enabled"]))
+            store.audit(who["name"], "device helper", "enabled" if body["enabled"] else "disabled")
+        if "devices" in body:
+            try:
+                v = host_devices.ask(body["devices"])
+            except ValueError as e:
+                raise HTTPException(409, str(e))
+            store.audit(who["name"], "devices asked of the device helper", ", ".join(map(str, body["devices"])) or "USB serial only")
+            return v
+        return host_devices.view()
 
     @app.get("/api/devices-check")
     async def devices_check(who=admin):
