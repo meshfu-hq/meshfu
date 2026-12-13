@@ -59,7 +59,7 @@ BUNDLES = {"tak": {"name": "SifuTAK"}}
 
 BUILT = {
     "takdevices": {"name": "TAK devices", "icon": "\U0001f4f2", "needs": ["nodes", "location", "send"], "on": False, "bundle": "tak",
-                   "about": "SifuTAK's own small TAK server: ATAK, iTAK and WinTAK connect straight to MeshFu and see each other, the mesh nodes, one chat channel and the drawings on the map, with no other TAK server. Paused while MeshFu is connected to an external TAK server"},
+                   "about": "SifuTAK's own small TAK server: ATAK, iTAK and WinTAK connect straight to MeshFu and see each other, the mesh nodes, one chat channel and the drawings on the map, in groups, with files and missions. It keeps running while MeshFu is also connected to an outside TAK server"},
     "takserver": {"name": "TAK Server", "icon": "\U0001f396\ufe0f", "needs": ["nodes", "location", "internet"], "on": False, "bundle": "tak",
                   "about": "Connect MeshFu to a standard TAK Server as one of its users: certificate enrollment, the CoT stream, groups, contacts, data packages and missions"},
     "takadmin": {"name": "TAK Server management", "icon": "\U0001f6e0\ufe0f", "needs": ["internet"], "on": False, "bundle": "tak",

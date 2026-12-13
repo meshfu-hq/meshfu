@@ -6,7 +6,7 @@ tokens, roles, live events, examples) is in [API.md](API.md).
 **Role** is the least an account needs: `viewer` < `operator` < `admin`; `simple`: only accounts of the simple view's
 and the kids' screen's levels (adult, kid); `none` means no sign-in. **Plugin**: the route answers 404 while that
 plugin is disabled. A description in italics is the handler's name: that route
-has no written description yet. 443 routes.
+has no written description yet. 445 routes.
 
 ## accounts
 
@@ -578,6 +578,13 @@ has no written description yet. 443 routes.
 | Method | Path | Role | Plugin | What it does |
 |---|---|---|---|---|
 | POST | `/api/setup` | none |  | Make the first administrator. Works once, while there is no account. |
+
+## sifutak
+
+| Method | Path | Role | Plugin | What it does |
+|---|---|---|---|---|
+| GET | `/api/sifutak` | admin |  | The parts that make SifuTAK (built-in features and official plugins) and the plugins they work with: what each is, and whether it is here and enabled. |
+| POST | `/api/sifutak/install` | admin |  | Install (from this machine's plugin store or the project's release) and enable the parts ticked: {parts: [ids], permissions: "required" (each part's own requirements only) \| "all" (also the optional permissions each asks for), setup: {callsign, serve: {on, tls, port}, enroll: {on}} from the guided setup}. Each part's own settings stay as they start (off). Answers what happened to each part, and the parts as they are now. |
 
 ## simple
 

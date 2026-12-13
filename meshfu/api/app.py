@@ -3999,6 +3999,88 @@ def create_app(cfg, host_options=None):
         screen. Everyone gets those that are enabled; an administrator gets every one."""
         return [p for p in plugins.list() if p["enabled"] or who["role"] == "admin"] + plugin_web.sidebar(phost, who)
 
+    # ---- SifuTAK in one go: its parts, and installing and enabling the ones ticked (services/sifutak.py)
+    def sifutak_view():
+        from ..services import sifutak as ST
+        catalog = app.state.plugin_getter.catalog(remote=False)
+        return {"parts": ST.survey(plugins.list(), phost, catalog), "recommended": list(ST.RECOMMENDED), "dark": bool(dark["on"]),
+                "tak": {"callsign": tak.conf["callsign"], "serve": dict(tak.conf["serve"]), "enroll": dict(tak.conf["enroll"])}}
+
+    @app.get("/api/sifutak")
+    def sifutak_parts(who=admin):
+        """The parts that make SifuTAK (built-in features and official plugins) and the plugins they work with: what
+        each is, and whether it is here and enabled."""
+        return sifutak_view()
+
+    @app.post("/api/sifutak/install")
+    async def sifutak_install(body: dict = Body(...), who=admin):
+        """Install (from this machine's plugin store or the project's release) and enable the parts ticked: {parts:
+        [ids], permissions: "required" (each part's own requirements only) | "all" (also the optional permissions each
+        asks for), setup: {callsign, serve: {on, tls, port}, enroll: {on}} from the guided setup}. Each part's own
+        settings stay as they start (off). Answers what happened to each part, and the parts as they are now."""
+        from ..services import sifutak as ST
+        from ..plugin_host.getter import GetError
+        known = set(ST.all_ids()) | set(ST.KNOWN)
+        want = list(dict.fromkeys(x for x in (body.get("parts") or []) if isinstance(x, str) and x in known))
+        if not want:
+            raise HTTPException(400, "Tick at least one component.")
+        allow_all = body.get("permissions") == "all"
+        feats = {f["id"] for f in plugins.list()}
+        order = [x for x in want if x not in feats and x not in ST.PLUGINS] + [x for x in want if x in feats] + [x for x in want if x in ST.PLUGINS]
+        results, loop = [], asyncio.get_running_loop()
+        for pid in order:
+            if pid in feats:                         # a built-in feature: enabled
+                was = plugins.get(pid)["enabled"]
+                if not was:
+                    plugins.switch(pid, True)
+                results.append({"id": pid, "ok": True, "did": [] if was else ["enabled"]})
+                continue
+            did = []
+            try:
+                if pid not in phost.entries or phost.entries[pid].reason:
+                    await loop.run_in_executor(None, app.state.plugin_getter.get, pid)
+                    phost.scan()
+                    did.append("installed")
+                e = phost.entries.get(pid)
+                if not e or e.reason:
+                    raise GetError("The %s plugin cannot run here%s." % (pid, (": " + e.reason) if e and e.reason else ""))
+                if not phost.enabled(pid):
+                    opt = [o["scope"] for o in e.manifest.get("optional", []) if isinstance(o, dict) and o.get("scope")] if allow_all else []
+                    phost.enable(pid, opt, who["name"])
+                    try:
+                        await plugin_web.hot_load(app, phost, pid)
+                    except Exception:
+                        logging.getLogger("meshfu").exception("plugin %s could not start", pid)
+                    did.append("enabled")
+                results.append({"id": pid, "ok": True, "did": did})
+            except (GetError, ValueError) as ex:
+                results.append({"id": pid, "ok": False, "did": did, "error": str(ex)[:300]})
+        try:
+            await phost.run_starts()
+        except Exception:
+            logging.getLogger("meshfu").exception("plugin start hooks")
+        setup = body.get("setup") if isinstance(body.get("setup"), dict) else None
+        if plugins.get("takdevices")["enabled"] and not dark["on"]:
+            conf = {}
+            if setup:
+                if "callsign" in setup:
+                    conf["callsign"] = str(setup["callsign"] or "")
+                if isinstance(setup.get("serve"), dict):
+                    conf["serve"] = {k: setup["serve"][k] for k in ("on", "tls", "port") if k in setup["serve"]}
+                if isinstance(setup.get("enroll"), dict) and "on" in setup["enroll"]:
+                    conf["enroll"] = {"on": bool(setup["enroll"]["on"])}
+            try:
+                if conf:
+                    await tak.configure(conf)        # (it lets devices in, or not, at once)
+                elif "takdevices" in want:
+                    await tak.restart()
+            except (ValueError, TypeError) as ex:
+                results.append({"id": "settings", "ok": False, "did": [], "error": str(ex)[:300]})
+        store.audit(who["name"], "SifuTAK set up", ", ".join("%s%s" % (r["id"], "" if r["ok"] else " (failed)") for r in results)[:500])
+        hub.publish(None, "plugins", None)
+        hub.publish(None, "tak", {"settings": True})
+        return dict(sifutak_view(), results=results)
+
     @app.put("/api/plugins/{pid}")
     async def plugin_switch(pid: str, body: dict = Body(...), who=admin):
         """Enable or disable a built-in feature. (A plugin: PUT /api/plugins/v2/{id}.)"""

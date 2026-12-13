@@ -6,12 +6,14 @@
   import { app, attempt, say } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import OptionsForm from './OptionsForm.svelte'
+  import SifuTakSetup from './SifuTakSetup.svelte'
   import { t } from '../lib/i18n.svelte'
   import { describe, describeWhy, TRUST, WARN_STANDARD, WARN_APPROVED, WARN_UNCHECKED, REMIND_UNCHECKED } from '../lib/scopes'
 
   import { pluginOrder, sortDir } from '../lib/pluginsort'
   let { filter = '', show = 'all', sort = 'name:asc', view = 'cards', onsort = () => {} }: { filter?: string; show?: string; sort?: string; view?: string; onsort?: (key: string) => void } = $props()
   const admin = $derived(app.me.role === 'admin')
+  let sifutak = $state(false)                        // the SifuTAK setup (tick list, or the guided setup), open
   const operator = $derived(app.me.role === 'admin' || app.me.role === 'operator')
   let data = $state<any>({ plugins: [], problems: [], mode: 'standard', first_start: false, break_glass: null, old_files: [] })
   let adding = $state<any>(null), picks = $state<Record<string, boolean>>({}), understood = $state(false)
@@ -150,6 +152,12 @@
     <button onclick={() => remindDone(p)}>I understand</button></div>
 {/each}
 
+{#if admin}
+  {#if sifutak}<SifuTakSetup onclose={() => { sifutak = false; reload() }} />
+  {:else}<div class="card row wrap"><span class="grow"><strong>SifuTAK</strong> <span class="small soft">A small TAK server inside MeshFu, made of several components. Install and enable the ones you want in one go, or follow the guided setup.</span></span>
+    <button class="primary" onclick={() => (sifutak = true)}>Install SifuTAK</button></div>{/if}
+{/if}
+
 {#if admin && packs}
   <div class="card">
     <h3>Data packs</h3>
@@ -170,8 +178,8 @@
 
 {#if admin && parts.length}
   <div class="card">
-    <h3>Parts to get</h3>
-    <p class="small soft">Some plugins need parts that MeshFu can't include because of their licenses. Get them from their own projects here.</p>
+    <h3>Components to get</h3>
+    <p class="small soft">Some plugins need components that MeshFu can't include because of their licenses. Get them from their own projects here.</p>
     {#each parts as c (c.plugin + c.id)}
       <div class="row small"><span class="grow"><span translate="no">{t('{name} {version} for {plugin}: to {why}.', { name: c.name, version: c.version, plugin: t(c.plugin_name), why: t(c.why) })}</span> <span class="soft">{c.license}</span></span>
         {#if c.installed}<span class="ok">Installed</span>{:else}<button onclick={() => getPart(c)}>Get</button>{/if}</div>
