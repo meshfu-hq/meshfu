@@ -10,6 +10,7 @@ dialog or tire, with what English (UK) and English (Canada) show.
 | (This package carries no license text of its own in the form it is installe… | license | licence | licence | noun: licence (UK, Canada) |
 | 315 MHz: tire pressure sensors in North America | tire | tyre | tire | UK tyre, Canada tire |
 | …ont-size:13pt;margin:0 0 2mm;text-align:center}table{width:100%;border-collapse:collapse}t… | center | center | center | code, field or address: kept |
+| …unded position draws a path between the centers of the areas it was in, so the line can en… | centers | centres | centres | place or middle: centre (UK, Canada) |
 | A radio is being programmed. Wait for it to finish. | programmed | programmed | programmed | software or radio programming: program in every variant (programme is for broadcasts only) |
 | A vCard file (.vcf, as phones and email programs export contacts) or a CSV in MeshFu's col… | programs | programs | programs | software or radio programming: program in every variant (programme is for broadcasts only) |
 | Accept {0}'s license ({1}) first. | license | licence | licence | noun: licence (UK, Canada) |
@@ -17,8 +18,9 @@ dialog or tire, with what English (UK) and English (Canada) show.
 | … sound card needs the aplay and arecord programs (alsa-utils), which MeshFu's container do… | programs | programs | programs | software or radio programming: program in every variant (programme is for broadcasts only) |
 | …e bridges. It transmits only under your license.… | license | licence | licence | noun: licence (UK, Canada) |
 | …ries voice in voice bridges, under your license… | license | licence | licence | noun: licence (UK, Canada) |
-| An analog radio transmits under your license: it needs station identification switched … | license | licence | licence | noun: licence (UK, Canada) |
+| An analog radio transmits under your license: it needs station identification enabled, … | license | licence | licence | noun: licence (UK, Canada) |
 | An area needs a center and a radius. | center | centre | centre | place or middle: centre (UK, Canada) |
+| …phone's. The radio must be within a few meters of that computer.… | meters | metres | metres | unit of length: metre (UK, Canada) |
 | …e the user obtains from the TAK Product Center.… | Center | Center | Center | name (TAK Product Center): kept |
 | Center: latitude, longitude | Center | Centre | Centre | place or middle: centre (UK, Canada) |
 | Centers for Medicare & Medicaid Services, Hospital General Information | Centers | Centers | Centers | name (Centers for Medicare): kept |
@@ -30,16 +32,18 @@ dialog or tire, with what English (UK) and English (Canada) show.
 | Community center | center | centre | centre | place or middle: centre (UK, Canada) |
 | Connected over the network to the program that holds the radio. If that program has … | program | program | program | software or radio programming: program in every variant (programme is for broadcasts only) |
 | …e program that holds the radio. If that program has lost its radio, this can still say con… | program | program | program | software or radio programming: program in every variant (programme is for broadcasts only) |
+| Contour heights in meters. | meters | metres | metres | unit of length: metre (UK, Canada) |
+| Contour interval {0} feet ({1} m); heights in meters. | meters | metres | metres | unit of length: metre (UK, Canada) |
 | …es the heights on the lines, in feet or meters as set under Look. Each dataset covers one … | meters | metres | metres | unit of length: metre (UK, Canada) |
-| …se map, with heights on them in feet or meters. Download a dataset for each administrative… | meters | metres | metres | unit of length: metre (UK, Canada) |
+| …se map, with heights on them in feet or meters. Fetch a dataset for each administrative di… | meters | metres | metres | unit of length: metre (UK, Canada) |
 | Devices and programs | programs | programs | programs | software or radio programming: program in every variant (programme is for broadcasts only) |
 | Devices plugged into the server. A port can be used by one program at a time. | program | program | program | software or radio programming: program in every variant (programme is for broadcasts only) |
 | Download licenses and notices | licenses | licences | licences | noun: licence (UK, Canada) |
-| …eds an id, a name, a site, a version, a license, install (wheel or file) and a valid sha25… | license | licence | licence | noun: licence (UK, Canada) |
+| …eds an id, a name, a site, a version, a license, install (wheel or file), a valid sha256 a… | license | licence | licence | noun: licence (UK, Canada) |
 | Eclipse Public License 2.0 | License | License | License | name (Eclipse Public License): kept |
 | Enter the center as latitude, longitude. Example: 44.26, -72.58 | center | centre | centre | place or middle: centre (UK, Canada) |
 | Enter the center as latitude, longitude. Example: 46.5, 7.9 | center | centre | centre | place or middle: centre (UK, Canada) |
-| Entering a call sign switches sending on. Enter only a call sign whose license you hold. | license | licence | licence | noun: licence (UK, Canada) |
+| Entering a call sign enables sending. Enter only a call sign whose license you hold. | license | licence | licence | noun: licence (UK, Canada) |
 | …s becomes a node, kept every 5 minutes; tire pressure sensors (mostly cars driving by) are… | tire | tyre | tire | UK tyre, Canada tire |
 | Example Health Center,clinic,617-555-0100,1 Example St,Boston,MA,… | Center | Center | Center | name (Example Health Center): kept |
 | GMRS repeater, license needed; set the repeater's tone | license | licence | licence | noun: licence (UK, Canada) |
@@ -54,7 +58,7 @@ dialog or tire, with what English (UK) and English (Canada) show.
 | If you use this radio under an amateur license, MeshFu can identify your station: it adds… | license | licence | licence | noun: licence (UK, Canada) |
 | … makers' container project and released program.… | program | program | program | software or radio programming: program in every variant (programme is for broadcasts only) |
 | …ftware listed below, each under its own license, and uses the data credited after that.… | license | licence | licence | noun: licence (UK, Canada) |
-| Its license doesn't allow MeshFu to include it, so it'… | license | licence | licence | noun: licence (UK, Canada) |
+| Its license doesn't allow MeshFu to include it, so thi… | license | licence | licence | noun: licence (UK, Canada) |
 | Keep the map centered on this node | centered | centred | centred | place or middle: centre (UK, Canada) |
 | Kilometers and meters | meters | metres | metres | unit of length: metre (UK, Canada) |
 | License | License | Licence | Licence | noun: licence (UK, Canada) |
@@ -75,11 +79,14 @@ dialog or tire, with what English (UK) and English (Canada) show.
 | No license needed. At most 2 W; 1-3 narrow FM, 4-5 may use wide FM. | license | licence | licence | noun: licence (UK, Canada) |
 | No license needed. FRS radios: 2 W on 1-7 and 15-22, 0.5 W on 8-14, narrow FM. | license | licence | licence | noun: licence (UK, Canada) |
 | No programming cable found | programming | programming | programming | software or radio programming: program in every variant (programme is for broadcasts only) |
+| No programming cable found. | programming | programming | programming | software or radio programming: program in every variant (programme is for broadcasts only) |
 | No response from the radio. Is another program using it? | program | program | program | software or radio programming: program in every variant (programme is for broadcasts only) |
 | NOAA Weather Prediction Center | Center | Center | Center | name (Weather Prediction Center): kept |
 | …h line it prints here by UDP (through a program such as socat).… | program | program | program | software or radio programming: program in every variant (programme is for broadcasts only) |
 | …ince…), from the MeshFu project: health centers (HRSA), OpenStreetMap, and other public li… | centers | centres | centres | place or middle: centre (UK, Canada) |
 | …on prints them, passed on over TCP by a program such as socat.… | program | program | program | software or radio programming: program in every variant (programme is for broadcasts only) |
+| Only one program can use a radio's cable at a time. Close a… | program | program | program | software or radio programming: program in every variant (programme is for broadcasts only) |
+| …adio's cable at a time. Close any other program that talks to the radio, such as its maker… | program | program | program | software or radio programming: program in every variant (programme is for broadcasts only) |
 | …n the place files. They keep Overture's licences (CDLA-Permissive-2.0, Apache-2.0 or CC0-1… | licences | licences | licences | noun: licence (UK, Canada) |
 | Open Database License (ODbL) 1.0 | License | License | License | name (Open Database License): kept |
 | Open Government Licence (Canada): free, no key, with this credit. … | Licence | Licence | Licence | noun: licence (UK, Canada) |
@@ -106,9 +113,8 @@ dialog or tire, with what English (UK) and English (Canada) show.
 | The TAK Product Center gives the server only to users with a tak.g… | Center | Center | Center | name (TAK Product Center): kept |
 | …ject's container files and its released program from the internet, builds them here, and s… | program | program | program | software or radio programming: program in every variant (programme is for broadcasts only) |
 | …his radio has no key to share (it is in licensed mode, or its firmware is from before keys… | licensed | licensed | licensed | verb form: the same in every variant |
-| …ith. In its settings, tick that you are licensed to transmit with this radio on its freque… | licensed | licensed | licensed | verb form: the same in every variant |
-| This radio transmits under a license. Switch on station identification for it, … | license | licence | licence | noun: licence (UK, Canada) |
-| This radio transmits under a license. Switch on station identification for it, … | license | licence | licence | noun: licence (UK, Canada) |
+| …smit with. In its settings, check "I am licensed to transmit with this radio on its freque… | licensed | licensed | licensed | verb form: the same in every variant |
+| This radio transmits under a license. First enable station identification with … | license | licence | licence | noun: licence (UK, Canada) |
 | Tire pressure | Tire | Tyre | Tire | UK tyre, Canada tire |
 | …S. Coast Guard VHF channels (Navigation Center channel list): distress and safety broadcas… | Center | Center | Center | name (Navigation Center): kept |
 | USGS 3D Elevation Program | Program | Program | Program | name (Elevation Program): kept |
@@ -119,5 +125,8 @@ dialog or tire, with what English (UK) and English (Canada) show.
 | Weather now and ahead at the center of the map | center | centre | centre | place or middle: centre (UK, Canada) |
 | …e" on the map gives the forecast at the center of the map.… | center | centre | centre | place or middle: centre (UK, Canada) |
 | Wildfires: National Interagency Fire Center (WFIGS) | Center | Center | Center | name (Interagency Fire Center): kept |
+| …oundaries, MeshFu names the place whose center is nearest, which near a boundary can be th… | center | centre | centre | place or middle: centre (UK, Canada) |
 | Writing a plugin or a program that talks to MeshFu: | program | program | program | software or radio programming: program in every variant (programme is for broadcasts only) |
+| Writing to a radio needs its programming cable plugged into the server and the … | programming | programming | programming | software or radio programming: program in every variant (programme is for broadcasts only) |
+| {0} transmits under a license. Enable station identification for it, wit… | license | licence | licence | noun: licence (UK, Canada) |
 | {0}. The programs are fixed versions, each checked before it is used. | programs | programs | programs | software or radio programming: program in every variant (programme is for broadcasts only) |

@@ -29,7 +29,7 @@ export const GUIDES: Guide[] = [
   {
     id: 'checkin', title: 'How to check in', summary: 'Tell the people who care about you that you are all right.',
     paras: [
-      'Checking in tells the people who care about you that you are all right. It works from the Safety page, once someone in your household has switched Safety on.',
+      'Checking in tells the people who care about you that you are all right. It works from the Safety page, once someone in your household has enabled Safety.',
       'Press I\'m OK to tell your circle you are fine. Press I need help or Pick me up if you need them. Your position goes with it, if MeshFu knows where you are.',
       'Going somewhere? Set a time to check in, such as back by six. If you have not checked in by then, the people you chose are told, with your last known position.',
       'When you are back, press Check in. If you will be late, give yourself more time before the time runs out.',

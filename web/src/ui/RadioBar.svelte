@@ -12,7 +12,7 @@
   const KIND: Record<string, string> = { meshtastic: 'Meshtastic', meshcore: 'MeshCore', 'meshtastic-mqtt': 'MQTT', reticulum: 'Reticulum', meshcom: 'MeshCom', 'lora-sdr': 'SDR', adsb: 'ADS-B', ais: 'AIS', rtl433: 'Sensors', same: 'Weather radio', demo: 'Demo' }
   // connected, but nothing heard for an hour (or ever): the link is up and the air, or the far end, is silent
   const quiet = (r: any) => r.status?.state === 'connected' && r.protocol !== 'demo' && (!r.last_heard || Date.now() / 1000 - r.last_heard > 3600)
-  const heardText = (r: any) => (r.last_heard ? 'Last heard something ' + ago(r.last_heard) : 'Nothing has been heard on it yet')
+  const heardText = (r: any) => (r.last_heard ? 'Last heard ' + ago(r.last_heard) : 'Nothing has been heard on it yet')
   // the demo network holds only simulated data: one click takes it away, no questions
   async function removeDemo(r: any) {
     if (await attempt(() => api('/api/radios/' + r.id, 'DELETE'))) {
@@ -109,9 +109,9 @@
   .pill.down { border-style: dashed; opacity: 0.75; } .pill.hidden { opacity: 0.45; text-decoration: line-through; }
   .kind { color: var(--soft); font-size: 0.85em; max-width: 9em; }
   .lamp { width: 0.7em; height: 0.7em; border-radius: 50%; background: var(--soft); flex: none; }
-  .lamp.connected { background: var(--ok); box-shadow: 0 0 4px var(--ok); } .lamp.connected.quiet { background: #d9a400; box-shadow: none; }
-  .note { max-width: 22em; white-space: normal; } .warn { color: #b7791f; }
-  .lamp.error { background: var(--bad); } .lamp.connecting { background: #d9a400; }
+  .lamp.connected { background: var(--ok); box-shadow: 0 0 4px var(--ok); } .lamp.connected.quiet { background: color-mix(in srgb, var(--ok) 45%, var(--bad)); box-shadow: none; }
+  .note { max-width: 22em; white-space: normal; } .warn { color: color-mix(in srgb, var(--ok) 40%, var(--bad)); }
+  .lamp.error { background: var(--bad); } .lamp.connecting { background: var(--accent); }
   .menu { position: fixed; z-index: 60; overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 0.4em; display: flex; flex-direction: column; gap: 0.2em; min-width: 14em; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3); }
   .menu button { text-align: left; border-color: transparent; } .menu button:hover { background: var(--bg); } .menu div { padding: 0.2em 0.6em; }
 </style>

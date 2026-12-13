@@ -4,7 +4,7 @@
   import { tick, onMount } from 'svelte'
   import { app, attempt, say, convTitle, nodeName, radioColor, radioLabel, clock, taps } from '../lib/state.svelte'
   import { api } from '../lib/api'
-  import { prefs, timeText, dateText } from '../lib/prefs.svelte'
+  import { prefs, timeText, dateText, locale } from '../lib/prefs.svelte'
   import { sorter } from '../lib/sorting.svelte'
   import { t } from '../lib/i18n.svelte'           // the default quick responses read in the chosen language
   import SortPick from './SortPick.svelte'
@@ -19,6 +19,7 @@
 
   let text = $state(''), busy = $state(false), box: HTMLDivElement | undefined = $state()
   let replyTo = $state<any>(null), picking = $state<number | null>(null)
+  let line = $state<HTMLInputElement>()            // the message line, for its x (clear) to put the cursor back
   // a draft is kept per conversation in this browser, so a half-typed line survives a look elsewhere
   const draftKey = (c: any) => 'meshfu-draft-' + c.radio + '|' + (c.peer ?? c.channel)
   let draftOf = ''
@@ -33,13 +34,23 @@
     off: { label: 'Off', get: (r) => !r.enabled, kind: 'flag' },
     text: { label: 'Message', get: (r) => r.text },
   }, 'at', 'asc')
-  const schedWhen = (r: any) => (r.enabled ? (r.every_s ? `Every ${Math.round(r.every_s / 60)} min, next ${clock(r.at)}` : `At ${clock(r.at)}`) : r.last_result || 'Off')
+  // the repeat in the words of the menu (1 hour, 6 hours, 1 day), each a whole sentence
+  const every_ = (s: number, time: string) => (s === 86400 ? t('Every day, next {time}', { time }) : s % 86400 === 0 ? t('Every {n} days, next {time}', { n: s / 86400, time })
+    : s === 3600 ? t('Every hour, next {time}', { time }) : s % 3600 === 0 ? t('Every {n} hours, next {time}', { n: s / 3600, time }) : t('Every {n} min, next {time}', { n: Math.round(s / 60), time }))
+  const schedWhen = (r: any) => (r.enabled ? (r.every_s ? every_(r.every_s, clock(r.at)) : t('At {time}', { time: clock(r.at) })) : r.last_result || 'Off')
+  // after an await the person may be in another conversation: empty the box only if it still holds the sent draft
+  function clearSent(key: string) { if (draftOf === key) { text = ''; replyTo = null } else localStorage.removeItem(key) }
+  let scheduling = $state(false)              // a second press while the first is on its way would schedule it twice
   async function schedule() {
-    if (!conv || !text.trim()) return
+    if (!conv || !text.trim() || scheduling) return
     const at = when ? new Date(when).getTime() / 1000 : 0
     if (!at && !every) return
-    const out = await attempt(() => api('/api/scheduled', 'POST', { radio: conv.radio, text, at, every_s: every, ...(conv.peer ? { peer: conv.peer } : { channel: conv.channel }) }))
-    if (out) { text = ''; later = false; when = ''; every = 0 }
+    const key = draftKey(conv)
+    scheduling = true
+    try {
+      const out = await attempt(() => api('/api/scheduled', 'POST', { radio: conv.radio, text, at, every_s: every, ...(conv.peer ? { peer: conv.peer } : { channel: conv.channel }) }))
+      if (out) { clearSent(key); later = false; when = ''; every = 0 }
+    } finally { scheduling = false }
   }
   async function saveMacro() { if (text.trim()) { const out = await attempt(() => api('/api/macros/mine', 'PUT', { macros: [...app.myMacros, text.trim()] })); if (out) { app.myMacros = out; say('Saved to your quick responses.') } } }
   const quick = $derived([...app.myMacros, ...app.macros.filter((m) => !app.myMacros.includes(m))])
@@ -62,49 +73,37 @@
     try { const out = await t.run(text, choice); if (out && out !== text) { text = out; say('Changed by ' + t.label + '. Check it before sending.') } }
     catch (e: any) { say(e?.message || String(e)) }
   }
-  // quick responses can hold fields in braces that are filled in when the response is inserted:
-  //   {node} {hops} {snr} {rssi}  from the message being replied to (or the last one received here)
-  //   {municipality} {admin} {country} {coords} {time} {date} {me}  from this server: the nearest place, its administrative
-  //   division and country (as the place list keeps them: VT, ON...; the country named by the browser), the position,
-  //   the clock, this radio's name ({town}, the field's earlier name, still works)
-  const FIELD = /[{<]\s*(node|name|hops|snr|rssi|municipality|town|admin|country|coords|position|time|date|me)\s*[}>]/gi
-  // the place list keeps Canadian provinces by GeoNames' numbers: written as their usual two letters
-  const CA_ADMIN: Record<string, string> = { '01': 'AB', '02': 'BC', '03': 'MB', '04': 'NB', '05': 'NL', '07': 'NS', '08': 'ON', '09': 'PE', '10': 'QC', '11': 'SK', '12': 'YT', '13': 'NT', '14': 'NU' }
+  // a quick response can hold variables, {node} or <node>, that are filled in when it is inserted. The list and the
+  // values are the server's (services/variables.py; Help, Variables in messages), the same as Automation's rules use:
+  // about the message being replied to (or the last one received here), this server and radio, and the time, which
+  // is written as this device writes it
+  const HAS_FIELD = /[{<]\s*[A-Za-z_]{1,24}\s*[}>]/
   async function fillQuick(template: string) {
-    if (!FIELD.test(template)) { FIELD.lastIndex = 0; text = template; return }
-    FIELD.lastIndex = 0
+    if (!HAS_FIELD.test(template)) { text = template; return }
     const m = replyTo || [...app.messages].reverse().find((x) => x.direction === 'rx')
-    const fix = app.location?.fix
-    let town = '', admin = '', country = '', why = ''
-    const wantsPlace = /[{<]\s*(municipality|town|admin|country)\s*[}>]/i.test(template)
-    if (wantsPlace && !fix) why = "This server's position is not known, so the place could not be filled in. An administrator sets it under Settings, Location."
-    if (wantsPlace && fix) {
-      const near = await api(`/api/places/near?lat=${fix.lat}&lon=${fix.lon}&limit=1&km=50`).catch(() => null)
-      const p = near?.[0] || {}
-      if (!near?.length) {
-        // say why: most often the server has no list of place names yet (it is fetched once, by an administrator)
-        const have = near ? await api('/api/places').catch(() => null) : null
-        why = !near ? 'The place could not be looked up. Check the message before sending.'
-          : have && !have.places ? 'This server has no list of place names yet, so the place could not be filled in. An administrator fetches it once under Admin, Place names.'
-          : "No place within 50 km of this server's position is in its list of place names. An administrator can fetch another list under Admin, Place names."
-      }
-      town = p.name || ''
-      admin = p.country === 'CA' ? CA_ADMIN[String(p.admin || '').padStart(2, '0')] || '' : p.admin || ''
-      try { country = p.country ? new Intl.DisplayNames([document.documentElement.lang || navigator.language || 'en'], { type: 'region' }).of(p.country) || p.country : '' } catch { country = p.country || '' }
-    }
     const now = new Date()
-    const value: Record<string, string> = {
-      node: m ? nodeName(m.radio_id, m.from_id, m.from_name) : '', name: m ? nodeName(m.radio_id, m.from_id, m.from_name) : '',
-      hops: m?.hops == null ? '' : m.hops === 0 ? 'direct' : m.hops + (m.hops === 1 ? ' hop' : ' hops'), snr: m?.snr == null ? '' : m.snr + ' dB', rssi: m?.rssi == null ? '' : m.rssi + ' dBm',
-      municipality: town, town, admin, country, coords: fix ? fix.lat.toFixed(5) + ', ' + fix.lon.toFixed(5) : '', position: fix ? fix.lat.toFixed(5) + ', ' + fix.lon.toFixed(5) : '',
-      time: timeText(now), date: dateText(now), me: conv ? app.my[conv.radio]?.name || '' : '',
+    let day = ''
+    try { day = new Intl.DateTimeFormat(locale(), { weekday: 'long' }).format(now) } catch { /* the server's word for it */ }
+    const out = await api('/api/variables/fill', 'POST', { text: template, radio_id: conv?.radio || m?.radio_id || null, message_id: m?.id ?? null,
+      units: prefs.units, given: { time: timeText(now), date: dateText(now), day } }).catch(() => null)
+    if (!out) { text = template; say('The variables could not be filled in. Check the message before sending.'); return }
+    text = out.text
+    const missing: string[] = out.missing || []
+    if (!missing.length) return
+    // say why, not only which
+    const own = m?.direction === 'tx', fix = app.location?.fix
+    const PLACE = ['municipality', 'admin', 'country'], SIGNAL = ['snr', 'rssi'], HERE = [...PLACE, 'coords', 'grid', 'altitude', 'distance', 'bearing']
+    if (!fix && missing.some((k) => HERE.includes(k))) { say("This server's position is not known, so the place could not be filled in. An administrator sets it under Settings, Location."); return }
+    if (missing.some((k) => PLACE.includes(k))) {
+      // most often the server has no list of place names yet (it is fetched once, by an administrator)
+      const have = await api('/api/places').catch(() => null)
+      say(!have ? 'The place could not be looked up. Check the message before sending.'
+        : !have.places ? 'This server has no list of place names yet, so the place could not be filled in. An administrator fetches it once under Admin, Place names.'
+        : "No place within 50 km of this server's position is in its list of place names. An administrator can fetch another list under Admin, Place names.")
+      return
     }
-    const missing: string[] = []
-    text = template.replace(FIELD, (_all, k) => { const v = value[k.toLowerCase()]; if (!v) missing.push(k.toLowerCase()); return v || '?' })
-    const PLACE = ['municipality', 'town', 'admin', 'country']
-    const others = [...new Set(missing)].filter((k) => !(why && PLACE.includes(k)))
-    if (why) say(why)                              // the reason, not only the names of the fields left open
-    else if (others.length) say('Could not fill in: ' + others.join(', ') + '. Check the message before sending.')
+    if (own && missing.some((k) => SIGNAL.includes(k))) { say('The message you are replying to is your own, so it has no signal readings. Check the message before sending.'); return }
+    say('Could not fill in: ' + missing.join(', ') + '. Check the message before sending.')
   }
   function addCoords() {
     const fix = app.location?.fix
@@ -125,8 +124,9 @@
     busy = true
     const body: any = conv.peer ? { text, peer: conv.peer } : { text, channel: conv.channel }
     if (replyTo?.packet_id) body.reply_to = replyTo.packet_id
+    const key = draftKey(conv)
     const ok = await attempt(() => api(`/api/radios/${conv.radio}/messages`, 'POST', body))
-    if (ok) { text = ''; replyTo = null }
+    if (ok) clearSent(key)
     busy = false
   }
   async function react(m: any, emoji: string) {
@@ -166,9 +166,9 @@
   const WHY_PRIVATE: Record<string, string> = {
     NO_CHANNEL: 'Not delivered: the other node could not read it. The key your radio has for that node may not be the one it uses now.',
   }
-  // the radio type can ask a node for its details and key (Meshtastic's "Ask for its key" tool)
+  // the radio type can ask a node for its details and key (Meshtastic's "Request its key" tool)
   const canAsk = (rid: string) => ((app.radios.find((r) => r.id === rid) as any)?.about?.node_tools || []).some((t: any) => t[0] === 'nodeinfo')
-  // and keeps a direct message back until that key arrives: "Ask again" asks once more, and the message goes by itself
+  // and keeps a direct message back until that key arrives: "Request again" asks once more, and the message goes by itself
   const keeps = (rid: string) => ((app.radios.find((r) => r.id === rid) as any)?.about?.extras || []).includes('has_key')
   // the key before the first message: when a conversation with one node is opened, MeshFu sees that the radio has
   // that node's key (it puts in one it already holds, or asks the node), so the first message need not wait for it
@@ -315,7 +315,7 @@
           <div class="msg" class:tx={m.direction === 'tx'}>
             <div class="meta small soft">{#if m.direction === 'rx'}<NodeLink radio={m.radio_id} node={m.from_id} name={m.from_name} /> · {/if}{clock(m.t)}</div>
             <div class="bubble">{#if m.locked}<span class="soft">🔒 Locked</span>{:else}<span translate="no">{m.text}</span>{/if}</div>
-            <div class="acts small"><button onclick={() => (travelOf = m.id)} title="How this message traveled">Info</button></div>
+            <div class="acts small"><button onclick={() => (travelOf = m.id)} title="Message path">Info</button></div>
           </div>
         {/each}
       {:else}
@@ -336,8 +336,8 @@
             {#if m.reply_to}<div class="quote small">{#if quoted(m)}{#if quoted(m).direction === 'tx'}You{:else}<NodeLink radio={m.radio_id} node={quoted(m).from_id} name={quoted(m).from_name} />{/if}: <span translate="no">{quoted(m).text}</span>{:else}Earlier message{/if}</div>{/if}
             {#if m.locked}<span class="soft" title="The words of this message are locked. An administrator can unlock them under Settings, History.">🔒 Locked</span>{:else}<span translate="no">{m.text}</span>{/if}
             {#if !m.locked}{#each voiceNotes(m) as i (i)}<div><VoiceNote radio={m.radio_id} packet={m.packet_id} index={i} /></div>{/each}{/if}
-            {#if !m.locked && isCard(m) && app.me.role !== 'viewer'}<div class="cardnote small"><span>A contact card.</span> <button class="small" onclick={() => readCard(m)}>Look and add…</button></div>{/if}
-            {#if !m.locked && isCode(m) && app.me.role !== 'viewer'}<div class="cardnote small"><span>A contact code.</span> <button class="small" onclick={() => (codeText = m.text)}>Look and add…</button></div>{/if}
+            {#if !m.locked && isCard(m) && app.me.role !== 'viewer'}<div class="cardnote small"><span>A contact card.</span> <button class="small" onclick={() => readCard(m)}>Preview and add…</button></div>{/if}
+            {#if !m.locked && isCode(m) && app.me.role !== 'viewer'}<div class="cardnote small"><span>A contact code.</span> <button class="small" onclick={() => (codeText = m.text)}>Preview and add…</button></div>{/if}
             {#each slots.notes[m.id] || [] as n (n.plugin)}<div class="tr" title={n.title || 'From the ' + n.plugin + ' plugin'}>{n.icon} <span translate="no">{n.text}</span></div>{/each}
             {#if m.direction === 'tx'}<span class="ack" title={mark(m.ack)[1]}>{mark(m.ack)[0]}</span>{/if}
           </div>
@@ -353,8 +353,8 @@
           {#if m.ack?.startsWith('failed')}
             {@const code = m.ack.slice(8).trim()}
             <div class="small bad">{(conv?.peer && WHY_PRIVATE[code]) || WHY[code] || `Not delivered: ${code}`}
-              {#if (code === 'PKI_SEND_FAIL_PUBLIC_KEY' || code === 'KEY_NOT_RECEIVED') && conv?.peer && keeps(m.radio_id)}<button class="small" onclick={() => askAgain(m)}>Ask again</button>
-              {:else if code === 'PKI_SEND_FAIL_PUBLIC_KEY' && conv?.peer && canAsk(m.radio_id)}<button class="small" onclick={() => askKey(m.radio_id, conv?.peer || '')}>Ask for its key</button>{/if}
+              {#if (code === 'PKI_SEND_FAIL_PUBLIC_KEY' || code === 'KEY_NOT_RECEIVED') && conv?.peer && keeps(m.radio_id)}<button class="small" onclick={() => askAgain(m)}>Request again</button>
+              {:else if code === 'PKI_SEND_FAIL_PUBLIC_KEY' && conv?.peer && canAsk(m.radio_id)}<button class="small" onclick={() => askKey(m.radio_id, conv?.peer || '')}>Request its key</button>{/if}
               <button class="small" onclick={() => again(m)}>Resend</button></div>
           {:else if m.ack?.startsWith('waiting')}
             <div class="small soft">Waiting for its key: your radio doesn't have this node's public key yet. MeshFu asked the node for it and sends this message as soon as it arrives, for up to 15 minutes.</div>
@@ -363,7 +363,7 @@
             {#if canSend && m.packet_id && caps.has('replies')}<button onclick={() => (replyTo = m)}>Reply</button>{/if}
             {#if canSend && m.packet_id && caps.has('reactions')}<button onclick={() => (picking = picking === m.id ? null : m.id)}>React</button>{/if}
             {#if picking === m.id}<span class="pick">{#each QUICK as e}<button onclick={() => react(m, e)}>{e}</button>{/each}</span>{/if}
-            <button onclick={() => (travelOf = m.id)} title="How this message traveled">Info</button>
+            <button onclick={() => (travelOf = m.id)} title="Message path">Info</button>
           </div>
         </div>
       {:else}
@@ -371,7 +371,7 @@
       {/each}
       {/if}
     </div>
-    {#if replyTo}<div class="replying small row"><span class="grow ellipsis">Replying to {#if replyTo.direction === 'tx'}you{:else}<NodeLink radio={replyTo.radio_id} node={replyTo.from_id} name={replyTo.from_name} />{/if}: <span translate="no">{replyTo.text}</span></span><button onclick={() => (replyTo = null)}>×</button></div>{/if}
+    {#if replyTo}<div class="replying small row"><span class="grow ellipsis">{#if replyTo.direction === 'tx'}<span>Replying to your message:</span>{:else}<span>Replying to</span> <NodeLink radio={replyTo.radio_id} node={replyTo.from_id} name={replyTo.from_name} />:{/if} <span translate="no">{replyTo.text}</span></span><button onclick={() => (replyTo = null)}>×</button></div>{/if}
     {#if mine.length}
       <div class="sched small">{#if mine.length > 1}<div class="row"><span class="grow"></span><SortPick s={schedSort} /></div>{/if}
         {#each schedSort.sort(mine) as r (r.id)}<div class="row"><span class="grow ellipsis"><span>{schedWhen(r)}</span>: <span translate="no">{r.text}</span></span>
@@ -384,10 +384,13 @@
     {#if later}
       <div class="row small sched" style="flex-wrap:wrap">Send at <input type="datetime-local" bind:value={when} style="width:auto" aria-label="Send time" />
         or every <select bind:value={every} style="width:auto" aria-label="Repeat"><option value={0}>(once)</option><option value={900}>15 min</option><option value={1800}>30 min</option><option value={3600}>1 hour</option><option value={21600}>6 hours</option><option value={86400}>1 day</option></select>
-        <button class="primary" onclick={schedule} disabled={!text.trim() || used > limit || (!when && !every)}>Schedule</button><button onclick={saveMacro} disabled={!text.trim()}>Save as quick message</button></div>
+        <button class="primary" onclick={schedule} disabled={!text.trim() || used > limit || (!when && !every) || scheduling}>Schedule</button><button onclick={saveMacro} disabled={!text.trim()}>Save as quick response</button></div>
     {/if}
     <form class="row send" onsubmit={send}>
-      <input class="grow" bind:value={text} placeholder={canSend ? 'Message' : radio?.status?.state !== 'connected' ? 'Radio not connected' : 'Read-only'} disabled={!canSend} maxlength="600" />
+      <span class="msgbox">
+        <input class="grow" bind:this={line} bind:value={text} placeholder={canSend ? 'Message' : radio?.status?.state !== 'connected' ? 'Radio not connected' : 'Read-only'} disabled={!canSend} maxlength="600" />
+        {#if text && canSend}<button type="button" class="clear" onclick={() => { text = ''; line?.focus() }} aria-label="Clear the message" title="Clear the message">×</button>{/if}
+      </span>
       {#if canSend}{#each slots.chatTools as t (t.plugin + t.id)}
         <select class="trsel" value="" onchange={(e) => { const c = e.currentTarget.value; e.currentTarget.value = ''; if (c) useTool(t, c) }} aria-label={t.label} title={t.label}>
           <option value="">{t.icon || '🧩'}</option>{#each t.choices as [v, l]}<option value={v}>{l}</option>{/each}</select>
@@ -396,7 +399,7 @@
       <button type="button" onclick={addCoords} disabled={!canSend} title="Add this server's coordinates to the message" aria-label="Add coordinates">📍</button>
       {#if conv && !conv.peer && canSend && app.radios.find((r) => r.id === conv.radio)?.about?.extras?.includes('ptt_begin')}{#key conv.radio + '|' + conv.channel}<PttButton radio={conv.radio} channel={conv.channel ?? 0} />{/key}{/if}
       {#if conv && !conv.peer && app.upkeep?.mecp?.buttons !== false}<button type="button" onclick={() => { app.mecpFor = conv.radio + '|' + conv.channel; app.tab = 'incident' }} disabled={!canSend} title="Send an emergency report (MECP) on this channel" aria-label="Emergency report">🚨</button>{/if}
-      <button type="button" onclick={() => (later = !later)} disabled={!canSend} title="Schedule, repeat, or save as a quick message">⏱</button>
+      <button type="button" onclick={() => (later = !later)} disabled={!canSend} title="Schedule, repeat, or save as a quick response">⏱</button>
       <button class="primary" disabled={!canSend || busy || !text.trim() || used > limit}>Send</button>
     </form>
     {#if travelOf != null}<Travel id={travelOf} onclose={() => (travelOf = null)} />{/if}
@@ -418,9 +421,13 @@
   /* the message box never gives way to the buttons beside it: when they do not all fit (a phone, a narrow pane, a
      channel with push-to-talk, the emergency button and plugin tools), the buttons go to a second row */
   .send { padding: 0.6em; border-top: 1px solid var(--line); flex-wrap: wrap; }
-  .send > input.grow { flex: 1 1 12em; min-width: min(12em, 100%); }
+  .send > .msgbox { flex: 1 1 12em; min-width: min(12em, 100%); position: relative; display: flex; }
+  .msgbox > input { flex: 1; min-width: 0; padding-right: 2.2em; }
+  /* the x at the end of the message line: clears what is written */
+  .msgbox > .clear { position: absolute; right: 1px; top: 1px; bottom: 1px; width: 2.1em; padding: 0; border: 0; background: none; color: var(--soft); font-size: 1.15em; line-height: 1; cursor: pointer; }
+  .msgbox > .clear:hover, .msgbox > .clear:focus-visible { color: var(--ink); }
   @media (max-width: 600px) {
-    .send > input.grow { flex-basis: 100%; }             /* on a phone the message box has a row of its own */
+    .send > .msgbox { flex-basis: 100%; }                /* on a phone the message box has a row of its own */
     .send > button.primary { margin-left: auto; }
   }
   .quote { border-left: 3px solid var(--accent); padding-left: 0.5em; margin-bottom: 0.3em; color: var(--soft); }
@@ -443,7 +450,7 @@
   .histnote { align-self: center; border: 0; background: none; text-align: center; max-width: 30em; }
   @media (max-width: 480px) { .top .kind { display: none; } .top { gap: 0.3em; } }
   .cardnote { margin-top: 0.3em; padding-top: 0.3em; border-top: 1px dashed var(--line); }
-  .offmesh { border-left: 3px solid var(--warn, #c80); padding: 0.2em 0.6em; margin: 0.3em 0.5em; }
+  .offmesh { border-left: 3px solid var(--accent); padding: 0.2em 0.6em; margin: 0.3em 0.5em; }
   .keynote { margin: 0; padding: 0.25em 0.75em; }
   .keynote.changed { display: flex; flex-wrap: wrap; gap: 0.4em 0.8em; align-items: center; border-left: 3px solid var(--bad, #c0392b); background: color-mix(in srgb, var(--bad, #c0392b) 8%, transparent); padding: 0.4em 0.75em; }
   .keynote.changed .row { gap: 0.4em; }

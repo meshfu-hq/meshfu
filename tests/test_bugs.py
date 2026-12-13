@@ -1,4 +1,4 @@
-import io, json, zipfile
+import io, json, os, zipfile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -73,7 +73,7 @@ def test_report_as_a_github_issue(client):
     doc = client.get("/api/bugs/%s/issue" % r["id"], headers=H).json()
     md = doc["markdown"]
     assert doc["title"] == "Bug: Chat stops scrolling after 200 messages" and doc["url"].endswith("?title=Bug%3A%20Chat%20stops%20scrolling%20after%20200%20messages")
-    for part in ("### What went wrong", "Chat stops scrolling", "### What I did before it", "### Environment", "| Browser | TestBrowser/1 |", "| Screen open | inbox |",
+    for part in ("### What went wrong", "Chat stops scrolling", "### Steps before it happened", "### Environment", "| Browser | TestBrowser/1 |", "| Screen open | inbox |",
                  "### Errors the page ran into", "list is null", "<details><summary>Server log", "driver said", "</details>"):
         assert part in md, part
     assert "HIDDENPASS1" not in md and "10.9.8.7" not in md and len(md) < 65536
@@ -82,3 +82,21 @@ def test_report_as_a_github_issue(client):
     assert client.get("/api/bugs/20000101-000000-abcdef/issue", headers=H).status_code == 404
     from meshfu.services.bugs import _block
     assert _block("a ``` b").startswith("````") and _block("plain").startswith("```text")      # text holding a fence cannot break out
+
+
+def test_a_viewer_gets_no_log_or_snapshot_through_a_report(client):
+    client.post("/api/accounts", json={"name": "vic", "role": "viewer", "password": "viewer pass"}, headers=H)
+    client.app.state.upkeep.note("warning", "admin-only line from 192.168.7.7", "test")
+    with TestClient(client.app) as v:
+        assert v.post("/api/login", json={"name": "vic", "password": "viewer pass"}).status_code == 200
+        r = v.post("/api/bugs", json={"what": "Something broke at 192.168.7.7 for me", "hide_addresses": False}).json()
+        z = zipfile.ZipFile(io.BytesIO(v.get("/api/bugs/%s.zip" % r["id"]).content))
+        assert set(z.namelist()) == {"README.txt", "issue.md", "report.txt", "page.json"}
+        everything = "".join(z.read(n).decode() for n in z.namelist())
+        assert "admin-only line" not in everything and "192.168.7.7" not in everything            # a viewer cannot keep addresses in either
+        md = v.get("/api/bugs/%s/issue" % r["id"]).json()["markdown"]
+        assert "Something broke" in md and "Server log" not in md and "admin-only line" not in md and "Snapshot" not in md
+    full = zipfile.ZipFile(io.BytesIO(client.get("/api/bugs/%s.zip" % r["id"], headers=H).content))
+    assert "log.txt" in full.namelist() and "admin-only line" in full.read("log.txt").decode()     # the administrator keeps the whole report
+    client.delete("/api/bugs/%s" % r["id"], headers=H)
+    assert not [f for f in os.listdir(client.app.state.bugs.dir) if f.startswith(r["id"])]

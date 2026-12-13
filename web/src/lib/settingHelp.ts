@@ -18,7 +18,7 @@ export const SETTING_HELP: Record<string, Record<string, string>> = {
     'device.role': 'What this radio does on the mesh. Client suits a radio you carry or keep at home; Router and Repeater are for radios placed high up to pass messages on for everyone.',
     'device.node_info_broadcast_secs': 'How often the radio tells others its name and its key, in seconds. Others need the key to send it private messages.',
     'device.rebroadcast_mode': 'Which messages this radio passes on for others. All is the usual choice.',
-    'position.position_broadcast_secs': 'How often the radio sends its position, in seconds. Less often saves battery and air time.',
+    'position.position_broadcast_secs': 'How often the radio sends its position, in seconds. Less often saves battery and airtime.',
     'position.gps_mode': 'Whether the radio\'s GPS is in use. Not present means the radio has none.',
     'position.fixed_position': 'Use a set position instead of the GPS, for a radio that never moves.',
     'position.position_broadcast_smart_enabled': 'Sends the position sooner when the radio has moved far enough, and less often while it stays put.',

@@ -14,17 +14,23 @@ const FRAME = 960                                        // 20 ms at 48 kHz per 
 export const voiceAudio = $state({ radio: '', level: 0, muted: false, error: '', open: false, ptt: false, held: false, inRoom: false })
 let ctx: AudioContext | null = null, ws: WebSocket | null = null, stream: MediaStream | null = null
 let pending: Float32Array[] = [], pendingLen = 0
+let gen = 0                                              // counts starts and stops: a start that waited on the browser checks it is still wanted
 
 /** Opens microphone, speaker and the sound's connection for a call on a radio (once). */
 export async function startCallAudio(radio: string) {
   if (ctx && voiceAudio.radio === radio) return
   stopCallAudio()
   voiceAudio.radio = radio; voiceAudio.error = ''
+  const mine = ++gen
   ctx = new AudioContext({ sampleRate: 48000 })
   await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' })))
+  if (mine !== gen || !ctx) return                       // the call ended while the sound was being set up
   const speaker = new AudioWorkletNode(ctx, 'speaker'); speaker.connect(ctx.destination)
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+    const got = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+    // the call ended while the browser asked for the microphone: let it go at once, and open no sound connection
+    if (mine !== gen || !ctx) { got.getTracks().forEach((t) => t.stop()); return }
+    stream = got
     const mic = new AudioWorkletNode(ctx, 'mic'); ctx.createMediaStreamSource(stream).connect(mic)
     mic.port.onmessage = (e) => {
       const f = e.data as Float32Array
@@ -38,6 +44,7 @@ export async function startCallAudio(radio: string) {
       }
     }
   } catch (e: any) {
+    if (mine !== gen) return
     voiceAudio.error = 'No microphone: ' + e.message + (location.protocol !== 'https:' ? ' (browsers allow it only over https)' : '')
   }
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + `/api/radios/${encodeURIComponent(radio)}/voice/audio`)
@@ -53,6 +60,7 @@ export async function startCallAudio(radio: string) {
 }
 
 export function stopCallAudio() {
+  gen++
   stream?.getTracks().forEach((t) => t.stop())
   ws?.close(); ctx?.close()
   ctx = null; ws = null; stream = null; pending = []; pendingLen = 0

@@ -1,7 +1,7 @@
 # The MeshFu channel
 
 One public channel that every MeshFu user can join, on Meshtastic and on MeshCore, so MeshFu users can find each other
-on the air. It ships with MeshFu: on a Meshtastic or MeshCore radio's **Channels** page, press **Join the MeshFu
+on the air. It ships with MeshFu: on a Meshtastic or MeshCore radio's **Channels and keys** tab, press **Join the MeshFu
 channel**. Nothing is added to a radio by itself, and MeshFu never sends anything on it by itself.
 
 **It is public.** Its key is published here, so anyone can read what is sent on it. Do not send anything private on it.

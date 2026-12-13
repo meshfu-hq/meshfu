@@ -13,11 +13,27 @@ from .host import Ctx
 from . import scopes as S
 
 log = logging.getLogger("meshfu.plugins")
-CALLS = ("granted", "radios", "nodes", "tracks", "location", "messages", "metrics_latest", "metrics_series", "send", "alert", "audit", "options", "subscribe", "emit", "dark", "fetch", "call", "channels", "channel_members", "serial_ports", "connect", "metrics_since", "seal", "unseal", "stats", "server_stats", "offer", "use", "tile", "layer_tile", "listen", "sign_in", "overlay", "overlay_remove", "places", "place_near", "layers", "deployment", "printers", "print_file", "containers", "has", "folder", "download", "contacts", "incidents")
+CALLS = ("granted", "radios", "nodes", "tracks", "location", "messages", "metrics_latest", "metrics_series", "send", "alert", "audit", "options", "subscribe", "emit", "dark", "fetch", "call", "channels", "channel_members", "serial_ports", "connect", "metrics_since", "seal", "unseal", "stats", "server_stats", "offer", "use", "tile", "layer_tile", "listen", "sign_in", "overlay", "overlay_remove", "places", "place_near", "fill", "layers", "deployment", "printers", "print_file", "containers", "has", "folder", "download", "contacts", "incidents",
+         "tak_devices", "tak_put", "tak_drop", "tak_say", "tak_file", "tak_file_drop")
 MEMORY = 2 << 30
 LINE_MAX = 64 << 20                 # the longest message a plugin's process may send: an answer with a map picture or a file in it
+BODY_MAX = 48 << 20                 # the largest request body passed to a plugin's process: it goes in one message, as base64 (64 MB)
 DROP_HEADERS = ("cookie", "authorization", "host", "content-length")
 CLONE_NEWUSER, CLONE_NEWNET, PR_SET_NO_NEW_PRIVS = 0x10000000, 0x40000000, 38
+
+
+# what a plugin may answer on MeshFu's origin without a sandbox: data and code the page loads, never a document
+PLAIN_TYPES = ("text/javascript", "application/javascript", "text/css", "application/json", "application/geo+json", "application/x-protobuf",
+               "application/vnd.mapbox-vector-tile", "application/octet-stream", "application/wasm", "application/pdf", "text/plain", "text/csv",
+               "application/zip", "application/gzip")
+
+
+def sandbox_headers(kind):
+    """Headers for something a plugin serves: nosniff always, and a sandbox (an origin of its own, scripts allowed)
+    for anything that could be a document: HTML, SVG, XML and every type not known to be plain data."""
+    k = (kind or "").split(";")[0].strip().lower()
+    plain = k in PLAIN_TYPES or (k.startswith(("image/", "font/", "audio/", "video/")) and "svg" not in k and "xml" not in k)
+    return {"X-Content-Type-Options": "nosniff"} if plain else {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox allow-scripts allow-forms"}
 
 
 PLUGIN_GID = 60999                 # every plugin user's group: it may pass through the data folder, not list it
@@ -37,8 +53,8 @@ def plugin_uid(store, pid):
 def harden(data_dir, run_dir):
     """With MeshFu as root, plugins run as users of their own. The data folder is closed to them except for the
     plugin code, their own data folders and the sockets: group PLUGIN_GID may pass through it (not list it), and
-    MeshFu's own files and folders keep nothing for other users. tak/ is left to the TAK installer, which sets its own
-    owners for the TAK servers' containers."""
+    MeshFu's own files and folders keep nothing for other users. tak/ is left as it is: a TAK server installed there by an
+    earlier version has its own owners for its containers."""
     if os.geteuid() != 0:
         return
     keep = {"plugins", "plugin-data", "run", "tak"}
@@ -81,9 +97,12 @@ def _sandbox(note_path, own_user=False):
 
 
 class PluginProcess:
-    def __init__(self, host, pid, run_dir):
+    def __init__(self, host, pid, run_dir, data_dir=None):
         self.host, self.pid = host, pid
         self.run_dir = run_dir
+        # MeshFu's data folder, given: run_dir is in a temporary folder when the data folder's path is long
+        self.data_dir = data_dir or os.path.dirname(os.path.dirname(run_dir))
+        self.subscribed = set()                         # events it listens to: listened to once, however often it restarts
         self.sock_path = os.path.join(run_dir, pid + ".sock")
         self.fd_path = os.path.join(run_dir, pid + ".fd.sock")     # sockets MeshFu opened for the plugin are handed over here
         self.handover, self.fd_server = {}, None
@@ -96,7 +115,7 @@ class PluginProcess:
 
     async def start(self):
         os.makedirs(self.run_dir, mode=0o700, exist_ok=True)
-        harden(os.path.dirname(os.path.dirname(self.run_dir)), self.run_dir)
+        harden(self.data_dir, self.run_dir)
         if os.path.exists(self.sock_path):
             os.unlink(self.sock_path)
         self.server = await asyncio.start_unix_server(self._connected, path=self.sock_path, limit=LINE_MAX)   # the default, 64 KB, lost any longer answer
@@ -122,7 +141,7 @@ class PluginProcess:
             open(note, "w").close()
             for path in (self.sock_path, self.fd_path, note):
                 os.chown(path, uid, uid)
-            plugins_root = os.path.join(os.path.dirname(os.path.dirname(self.run_dir)), "plugins")
+            plugins_root = os.path.join(self.data_dir, "plugins")
             for folder in [e.folder] + self.host.paths(self.pid):
                 up = os.path.dirname(folder)                 # the folders above it, inside the plugins folder: passable
                 while up.startswith(plugins_root + os.sep):
@@ -182,15 +201,20 @@ class PluginProcess:
                 break
             try:
                 msg = json.loads(line)
-            except ValueError:
-                continue
-            if msg.get("ready"):
-                self.state = "running"
-                self.ready.set()
-            elif "call" in msg:
-                asyncio.get_running_loop().create_task(self._answer(msg))
-            elif "re" in msg and msg["re"] in self.waiting:
-                self.waiting.pop(msg["re"]).set_result(msg)
+                if not isinstance(msg, dict):
+                    continue
+                if msg.get("ready"):
+                    self.state = "running"
+                    self.ready.set()
+                elif "call" in msg:
+                    asyncio.get_running_loop().create_task(self._answer(msg))
+                elif "re" in msg:
+                    # an answer MeshFu stopped waiting for (timed out) is dropped: it must never end this loop
+                    fut = self.waiting.pop(msg["re"], None) if isinstance(msg["re"], (int, str)) else None
+                    if fut is not None and not fut.done():
+                        fut.set_result(msg)
+            except Exception:                            # one bad message from a plugin never stops MeshFu hearing it
+                log.warning("plugin %s sent a message that could not be handled", self.pid, exc_info=True)
         self.writer = None
 
     def _fd_start(self):
@@ -234,9 +258,14 @@ class PluginProcess:
         try:
             if name not in CALLS:
                 raise ValueError("Unknown call %s." % name)
+            if not self.host.enabled(self.pid):          # disabled while its process still runs: nothing more for it
+                raise S.PermissionDenied(name, "This plugin is disabled.")
             if name == "subscribe":
-                loop = asyncio.get_running_loop()
-                self.ctx.on(str(args.get("event")), lambda radio, data, ev=args.get("event"): loop.call_soon_threadsafe(self._write, {"ev": ev, "radio": radio, "data": data}))
+                ev = str(args.get("event"))
+                if ev not in self.subscribed:            # a restarted process subscribes again: still one listener
+                    loop = asyncio.get_running_loop()
+                    self.ctx.on(ev, lambda radio, data, ev=ev: loop.call_soon_threadsafe(self._write, {"ev": ev, "radio": radio, "data": data}))
+                    self.subscribed.add(ev)
                 result = True
             elif name == "send":                       # the plugin can't name an account: per-account limits would be dodged
                 result = await self.ctx.send(**{k: v for k, v in args.items() if k in ("radio", "text", "channel", "peer")})
@@ -245,7 +274,7 @@ class PluginProcess:
             elif name == "fetch":
                 st, hd, body = await asyncio.get_running_loop().run_in_executor(None, lambda: self.ctx.fetch(args.get("url", ""), args.get("method", "GET"),
                     base64.b64decode(args["data"]) if args.get("data") else None, args.get("headers") or {}, min(180, float(args.get("timeout") or 20)),
-                    int(args.get("max_bytes") or 10 * 1024 * 1024)))
+                    int(args.get("max_bytes") or 10 * 1024 * 1024), bool(args.get("https_only"))))
                 result = {"status": st, "headers": hd, "body": base64.b64encode(body).decode()}
             elif name == "download":                   # into the plugin's own folder, under a plain name
                 result = await asyncio.get_running_loop().run_in_executor(None, lambda: self.ctx.download(args.get("url", ""), args.get("name", ""),
@@ -267,7 +296,7 @@ class PluginProcess:
             elif name == "offer":                      # the child offers a service: calls are carried to it
                 svc = str(args.get("name", ""))
                 loop = asyncio.get_running_loop()
-                self.ctx.offer(svc, lambda **a: asyncio.run_coroutine_threadsafe(self.service(svc, a), loop).result(30))
+                self.ctx.offer(svc, lambda **a: asyncio.run_coroutine_threadsafe(self.service(svc, a), loop).result(30), needs=args.get("needs") or None)
                 result = True
             elif name == "use":
                 result = await asyncio.get_running_loop().run_in_executor(None, lambda: self.ctx.use(args.get("service", ""), **(args.get("args") or {})))
@@ -296,6 +325,8 @@ class PluginProcess:
                 result = {"code": code, "out": base64.b64encode(out).decode(), "err": base64.b64encode(err).decode()}
             elif name == "alert":
                 result = self.ctx.alert(args.get("kind", ""), args.get("text", ""), **(args.get("data") or {}))
+            elif name == "tak_put":
+                result = self.ctx.tak_put(args.get("id", ""), **(args.get("spec") or {}))
             else:
                 fn = getattr(self.ctx, name)
                 result = await asyncio.get_running_loop().run_in_executor(None, lambda: fn(**args))
@@ -310,19 +341,25 @@ class PluginProcess:
     async def http(self, req, timeout=60):
         await asyncio.wait_for(self.ready.wait(), 20)
         self.next += 1
-        fut = asyncio.get_running_loop().create_future()
-        self.waiting[self.next] = fut
-        self._write({"id": self.next, "http": req})
-        return await asyncio.wait_for(fut, timeout)
+        mid, fut = self.next, asyncio.get_running_loop().create_future()
+        self.waiting[mid] = fut
+        try:
+            self._write({"id": mid, "http": req})
+            return await asyncio.wait_for(fut, timeout)
+        finally:
+            self.waiting.pop(mid, None)
 
     async def service(self, name, args, timeout=30):
         """Call a service this plugin offers, in its process."""
         await asyncio.wait_for(self.ready.wait(), 20)
         self.next += 1
-        fut = asyncio.get_running_loop().create_future()
-        self.waiting[self.next] = fut
-        self._write({"id": self.next, "svc": name, "args": args})
-        msg = await asyncio.wait_for(fut, timeout)
+        mid, fut = self.next, asyncio.get_running_loop().create_future()
+        self.waiting[mid] = fut
+        try:
+            self._write({"id": mid, "svc": name, "args": args})
+            msg = await asyncio.wait_for(fut, timeout)
+        finally:
+            self.waiting.pop(mid, None)
         if not msg.get("ok"):
             raise RuntimeError(msg.get("error", "The service failed."))
         return msg.get("result")
@@ -349,12 +386,19 @@ class PluginProcess:
 
 class Processes:
     def __init__(self, host, run_dir):
+        self.data_dir = os.path.dirname(os.path.dirname(run_dir))          # <data>/run/plugins: noted before it may move
         if len(os.path.join(run_dir, "x" * 32 + ".sock")) > 100:          # Unix socket paths are short
             run_dir = tempfile.mkdtemp(prefix="meshfu-plugins-")
         self.host, self.run_dir, self.procs = host, run_dir, {}
 
+    async def stop(self, pid):
+        """Stop one plugin's process (it was disabled)."""
+        p = self.procs.pop(pid, None)
+        if p is not None:
+            await p.stop()
+
     async def start(self, pid):
-        p = PluginProcess(self.host, pid, self.run_dir)
+        p = PluginProcess(self.host, pid, self.run_dir, self.data_dir)
         self.procs[pid] = p
         await p.start()
         return p
@@ -378,19 +422,32 @@ class Processes:
             who = who_of(request)
             from ..api.simple_access import opened          # adult and kid accounts: only on a route it opens for them
             if who is not None and who["role"] in ("adult", "kid") and not opened(who["role"], request.method, request.url.path):
-                return Response('{"detail": "This account cannot use this.", "code": "not_for_this_level"}', 403, media_type="application/json")
+                return Response('{"detail": "This account level cannot use this plugin.", "code": "not_for_this_level"}', 403, media_type="application/json")
             if who is None and not S.find(self.host.granted(pid), "web:public"):
                 return Response('{"detail": "Not signed in."}', 401, media_type="application/json")
+            # the body goes to the process in one message (base64), so it is held in memory: bounded, read no further
+            too_big = Response('{"detail": "The upload is larger than %d MB."}' % (BODY_MAX >> 20), 413, media_type="application/json")
+            if (request.headers.get("content-length") or "0").isdigit() and int(request.headers.get("content-length") or 0) > BODY_MAX:
+                return too_big
+            body = bytearray()
+            async for chunk in request.stream():
+                body += chunk
+                if len(body) > BODY_MAX:
+                    return too_big
             req = {"method": request.method, "path": request.url.path, "query": request.url.query,
                    "headers": [[k, v] for k, v in request.headers.items() if k.lower() not in DROP_HEADERS],
-                   "body": base64.b64encode(await request.body()).decode(),
-                   "who": dict({"name": who["name"], "role": who["role"]}, **({"opened": True} if who and who["role"] in ("adult", "kid") and opened(who["role"], request.method, request.url.path) else {}))
+                   "body": base64.b64encode(bytes(body)).decode(),
+                   "who": dict({"name": who["name"], "role": who["role"], "kind": who.get("kind") or ""}, **({"opened": True} if who and who["role"] in ("adult", "kid") and opened(who["role"], request.method, request.url.path) else {}))
                           if who else None}
             try:
                 res = await p.http(req)
             except asyncio.TimeoutError:
                 return Response('{"detail": "The plugin did not answer in time."}', 504, media_type="application/json")
-            headers = {k: v for k, v in res.get("headers", []) if k.lower() not in ("content-length", "set-cookie")}
+            headers = {k: v for k, v in res.get("headers", []) if k.lower() not in ("content-length", "set-cookie", "content-security-policy", "x-content-type-options")}
+            kind = next((v for k, v in headers.items() if k.lower() == "content-type"), "")
+            # answered on MeshFu's own origin: a page (HTML, SVG, anything that is not plain data) runs in a sandbox of its
+            # own, never with the signed-in person's session, and no browser guesses another type
+            headers.update(sandbox_headers(kind))
             return Response(base64.b64decode(res.get("body") or ""), res.get("status", 500), headers=headers)
 
         methods = ["GET", "POST", "PUT", "PATCH", "DELETE"]

@@ -67,11 +67,11 @@
     when: { label: 'When', get: (x) => x.t, kind: 'time' },
     how: { label: 'How', get: (x) => x.how },
     heard: { label: 'Heard', get: (x) => x.heard, kind: 'number' },
-    far: { label: 'Furthest', get: (x) => x.furthest_km, kind: 'number' },
+    far: { label: 'Farthest', get: (x) => x.furthest_km, kind: 'number' },
   }, 'when')
   const when = (s: number) => { const d = new Date(s * 1000); return dateText(d) + ' ' + timeText(d) }
   const summary = (x: any) => x.of
-    ? t('{n} of {total} friends heard you', { n: x.heard, total: x.of }) + (x.furthest_km != null ? '; ' + t('the furthest {d} away', { d: dist(x.furthest_km * 1000) }) : '') + '.'
+    ? t('{n} of {total} friends heard you', { n: x.heard, total: x.of }) + (x.furthest_km != null ? '; ' + t('the farthest {d} away', { d: dist(x.furthest_km * 1000) }) : '') + '.'
     : t('No friends to count on this network yet.')
   const trace = (node: string) => attempt(async () => say((await api(`/api/radios/${radio}/nodes/${encodeURIComponent(node)}/tool`, 'POST', { name: 'trace' })).text))
   const canTrace = $derived((app.radios.find((r) => r.id === radio)?.about?.node_tools || []).some((x: any) => x[0] === 'trace'))
@@ -79,7 +79,7 @@
   // ---- My mesh
   let days = $state(30), mine = $state<any>(null)
   $effect(() => { const d = days; attempt(async () => { mine = await api('/api/mymesh' + (d ? '?days=' + d : '')) }) })
-  const PERIOD: [number, string][] = [[7, 'The last 7 days'], [30, 'The last 30 days'], [365, 'The last year'], [0, 'Everything kept']]
+  const PERIOD: [number, string][] = [[7, 'The last 7 days'], [30, 'The last 30 days'], [365, 'The last year'], [0, 'Everything saved']]
   const periodText = $derived(t(PERIOD.find((p) => p[0] === days)?.[1] || ''))
   const day = (d: string) => d                                   // YYYY-MM-DD, as MeshFu writes dates everywhere
 
@@ -88,7 +88,7 @@
     if (!m) return []
     return [
       [t('Messages sent'), String(m.sent)], [t('Messages received'), String(m.received)], [t('Radios heard'), String(m.nodes)],
-      [t('Furthest message'), m.furthest ? t('{name}, {d} away', { name: m.furthest.name, d: dist(m.furthest.km * 1000) }) : t('Not known yet')],
+      [t('Farthest message'), m.furthest ? t('{name}, {d} away', { name: m.furthest.name, d: dist(m.furthest.km * 1000) }) : t('Not known yet')],
       [t('Heard most'), m.most ? (m.most.n === 1 ? t('{name}, 1 message', { name: m.most.name }) : t('{name}, {n} messages', { name: m.most.name, n: m.most.n })) : t('Nobody yet')],
       [t('Busiest day'), m.busiest ? (m.busiest.messages === 1 ? t('{day}, 1 message', { day: day(m.busiest.day) }) : t('{day}, {n} messages', { day: day(m.busiest.day), n: m.busiest.messages })) : t('None yet')],
     ]
@@ -121,7 +121,7 @@
     {:else}
       <div class="row wrap">
         <label class="grow">Radio<select bind:value={radio}>{#each radios as r (r.id)}<option value={r.id} translate="no">{r.label}</option>{/each}</select></label>
-        <label class="grow">Send to<select bind:value={how}><option value="direct">Each friend, one by one</option><option value="channel">A channel</option></select></label>
+        <label class="grow">Send to<select bind:value={how}><option value="direct">Each friend individually</option><option value="channel">A channel</option></select></label>
         {#if how === 'channel'}<label class="grow">Channel<select bind:value={channel}>{#each channels as c (c.index)}<option value={c.index}>{(c.name || c.title || t('Channel {n}', { n: c.index })) + (c.private ? ' 🔒' : ' · ' + t('open'))}</option>{/each}</select></label>{/if}
       </div>
       {#if how === 'channel'}
@@ -190,6 +190,8 @@
 </div>
 
 <style>
+  /* the pane's own frame, as the other panes have it: room around the edges, and it scrolls (it had neither) */
+  .page { flex: 1; overflow-y: auto; padding: 1em; display: flex; flex-direction: column; gap: 0.8em; max-width: 52em; }
   .wrap { flex-wrap: wrap; gap: 0.5em; align-items: flex-end; }
   .pick { display: flex; flex-wrap: wrap; gap: 0.3em 1em; margin: 0.3em 0; }
   .tick { display: inline-flex; gap: 0.35em; align-items: center; margin: 0; color: var(--ink); }

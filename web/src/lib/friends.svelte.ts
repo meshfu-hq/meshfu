@@ -101,6 +101,6 @@ export const towards = (x: { lat: number; lon: number }) => (car.here ? bearing(
 /** How long ago, in plain words ("just now", "5 min ago"), or '' when not known. */
 export const age = (when: number | null) => (when ? ago(when) : '')
 
-const STATES: Record<string, string> = { ok: "Said they're OK", help: 'NEEDS HELP', pickup: 'Asked to be picked up' }
+const STATES: Record<string, string> = { ok: "Reported OK", help: 'NEEDS HELP', pickup: 'Asked to be picked up' }
 /** What a person last said through Safety, in the page's language. */
 export const stateWords = (s: string) => (STATES[s] ? t(STATES[s]) : '')

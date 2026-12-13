@@ -111,9 +111,11 @@ class StationId:
             if ack.startswith("waiting") or (ack.startswith("failed") and not data.get("packet_id")):
                 return                                   # kept back, or never left the radio
             ident = data.get("relay") == LABEL
-            self.store._run("INSERT OR IGNORE INTO station_log (radio_id, t, call, kind, channel, peer, text, packet_id, message_id) VALUES (?,?,?,?,?,?,?,?,?)",
-                            (radio_id, data.get("t") or time.time(), c["call"], "identification" if ident else "message", data.get("channel"),
-                             data.get("peer"), data.get("text"), data.get("packet_id"), data.get("id")))
+            added = self.store._run("INSERT OR IGNORE INTO station_log (radio_id, t, call, kind, channel, peer, text, packet_id, message_id) VALUES (?,?,?,?,?,?,?,?,?)",
+                                    (radio_id, data.get("t") or time.time(), c["call"], "identification" if ident else "message", data.get("channel"),
+                                     data.get("peer"), data.get("text"), data.get("packet_id"), data.get("id"))).rowcount
+            if not added:
+                return                                   # a later word on a message already counted (delivered, gave up): nothing new went out
             if ident:
                 self._pending.pop(radio_id, None)
             elif c["how"] == "timer" or not (data.get("text") or "").rstrip().upper().endswith(c["call"]):

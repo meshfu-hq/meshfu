@@ -1,7 +1,7 @@
 <script lang="ts">
   import NodeLink from './NodeLink.svelte'
   import { app, attempt, nodeName, radioLabel, radioColor, clock } from '../lib/state.svelte'
-  import { locale } from '../lib/prefs.svelte'
+  import { locale, prefs } from '../lib/prefs.svelte'
   import { api } from '../lib/api'
   import { sorter } from '../lib/sorting.svelte'
   import SortPick from './SortPick.svelte'
@@ -113,7 +113,9 @@
   const HEALTH: Record<string, [string, string]> = { ok: ['Healthy', 'var(--ok)'], attention: ['Needs attention', '#b7791f'], degraded: ['Degraded', 'var(--bad)'] }
   const peak = (rows: any[]) => Math.max(1, ...rows.map((r) => r.count ?? r))
   const rings = $derived([...new Set(gr.map((n) => n.hops))].sort((a, b) => (hopSort.key === 'hops' && hopSort.dir === 'desc' ? b - a : a - b)))
-  $effect(() => { if (!rid && app.radios.length) rid = app.radios[0].id })
+  // radios hidden on this device stay out of Monitor too (as on the map and in the inbox)
+  const radios = $derived(app.radios.filter((r) => !prefs.hiddenRadios.includes(r.id)))
+  $effect(() => { if ((!rid || !radios.some((r) => r.id === rid)) && radios.length) rid = radios[0].id })
   $effect(() => { if (rid) attempt(async () => { older = await api(`/api/radios/${rid}/packets?limit=300`) }) })
   const rows = $derived.by(() => {
     const seen = new Set<number>(), out: any[] = []
@@ -126,7 +128,8 @@
   const live = $derived(pktSort.sort(rows.filter((p) => (!kind || (p.kind || '?') === kind) && (!dir || p.dir === dir) && match(p))).slice(0, 600))
   const shown = $derived(paused ? pktSort.sort(frozen) : live)
   function saveCsv() {
-    const q = (x: unknown) => '"' + String(x ?? '').replace(/"/g, '""') + '"'
+    // node names are set by anyone on the mesh: a leading = + - @ would run as a formula in a spreadsheet
+    const q = (x: unknown) => { let v = String(x ?? ''); if (typeof x === 'string' && /^[=+\-@\t\r]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"' }
     const text = 'time_utc,direction,type,from,from_name,to,channel,hops,snr_db,rssi_dbm,bytes,via,packet_id\n' + shown.map((p) => [new Date(p.t * 1000).toISOString(), p.dir, p.kind, p.src, who(p.src), p.dst, p.channel, p.hops, p.snr, p.rssi, p.size, p.via, p.packet_id].map(q).join(',')).join('\n') + '\n'
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' })); a.download = 'packets.csv'; a.click()
   }
@@ -135,7 +138,7 @@
 
 <div class="page">
   <div class="row" style="flex-wrap:wrap">
-    <select bind:value={rid} style="width:auto" aria-label="Radio">{#each app.radios as r}<option value={r.id}>{r.label}</option>{/each}</select>
+    <select bind:value={rid} style="width:auto" aria-label="Radio">{#each radios as r}<option value={r.id}>{r.label}</option>{/each}</select>
     {#each [['findings', 'Health'], ['system', 'Diagnostics'], ['stats', 'Statistics'], ['rf', 'RF'], ['graph', 'Graph'], ['packets', 'Sniffer']] as [id, title]}<button class:on={view === id} onclick={() => (view = id as typeof view)}>{title}</button>{/each}
     {#if view !== 'packets' && view !== 'system'}<select bind:value={hours} style="width:auto" aria-label="Period"><option value={1}>Last hour</option><option value={6}>Last 6 hours</option><option value={24}>Last 24 hours</option><option value={168}>Last 7 days</option></select>{/if}
   </div>
@@ -144,7 +147,7 @@
       <span class="small soft"> · <span>Based on {fi.checked.packets} packets and {fi.checked.nodes} nodes over {fi.checked.hours} h. These are indications with supporting evidence, not definitive diagnoses.</span></span></span>{#if fi.findings.length > 1}<SortPick s={findSort} />{/if}</div>
     {#each findSort.sort(fi.findings) as f}
       <div class="card finding" style="border-left:5px solid {HEALTH[f.level][1]}">
-        <strong>{f.title}</strong>{#if f.node_id} · <button class="link" onclick={() => (app.nodeBox = { radio: rid, node: f.node_id })}>{nodeName(rid, f.node_id)}</button>{/if}
+        <strong>{f.title}</strong>{#if f.node_id} · <button class="link" translate="no" onclick={() => (app.nodeBox = { radio: rid, node: f.node_id })}>{nodeName(rid, f.node_id)}</button>{/if}
         <div class="small">{f.why}</div><div class="small soft">{f.try}</div>
       </div>
     {:else}<p class="soft">No issues found.</p>{/each}
@@ -152,7 +155,7 @@
     <div class="card small">
       {#each rings as h}
         <div class="ring"><strong>{h === 0 ? 'Heard directly' : h === 1 ? '1 hop away' : `${h} hops away`}</strong> ({gr.filter((n) => n.hops === h).length}):
-          {#each hopNodes.filter((n) => n.hops === h).slice(0, 40) as n}<button class="link node" onclick={() => (app.nodeBox = { radio: rid, node: n.node_id })}>{nodeName(rid, n.node_id)}{n.snr != null ? ` (${n.snr} dB)` : ''}</button>{/each}</div>
+          {#each hopNodes.filter((n) => n.hops === h).slice(0, 40) as n}<button class="link node" translate="no" onclick={() => (app.nodeBox = { radio: rid, node: n.node_id })}>{nodeName(rid, n.node_id)}{n.snr != null ? ` (${n.snr} dB)` : ''}</button>{/each}</div>
       {:else}<span class="soft">Nothing heard in this period.</span>{/each}
     </div>
   {:else if view === 'stats' && st}
@@ -164,7 +167,7 @@
       <div class="card small"><h3>Signal strength (dBm)</h3><div class="bars tall">{#each st.rssi as b}<span style="height:{(b.count / peak(st.rssi)) * 100}%" title={`${b.from} dBm: ${b.count}`}></span>{/each}</div><div class="row soft"><span class="grow">−130</span><span>−40</span></div></div>
     </div>
     <div class="card small"><div class="row"><h3 class="grow">By node</h3>{#if st.nodes.length > 1}<SortPick s={byNodeSort} />{/if}</div>
-      {#each byNodeSort.sort(st.nodes) as n}<div class="bar"><button class="link lbl ellipsis" onclick={() => (app.nodeBox = { radio: rid, node: n.node_id })}>{nodeName(rid, n.node_id)}</button><span class="fill" style="width:{(n.count / peak(st.nodes)) * 50}%"></span> <span>{n.count}</span>{#if n.duplicates} <span>{`(${n.duplicates} duplicates)`}</span>{/if} · <span>{`${n.bytes} bytes`}</span></div>{/each}</div>
+      {#each byNodeSort.sort(st.nodes) as n}<div class="bar"><button class="link lbl ellipsis" translate="no" onclick={() => (app.nodeBox = { radio: rid, node: n.node_id })}>{nodeName(rid, n.node_id)}</button><span class="fill" style="width:{(n.count / peak(st.nodes)) * 50}%"></span> <span>{n.count}</span>{#if n.duplicates} <span>{`(${n.duplicates} duplicates)`}</span>{/if} · <span>{`${n.bytes} bytes`}</span></div>{/each}</div>
   {:else if view === 'system' && sys}
     <div class="grid">
       <div class="card"><h3>Server</h3>

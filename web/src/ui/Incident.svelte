@@ -15,11 +15,16 @@
   const line = $derived('MECP/' + severity + '/' + (picked.join(' ') || '…') + (pax ? ' ' + pax + 'pax' : '') + (position && app.location?.fix ? ' ' + app.location.fix.lat.toFixed(5) + ',' + app.location.fix.lon.toFixed(5) : '') + (text.trim() ? ' ' + text.trim() : ''))
   const bytes = $derived(new TextEncoder().encode(line).length)
   const toggle = (c: string) => (picked = picked.includes(c) ? picked.filter((x) => x !== c) : [...picked, c])
+  let sending = false                        // a second press while the first is on its way would send the report twice
   async function send() {
+    if (sending) return
     const [radio, channel] = conv.split('|')
     if (severity <= 1 && !picked.some((c) => c.startsWith('D')) && !confirm(`Send a real ${SEV[severity][0]} report? It triggers an alarm on every station that receives it.`)) return
-    const m = await attempt(() => api(`/api/radios/${radio}/mecp`, 'POST', { severity, codes: picked, text, pax: pax || undefined, position, channel: Number(channel) }))
-    if (m) { composing = false; picked = []; text = ''; pax = null; severity = 3; say('Report sent.') }
+    sending = true
+    try {
+      const m = await attempt(() => api(`/api/radios/${radio}/mecp`, 'POST', { severity, codes: picked, text, pax: pax || undefined, position, channel: Number(channel) }))
+      if (m) { composing = false; picked = []; text = ''; pax = null; severity = 3; say('Report sent.') }
+    } finally { sending = false }
   }
   const act = (id: number, action: string) => attempt(() => api(`/api/incidents/${id}/${action}`, 'POST'))
   // both lists sort by any of what they show; the server's order (worst first, then newest) is the first choice
@@ -30,7 +35,7 @@
     drill: { label: 'Drill', get: (i) => !!i.drill, kind: 'flag' },
     unseen: { label: 'Not seen', get: (i) => !i.seen && !i.drill, kind: 'flag' },
     what: { label: 'Report', get: what },
-    radio: { label: 'Radio', get: (i) => radioLabel(i.radio_id) },
+    radio: { label: 'Radio', get: (i) => (i.radio_id === 'tak' ? 'TAK' : radioLabel(i.radio_id)) },
     text: { label: 'Note', get: (i) => i.text },
     from: { label: 'From', get: sender },
     channel: { label: 'Channel', get: (i) => (i.peer ? null : channelTitle(i.radio_id, i.channel)) },
@@ -76,17 +81,18 @@
       <div class="row" style="flex-wrap:wrap">
         <strong style="color:{SEV[i.severity][1]}">{SEV[i.severity][0]}{i.drill ? ' (drill)' : ''}</strong>
         <span class="grow">{what(i)}</span>
-        <span class="chip" style="background:{radioColor(i.radio_id)}">{radioLabel(i.radio_id)}</span>
+        {#if i.radio_id === 'tak'}<span class="chip bundle" translate="no">TAK</span>{:else}<span class="chip" style="background:{radioColor(i.radio_id)}">{radioLabel(i.radio_id)}</span>{/if}
       </div>
       {#if i.text}<div>“{i.text}”</div>{/if}
-      <div class="small soft">{#if i.mine}<span>Sent from here</span>{:else}<span>From</span> <NodeLink radio={i.radio_id} node={i.from_id} name={i.from_name} />{/if}
-        · <span>{i.peer ? 'a direct message' : channelTitle(i.radio_id, i.channel)}</span> · <span>{clock(i.t)} ({ago(i.t)})</span>
+      <div class="small soft">{#if i.radio_id === 'tak'}<span>From</span> <strong translate="no">{i.from_name || i.from_id}</strong> · <span>a TAK device connected to this server</span>
+        {:else}{#if i.mine}<span>Sent from here</span>{:else}<span>From</span> <NodeLink radio={i.radio_id} node={i.from_id} name={i.from_name} />{/if}
+        · <span>{i.peer ? 'a direct message' : channelTitle(i.radio_id, i.channel)}</span>{/if} · <span>{clock(i.t)} ({ago(i.t)})</span>
         · <span>{i.acks === 1 ? '1 acknowledgement' : `${i.acks} acknowledgements`}</span>{#if i.note} · <span>{i.note}</span>{/if}
         · <span>{i.lat != null ? `${i.lat.toFixed(5)}, ${i.lon.toFixed(5)}` : 'no position'}</span></div>
       <div class="row" style="flex-wrap:wrap; margin-top:0.4em">
-        <button onclick={() => { app.tab = 'inbox'; openConv({ radio: i.radio_id, channel: i.peer ? null : i.channel, peer: i.peer }) }}>Open chat</button>
+        {#if i.radio_id !== 'tak'}<button onclick={() => { app.tab = 'inbox'; openConv({ radio: i.radio_id, channel: i.peer ? null : i.channel, peer: i.peer }) }}>Open chat</button>{/if}
         {#if can}
-          {#if !i.mine}<button onclick={() => act(i.id, 'acknowledge')}>Acknowledge</button><button onclick={() => act(i.id, 'help_coming')}>Help coming</button>{/if}
+          {#if !i.mine && i.radio_id !== 'tak'}<button onclick={() => act(i.id, 'acknowledge')}>Acknowledge</button><button onclick={() => act(i.id, 'help_coming')}>Help coming</button>{/if}
           {#if !i.seen}<button onclick={() => act(i.id, 'seen')}>Mark as seen</button>{/if}
           {#if i.mine && i.severity <= 1 && !i.drill && !i.acks}<button onclick={() => act(i.id, 'stop_retrying')}>Stop resending</button>{/if}
           <button onclick={() => confirm('Resolve this incident on this server? Nothing is sent.') && act(i.id, 'resolve')}>Resolve locally</button>
@@ -98,7 +104,7 @@
   {#if closed.length}
     <div class="row"><h3 class="grow" style="margin:0">Resolved</h3>{#if closed.length > 1}<SortPick s={closedSort} />{/if}</div>
     {#each closed as i (i.id)}
-      <div class="small closed row"><span style="color:{SEV[i.severity][1]}">{SEV[i.severity][0]}{i.drill ? ' (drill)' : ''}</span><span class="grow ellipsis"><span>{what(i)}</span> · {#if i.mine}<span>sent from here</span>{:else}<NodeLink radio={i.radio_id} node={i.from_id} name={i.from_name} />{/if} · <span>{clock(i.t)}</span>{#if i.note} · <span>{i.note}</span>{/if}</span>
+      <div class="small closed row"><span style="color:{SEV[i.severity][1]}">{SEV[i.severity][0]}{i.drill ? ' (drill)' : ''}</span><span class="grow ellipsis"><span>{what(i)}</span> · {#if i.mine}<span>sent from here</span>{:else if i.radio_id === 'tak'}<span translate="no">{i.from_name || i.from_id}</span> · <span translate="no">TAK</span>{:else}<NodeLink radio={i.radio_id} node={i.from_id} name={i.from_name} />{/if} · <span>{clock(i.t)}</span>{#if i.note} · <span>{i.note}</span>{/if}</span>
         {#if can}<button class="small" onclick={() => act(i.id, 'reopen')}>Reopen</button>{/if}</div>
     {/each}
   {/if}

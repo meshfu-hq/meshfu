@@ -7,7 +7,7 @@ from meshfu.services.tak import error_meters, node_event, read_unit, split_event
 
 H = {"Authorization": "Bearer tok"}
 UNIT = (b'<?xml version="1.0"?><event version="2.0" uid="ANDROID-1" type="a-f-G-U-C" how="m-g" time="2026-01-01T00:00:00Z" start="2026-01-01T00:00:00Z" stale="2099-01-01T00:00:00Z">'
-        b'<point lat="47.1" lon="8.1" hae="400" ce="5" le="5"/><detail><contact callsign="Ranger"/><__group name="Blue" role="Team Member"/></detail></event>')
+        b'<point lat="47.1" lon="8.1" hae="400" ce="5" le="5"/><detail><contact callsign="Ranger" endpoint="*:-1:stcp"/><__group name="Blue" role="Team Member"/></detail></event>')
 
 
 def test_events_in_and_out():
@@ -17,6 +17,9 @@ def test_events_in_and_out():
     assert 'uid="meshfu-mt1-abcd0001"' in xml and 'callsign="Al &lt;1&gt;"' in xml and 'battery="71"' in xml and "Base &amp; co; heard 2 min ago; position given to within about 3 km" in xml
     assert node_event(dict(n, lat=None), "x", time.time()) is None and node_event(dict(n, precision=0), "x", time.time()) is None
     assert "corrected by hand" in node_event(dict(n, pin_lat=46.0, pin_lon=7.0), "x", time.time()).decode()
+    from meshfu.services.tak import NODE_KINDS
+    assert 'type="a-f-G-U-C"' in xml and 'type="a-n-A-C-F"' in node_event(n, "Sky", time.time(), NODE_KINDS["adsb"]).decode()      # an aircraft a receiver heard is not a friendly unit
+    assert NODE_KINDS["ais"] == "a-n-S-X-M" and not any(k.startswith("a-h") for k in NODE_KINDS.values())
     u = read_unit(UNIT)
     assert (u["callsign"], u["lat"], u["team"]) == ("Ranger", 47.1, "Blue") and u["stale"] > time.time()
     assert read_unit(UNIT.replace(b'uid="ANDROID-1"', b'uid="meshfu-mt1-x"')) is None        # our own markers coming back
@@ -31,6 +34,7 @@ def client(tmp_path):
     app = create_app(Config(data_dir=str(tmp_path), demo=True, token="tok"))
     with TestClient(app) as c:
         c.app = app
+        c.put("/api/plugins/takdevices", json={"enabled": True}, headers=H)       # the server part of SifuTAK: off on a fresh install
         yield c
 
 
@@ -188,4 +192,162 @@ def test_tak_stress_test_times_what_comes_back(client):
     assert r["received"] >= r["sent"] * 0.95 and r["latency_ms"]["median"] < 500 and r["verdict"].startswith("The server held this load") and r["timeline"]
     assert not any(k.startswith("_") for k in r)
     assert not [u for u in client.get("/api/tak", headers=H).json()["units"] if "LOADTEST" not in u["uid"]]
+    # Stop ends the test in seconds, not at its planned end, and no second test starts while it is stopping
+    client.post("/api/takstress", json={"host": "127.0.0.1", "port": port, "clients": 2, "per_minute": 120, "seconds": 60}, headers=H)
+    time.sleep(2)
+    t0 = time.time()
+    assert client.delete("/api/takstress", headers=H).json()["running"]["state"] == "stopping"
+    assert client.post("/api/takstress", json={"host": "127.0.0.1", "port": port, "clients": 1, "per_minute": 1, "seconds": 10}, headers=H).status_code == 400
+    while time.time() < t0 + 20 and client.get("/api/takstress", headers=H).json()["last"]["state"] != "stopped":
+        time.sleep(0.3)
+    assert client.get("/api/takstress", headers=H).json()["last"]["state"] == "stopped" and time.time() - t0 < 10
     client.put("/api/tak", json={"serve": {"on": False}}, headers=H)
+
+
+def test_turning_the_relay_off_ends_the_connection_to_the_outside_server(client):
+    import threading
+    srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(1); srv.settimeout(10)
+    port, seen = srv.getsockname()[1], {}
+
+    def outside():
+        conn, _ = srv.accept()
+        conn.settimeout(15)
+        got = b""
+        try:
+            while True:
+                b = conn.recv(65536)
+                if not b:
+                    seen["closed"] = True                # EOF: MeshFu let go of the connection
+                    break
+                got += b
+        except OSError:
+            pass
+        seen["got"] = got
+        conn.close()
+
+    th = threading.Thread(target=outside, daemon=True); th.start()
+    client.put("/api/tak", json={"relay": {"on": True, "host": "127.0.0.1", "port": port}}, headers=H)
+    end = time.time() + 10
+    while "Connected" not in client.get("/api/tak", headers=H).json()["note"]["relay"] and time.time() < end:
+        time.sleep(0.1)
+    tak = client.app.state.tak
+    assert "Connected" in client.get("/api/tak", headers=H).json()["note"]["relay"]
+    client.put("/api/tak", json={"relay": {"on": False}}, headers=H)
+    th.join(10)
+    assert seen.get("closed") and tak._relay_writer is None
+    srv.close()
+
+
+def test_tak_units_are_capped_and_stale_is_limited(tmp_path):
+    from types import SimpleNamespace
+    from meshfu.services import tak as takmod
+    t = takmod.Tak.__new__(takmod.Tak)
+    t.units, t.clients, t.shapes_in = {}, {}, {}
+    t.radios = SimpleNamespace(hub=SimpleNamespace(publish=lambda *a: None))
+    old = takmod.MAX_UNITS
+    takmod.MAX_UNITS = 3
+    try:
+        for i in range(5):
+            t._take(UNIT.replace(b'uid="ANDROID-1"', b'uid="ANDROID-%d"' % i))
+        assert len(t.units) == 3 and "ANDROID-4" not in t.units
+        t._take(UNIT.replace(b'uid="ANDROID-1"', b'uid="ANDROID-0"').replace(b'callsign="Ranger"', b'callsign="Moved"'))
+        assert t.units["ANDROID-0"]["callsign"] == "Moved"                 # known ones still update
+    finally:
+        takmod.MAX_UNITS = old
+    assert read_unit(UNIT)["stale"] <= time.time() + takmod.MAX_UNIT_STALE_S + 1   # 2099 in the event, a day at most here
+
+
+def test_the_device_package_never_points_at_0_0_0_0(tmp_path):
+    import io, zipfile
+    from types import SimpleNamespace
+    from meshfu.services import tak as takmod
+    from meshfu.services.tak_certs import Certs
+    t = takmod.Tak.__new__(takmod.Tak)
+    t.cfg, t.conf, t.certs = SimpleNamespace(host="0.0.0.0"), {"serve": {"port": 8089}}, Certs(str(tmp_path / "tak"))
+    with pytest.raises(ValueError):
+        t.package("Tablet 1")
+    with pytest.raises(ValueError):
+        t.package("Tablet 1", "localhost")
+    z = zipfile.ZipFile(io.BytesIO(t.package("Tablet 1", "192.0.2.9")))
+    pref = next(z.read(n) for n in z.namelist() if n.endswith(".pref"))
+    assert b"192.0.2.9:8089:ssl" in pref and b"0.0.0.0" not in pref
+
+
+def test_tak_devices_is_a_feature_and_keeps_serving_while_connected_outside(tmp_path):
+    """SifuTAK's server part ("TAK devices") is disabled on a fresh install; with it enabled, connecting MeshFu to an
+    outside TAK server pauses it (one TAK home at a time), and disconnecting brings it back as it was."""
+    def port():
+        s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close()
+        return p
+
+    def open_at(p):
+        try:
+            socket.create_connection(("127.0.0.1", p), timeout=2).close()
+            return True
+        except OSError:
+            return False
+    p = port()
+    with TestClient(create_app(Config(data_dir=str(tmp_path), demo=True, token="tok"))) as c:
+        mine = {x["id"]: x for x in c.get("/api/plugins", headers=H).json()}
+        assert mine["takdevices"]["enabled"] is False and mine["takdevices"]["bundle"] == "tak" and mine["takdevices"]["bundle_name"] == "SifuTAK"
+        assert {i for i, x in mine.items() if x.get("bundle") == "tak" and x["source"] == "built"} == {"takdevices", "takserver", "takadmin", "otsadmin", "ftsadmin", "takstress", "voice", "video"}
+        assert not mine["provision"].get("bundle")                                         # for every kind of device, TAK or not
+        # disabled: devices are not let in, and asking for it says why
+        r = c.put("/api/tak", json={"serve": {"on": True, "port": p}}, headers=H)
+        assert r.status_code == 400 and "TAK devices" in r.json()["detail"] and not open_at(p)
+        assert c.get("/api/tak/package?name=phone", headers=H).status_code == 404
+        assert c.put("/api/tak", json={"callsign": "Hut"}, headers=H).status_code == 200    # what both ways share is not gated
+        # enabled: devices connect
+        c.put("/api/plugins/takdevices", json={"enabled": True}, headers=H)
+        v = c.put("/api/tak", json={"serve": {"on": True, "port": p}}, headers=H).json()
+        assert "Listening" in v["note"]["serve"] and v["paused"] is False and v["outside"] == "" and open_at(p)
+        # MeshFu connects to an outside TAK server (the uplink): devices here are still let in (decided 2026-12-13;
+        # until then the door closed); what passes between the two is the uplink's gates' to say
+        v = c.put("/api/tak", json={"relay": {"on": True, "host": "192.0.2.9", "port": 8087}}, headers=H).json()
+        assert v["paused"] is False and v["outside"] == "192.0.2.9" and "Listening" in v["note"]["serve"] and open_at(p)
+        assert v["uplink"]["up"]["mesh"] is True and v["uplink"]["up"]["positions"] is False and v["uplink"]["down"]["positions"] is False
+        v = c.put("/api/tak", json={"relay": {"on": False}}, headers=H).json()
+        assert v["paused"] is False and "Listening" in v["note"]["serve"] and open_at(p)
+        # the feature disabled: the door closes at once, and opens again when it is enabled
+        c.put("/api/plugins/takdevices", json={"enabled": False}, headers=H)
+        assert not open_at(p) and c.get("/api/tak", headers=H).json()["devices"] is False
+        c.put("/api/plugins/takdevices", json={"enabled": True}, headers=H)
+        assert open_at(p)
+        c.put("/api/tak", json={"serve": {"on": False}}, headers=H)
+
+
+def test_an_install_that_already_let_tak_devices_in_keeps_doing_so(tmp_path):
+    """Before "TAK devices" had a switch, letting devices in was a setting of the gateway alone: an install that had it
+    on starts with the feature enabled; one whose administrator disabled the feature stays as chosen."""
+    from meshfu.core.store import Store
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close()
+    store = Store(str(tmp_path / "meshfu.db"))
+    store.set_pref("tak", {"serve": {"on": True, "port": p, "tls": False}})
+    del store
+    with TestClient(create_app(Config(data_dir=str(tmp_path), demo=True, token="tok"))) as c:
+        assert {x["id"]: x for x in c.get("/api/plugins", headers=H).json()}["takdevices"]["enabled"] is True
+        socket.create_connection(("127.0.0.1", p), timeout=2).close()
+        c.put("/api/plugins/takdevices", json={"enabled": False}, headers=H)
+    with TestClient(create_app(Config(data_dir=str(tmp_path), demo=True, token="tok"))) as c:
+        assert {x["id"]: x for x in c.get("/api/plugins", headers=H).json()}["takdevices"]["enabled"] is False
+        with pytest.raises(OSError):
+            socket.create_connection(("127.0.0.1", p), timeout=1)
+
+
+def test_tak_server_starts_disabled_but_stays_where_it_is_in_use(tmp_path):
+    """The connection to an external TAK server is disabled on a fresh install; an install that has a server set up, or
+    is connected to one, keeps it enabled; and what an administrator chose is left alone."""
+    from meshfu.core.store import Store
+    fresh, used, relayed, chosen = (tmp_path / n for n in ("fresh", "used", "relayed", "chosen"))
+    for d in (fresh, used, relayed, chosen):
+        d.mkdir()
+    Store(str(used / "meshfu.db")).set_pref("takserver", {"host": "tak.example.org"})
+    Store(str(relayed / "meshfu.db")).set_pref("tak", {"relay": {"on": True, "host": "192.0.2.9", "port": 8087, "tls": False}})
+    s = Store(str(chosen / "meshfu.db")); s.set_pref("takserver", {"host": "tak.example.org"}); s.plugin_set("takserver", False, "[]")
+    state = {}
+    for d in (fresh, used, relayed, chosen):
+        with TestClient(create_app(Config(data_dir=str(d), demo=True, token="tok", dark=True) if "dark" in Config.__dataclass_fields__ else Config(data_dir=str(d), demo=True, token="tok"))) as c:
+            state[d.name] = {x["id"]: x for x in c.get("/api/plugins", headers=H).json()}["takserver"]["enabled"]
+            assert c.get("/api/takserver", headers=H).status_code == (200 if state[d.name] else 404)
+            c.put("/api/tak", json={"relay": {"on": False}}, headers=H)
+    assert state == {"fresh": False, "used": True, "relayed": True, "chosen": False}

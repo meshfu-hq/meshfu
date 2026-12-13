@@ -192,6 +192,19 @@ def _split(cell):
     return [x.strip() for x in str(cell or "").split(";") if x.strip()]
 
 
+FORMULA = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _cell(v):
+    """No formulas in a spreadsheet (as in history's export): text a spreadsheet would run starts with a quote mark."""
+    return ("'" + v) if isinstance(v, str) and v[:1] in FORMULA else v
+
+
+def _uncell(v):
+    """The quote mark _cell added is taken off again when the file comes back."""
+    return v[1:] if v[:1] == "'" and v[1:2] in FORMULA and v[1:2] else v
+
+
 def parse_csv(text):
     """Contacts from CSV text in MeshFu's columns (see CSV_COLUMNS; the order may differ, unknown columns are ignored)."""
     text = text.lstrip("﻿")
@@ -210,7 +223,7 @@ def parse_csv(text):
         if not any(x.strip() for x in row):
             continue
         get = lambda col: row[head.index(col)] if col in head and head.index(col) < len(row) else ""
-        c = _empty(get("name").strip()[:60])
+        c = _empty(_uncell(get("name").strip())[:60])
         c["row"] = i
         for label in ("mobile", "home", "work", "satellite"):
             for v in _split(get(label)):
@@ -218,7 +231,7 @@ def parse_csv(text):
         for col, key in (("email", "emails"), ("callsign", "calls"), ("reticulum", "lxmf"), ("nodes", "nodes")):
             for v in _split(get(col)):
                 _add_value(c, key, v)
-        c["notes"] = get("notes").strip()[:2000]
+        c["notes"] = _uncell(get("notes").strip())[:2000]
         c["preferred"] = get("preferred").strip()[:120]
         out.append(c)
     return out
@@ -376,9 +389,10 @@ def to_csv(people):
     for p in people:
         refs = node_refs(p)
         phones = lambda label: "; ".join(x["number"] for x in p.get("phones") or [] if (x["label"] == label or (label == "mobile" and x["label"] == "other")))
-        w.writerow([p["name"], phones("mobile"), phones("home"), phones("work"), phones("satellite"), "; ".join(p.get("emails") or []),
+        # the free text only: phone numbers, addresses, call signs, node ids (and the preferred one) are checked when kept, and a "+" must stay
+        w.writerow([_cell(p["name"]), phones("mobile"), phones("home"), phones("work"), phones("satellite"), "; ".join(p.get("emails") or []),
                     "; ".join(p.get("calls") or []), "; ".join(p.get("lxmf") or []), "; ".join("%s:%s" % (r["protocol"], r["node_id"]) for r in refs),
-                    preferred_text(p, refs), p.get("notes") or ""])
+                    preferred_text(p, refs), _cell(p.get("notes") or "")])
     return "﻿" + buf.getvalue()                 # the mark makes spreadsheet programs read the accents right
 
 

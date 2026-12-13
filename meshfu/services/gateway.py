@@ -148,11 +148,13 @@ class Gateway:
     def _way(self, person):
         """The way out to a contact: SMS first, then email, each only if allowed and a radio of that kind is connected."""
         g = allowance(person)
-        prefer = {}
-        try:
-            prefer = json.loads(person.get("prefer") or "null") or {}
-        except (TypeError, ValueError):
-            pass
+        prefer = person.get("prefer")                     # a dict from store.people(), a JSON string from older callers
+        if isinstance(prefer, str):
+            try:
+                prefer = json.loads(prefer or "null")
+            except ValueError:
+                prefer = None
+        prefer = prefer if isinstance(prefer, dict) else {}
         order = ["email", "sms"] if prefer.get("email") else ["sms", "email"]
         for kind in order:
             if not g[kind]:
@@ -196,7 +198,7 @@ class Gateway:
 
     async def _answer(self, radio_id, node_id, text):
         try:
-            await self.radios.send_text(radio_id, clip(text, self.radios.proc(radio_id).about.get("max_text") or 140), peer=node_id, relay="gateway", automatic=True)
+            await self.radios.send_text(radio_id, clip(text, self.radios.text_room(radio_id, 140)), peer=node_id, relay="gateway", automatic=True)
         except (RadioError, AttributeError):
             pass
 
@@ -264,7 +266,7 @@ class Gateway:
         p = self.radios.proc(target["radio"])
         if p is None:
             return None
-        line = clip("%s (%s): %s" % (person["name"], WAY_WORD[kind], m["text"].strip()), p.about.get("max_text") or 140)
+        line = clip("%s (%s): %s" % (person["name"], WAY_WORD[kind], m["text"].strip()), self.radios.text_room(target["radio"], 140))
         try:
             sent = await self.radios.send_text(target["radio"], line, channel=target["channel"], peer=target["peer"], relay="gateway|%s|%s" % (radio_id, m.get("from_id")), automatic=True)
         except RadioError as e:

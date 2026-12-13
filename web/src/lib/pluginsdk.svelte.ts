@@ -5,6 +5,7 @@
 // the page (page/index.js: register(meshfu) at start, mount(element, meshfu) for the pane). Everything else runs in
 // a locked frame and makes the same calls by messages. Data comes only through the plugin's grants, checked on the
 // server (/api/plugins/v2/<id>/data/...); events are filtered and positions blurred here by the same rules.
+import { VARIABLES_TOPIC } from './variables.svelte'
 import { api } from './api'
 import { app, say } from './state.svelte'
 import { look, themeVars, prefs, tempText, windText, precipText, dateText, timeText, parts, dist, useUnits } from './prefs.svelte'
@@ -67,8 +68,26 @@ export function blur(lat: number | null, lon: number | null, bits: number): [num
   return [one(lat), one(lon)]
 }
 
+// ---- a plugin may call only its own routes: /api/p/<id>/... and the routes its manifest declares. The path is resolved
+// as the browser would ("/api/p/x/../../accounts" is /api/accounts) and refused unless it is a plain path on this
+// server: no other origin, no "." or ".." parts, no encoded dots or slashes and no backslashes. Returns the path to
+// call, or null. (PluginPane2's frame bridge and makeMeshfu's api() both use this.)
+export function ownRoute(path: unknown, pid: string, routes: string[] = []): string | null {
+  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//')) return null
+  const raw = path.split(/[?#]/)[0]
+  // only plain path characters (a tab or a space inside "..", dropped by the browser, would hide one), no encoded
+  // dot, slash or backslash
+  if (!/^[A-Za-z0-9\-._~!$&'()*+,;=:@\/%]*$/.test(raw) || /%2e|%2f|%5c/i.test(raw) || raw.split('/').some((p) => p === '.' || p === '..')) return null
+  let u: URL
+  try { u = new URL(path, location.origin) } catch { return null }
+  const p = u.pathname
+  if (u.origin !== location.origin || p !== raw) return null      // the browser would call exactly what was checked
+  const mine = p === '/api/p/' + pid || p.startsWith('/api/p/' + pid + '/') || routes.some((r) => { const b = String(r).replace(/\/$/, ''); return p === b || p.startsWith(b + '/') })
+  return mine ? p + u.search : null
+}
+
 // ---- grants as the page knows them (from /api/plugins/v2: "mine", this person's)
-function scopeFind(granted: string[], want: string): string | null {
+export function scopeFind(granted: string[], want: string): string | null {
   const [wk, wt] = want.split('@')
   let best: string | null = null, bestLen = -2
   for (const g of granted) {
@@ -81,12 +100,11 @@ function scopeFind(granted: string[], want: string): string | null {
   }
   return best
 }
-const param = (scope: string | null, k: string) => (scope ? new URLSearchParams(scope.split('?')[1] || '').get(k) : null)
+export const param = (scope: string | null, k: string) => (scope ? new URLSearchParams(scope.split('?')[1] || '').get(k) : null)
 
 export function makeMeshfu(info: any, unmountPane?: () => void) {
   const pid: string = info.id
   const granted = (): string[] => info.mine || []
-  const own = (path: string) => path === '/api/p/' + pid || path.startsWith('/api/p/' + pid + '/') || (info.routes || []).some((r: string) => path === r || path.startsWith(r + '/') || path.startsWith(r + '?'))
   const listeners: Record<string, ((radio: string, data: any) => void)[]> = {}
   const m = {
     version: 2,
@@ -111,15 +129,16 @@ export function makeMeshfu(info: any, unmountPane?: () => void) {
       date: (t: number) => dateText(new Date(t * 1000)), time: (t: number) => timeText(new Date(t * 1000)),
       midnight: (t: number) => { const p = parts(new Date(t * 1000)); return p.h === 0 && p.mi === 0 },
     },
-    // open a node's details ({node: {radio, id}}), or this plugin's own pane ({pane: true})
-    // a node's details, the plugin's own pane, or (for an administrator) its permissions in the Plugin manager
-    open: (what: { node?: { radio: string; id: string }; pane?: boolean; permissions?: boolean }) => {
+    // a node's details, the plugin's own pane, (for an administrator) its permissions in the Plugin manager, or a page
+    // of Help: {help: 'variables'} is the list of every variable a message can be written with
+    open: (what: { node?: { radio: string; id: string }; pane?: boolean; permissions?: boolean; help?: string }) => {
       if (what?.node) app.nodeBox = { radio: String(what.node.radio), node: String(what.node.id) }
       else if (what?.pane) app.tab = 'plugin:' + pid
       else if (what?.permissions && app.me.role === 'admin') { app.permsFor = pid; app.tab = 'plugins' }
+      else if (what?.help) { app.helpTopic = what.help === 'variables' ? VARIABLES_TOPIC : String(what.help).slice(0, 60); app.tab = 'help' }
     },
     options: () => info.values || {},
-    api: (path: string, method = 'GET', body?: any) => { if (!own(path)) throw new Error('A plugin may call only its own routes.'); return api(path, method, body) },
+    api: (path: string, method = 'GET', body?: any) => { const p = ownRoute(path, pid, info.routes || []); if (!p) throw new Error('A plugin may call only its own routes.'); return api(p, method, body) },
     get: (what: string, q: Record<string, any> = {}) => api(`/api/plugins/v2/${pid}/data/${encodeURIComponent(what)}?` + new URLSearchParams(Object.entries(q).filter(([, v]) => v != null).map(([k, v]) => [k, String(v)]))),
     send: (radio: string, text: string, opts: { channel?: number; peer?: string } = {}) => api(`/api/plugins/v2/${pid}/send`, 'POST', { radio, text, ...opts }),
     store: {
@@ -160,6 +179,9 @@ export function makeMeshfu(info: any, unmountPane?: () => void) {
           positioned: !!b.positioned, rolesNot: (b.rolesNot || []).map((r) => clean(r, 20)), run }])
       },
       openLayers: () => { app.layersOpen = true; app.tab = 'map' },
+      // places with an icon on plugins' map layers: drawn with it, or as dots, as the person chose on this device
+      icons: () => prefs.layerIcons !== false,
+      useIcons: (on: boolean) => { prefs.layerIcons = !!on },
       showHeat: (id: string | null) => { prefs.heat = id ? 'p:' + key(pid, id) : 'off' },
       heatShown: (id: string) => prefs.heat === 'p:' + key(pid, id),
       // centre the main map on a place, with a pin, and show the map
@@ -202,7 +224,7 @@ export function makeMeshfu(info: any, unmountPane?: () => void) {
         return
       }
       // what each live event needs; push-to-talk voice is what was said on a channel, so it needs messages:read
-      const need: Record<string, string> = { node: 'nodes:read', message: 'messages:read', packet: 'packets:read', position: 'positions:read', ptt: 'messages:read' }
+      const need: Record<string, string> = { node: 'nodes:read', message: 'messages:read', packet: 'packets:read', position: 'positions:read', ptt: 'messages:read', location: 'location:read' }
       const g = need[event] ? scopeFind(granted(), need[event] + (radio ? '@' + radio : '')) : 'ok'
       if (!g) return
       let d = data

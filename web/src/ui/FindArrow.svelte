@@ -26,6 +26,6 @@
   .find { display: flex; flex-direction: column; align-items: center; gap: 0.1em; }
   .ring { fill: var(--bg); stroke: var(--line); stroke-width: 2; }
   .arrow { fill: var(--accent); stroke: #fff; stroke-width: 2; stroke-linejoin: round; }
-  .n { font-size: 11px; text-anchor: middle; fill: var(--soft-ink, #666); }
+  .n { font-size: 11px; text-anchor: middle; fill: var(--soft); }
   .far { font-size: 1.6em; font-weight: 600; }
 </style>

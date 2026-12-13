@@ -49,7 +49,7 @@ UK_AU = {
     "analyze": "analyse", "analyzed": "analysed", "analyzes": "analyses", "analyzing": "analysing",
 }
 # a word whose spelling depends on its part of speech, changed only where the sentence shows it (practise is the verb)
-PHRASES = {"To practice": "To practise", "to practice": "to practise"}
+PHRASES = {"To practice": "To practise", "to practice": "to practise", "Practice now and then": "Practise now and then"}
 # -ize words that become -ise in British and Australian spelling (not size, prize, seize, capsize...)
 IZE = ("authoriz", "customiz", "optimiz", "organiz", "utiliz", "prioritiz", "minimiz", "maximiz", "synchroniz",
        "recogniz", "finaliz", "summariz", "normaliz", "localiz", "initializ", "apologiz", "realiz", "emphasiz",

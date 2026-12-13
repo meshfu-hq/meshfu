@@ -5,6 +5,7 @@
   import { api } from '../lib/api'
   import { describe } from '../lib/scopes'
   import { need } from '../lib/needplugin.svelte'
+  import { t } from '../lib/i18n.svelte'
   const admin = $derived(app.me?.role === 'admin')
   const a = $derived(need.ask)
 
@@ -39,18 +40,22 @@
   async function getPart() {
     if (!a?.component) return
     a.busy = true; a.error = ''
-    const r = await fetch(`/api/plugins/v2-components/${a.plugin}/${a.component.id}/get`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accept_license: true }) })
-    a.busy = false
-    if (r.ok) return a.resolve(true)
-    const d = await r.json().catch(() => ({}))
-    if (d.code === 'get_failed') manual = d; else a.error = d.detail || r.statusText
+    // a dropped link makes fetch() reject: show it and free the buttons, or the dialog cannot even be cancelled
+    try {
+      const r = await fetch(`/api/plugins/v2-components/${a.plugin}/${a.component.id}/get`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accept_license: true }) })
+      if (r.ok) { a.busy = false; return a.resolve(true) }
+      const d = await r.json().catch(() => ({}))
+      if (d.code === 'get_failed') manual = d; else a.error = d.detail || r.statusText
+    } catch (e: any) { a.error = e?.message || String(e) }
+    finally { if (a) a.busy = false }
   }
   async function installFile() {
     const f = file?.files?.[0]
     if (!a?.component || !f) return
     a.busy = true; a.error = ''
-    const data = btoa(Array.from(new Uint8Array(await f.arrayBuffer()), (b) => String.fromCharCode(b)).join(''))
-    try { await api(`/api/plugins/v2-components/${a.plugin}/${a.component.id}/file`, 'POST', { data, accept_license: true }); a.resolve(true) }
+    try {
+      const data = btoa(Array.from(new Uint8Array(await f.arrayBuffer()), (b) => String.fromCharCode(b)).join(''))
+      await api(`/api/plugins/v2-components/${a.plugin}/${a.component.id}/file`, 'POST', { data, accept_license: true }); a.resolve(true) }
     catch (e: any) { a.busy = false; a.error = e?.message || String(e) }
   }
   async function get() {
@@ -70,7 +75,7 @@
     <div class="card box" role="dialog" aria-modal="true" aria-labelledby="np-title">
       <h3 id="np-title">{a.name} needed</h3>
       <p>To {a.why}, MeshFu needs {a.name} {c.version}.</p>
-      <p class="small soft">Its license doesn't allow MeshFu to include it, so it's downloaded from its own project ({c.site}) onto this server and checked against the tested version.</p>
+      <p class="small soft">{t("Its license doesn't allow MeshFu to include it, so this server fetches it from its own project ({site}) and checks it against the expected version.", { site: c.site })}</p>
       <p class="small"><strong>License:</strong> {#if c.license_url}<a href={c.license_url} target="_blank" rel="noopener noreferrer">{c.license}</a>{:else}{c.license}{/if}</p>
       {#if admin}
         <label class="row small" style="margin:0"><input type="checkbox" bind:checked={accepted} style="width:auto" /> I accept this license</label>
@@ -81,7 +86,7 @@
           <div class="row"><input type="file" bind:this={file} /><button class="primary" onclick={installFile} disabled={a.busy || !accepted}>Install from file</button></div>
         {/if}
         {#if a.error}<p class="bad small">{a.error}</p>{/if}
-        <div class="row">{#if !manual}<button class="primary" onclick={getPart} disabled={a.busy || !accepted || !c.downloadable}>{a.busy ? 'Getting it…' : 'Get it'}</button>{/if}<button onclick={() => a?.resolve(false)} disabled={a.busy}>Cancel</button></div>
+        <div class="row">{#if !manual}<button class="primary" onclick={getPart} disabled={a.busy || !accepted || !c.downloadable}>{a.busy ? 'Getting it…' : 'Get'}</button>{/if}<button onclick={() => a?.resolve(false)} disabled={a.busy}>Cancel</button></div>
         {#if !c.downloadable && !manual}<p class="small soft">{`Its site needs you to sign in: download ${c.file_type || 'the file'} from it, then install it from the file.`}</p>
           <p class="small"><a href={c.site} target="_blank" rel="noopener noreferrer" translate="no">{c.site}</a> <button class="mini" onclick={() => (manual = { detail: '' })}>Install from file</button></p>{/if}
       {:else}
@@ -97,20 +102,20 @@
       <p>To {a.why}, MeshFu needs the {a.name} plugin.</p>
       {#if a.requires.length}
         <div><strong class="small">It will be allowed to</strong>
-          <ul class="small">{#each a.requires as s}<li>{describe(s)}</li>{/each}</ul></div>
+          <ul class="small">{#each a.requires as s}<li translate="no">{describe(s)}</li>{/each}</ul></div>
       {/if}
       {#if a.optional.length}
-        <div><strong class="small">It can also ask to</strong> <span class="small soft">(off unless you turn them on later)</span>
-          <ul class="small">{#each a.optional as s}<li>{describe(s)}</li>{/each}</ul></div>
+        <div><strong class="small">It can also ask to</strong> <span class="small soft">(disabled unless you enable them later)</span>
+          <ul class="small">{#each a.optional as s}<li translate="no">{describe(s)}</li>{/each}</ul></div>
       {/if}
       {#if notes.length}
         <div><strong class="small">Security</strong><ul class="small">{#each notes as n}<li>{n}</li>{/each}</ul></div>
       {/if}
       {#if admin}
-        {#if !a.available}<p class="small bad">It isn't on this machine and can't be downloaded right now. Add its file under Plugins › Install from file.</p>
-        {:else if !a.installed}<p class="small soft">Downloaded from {a.source}{a.bytes ? ` (${(a.bytes / 1e6).toFixed(1)} MB)` : ''} and checked against the project's signature. No restart needed.</p>{/if}
+        {#if !a.available}<p class="small bad">It isn't on this machine and can't be fetched right now. Add its file in the Plugin manager, under Install from file.</p>
+        {:else if !a.installed}<p class="small soft">{a.bytes ? t("Fetched from {source} ({n} MB) and checked against the project's signature.", { source: a.source, n: (a.bytes / 1e6).toFixed(1) }) : t("Fetched from {source} and checked against the project's signature.", { source: a.source })} No restart needed.</p>{/if}
         {#if a.error}<p class="bad small">{a.error}</p>{/if}
-        <div class="row"><button class="primary" onclick={get} disabled={a.busy || !a.available}>{a.busy ? 'Installing…' : a.installed ? 'Turn it on' : 'Install'}</button><button onclick={() => a?.resolve(false)} disabled={a.busy}>Cancel</button></div>
+        <div class="row"><button class="primary" onclick={get} disabled={a.busy || !a.available}>{a.busy ? 'Installing…' : a.installed ? 'Enable' : 'Install'}</button><button onclick={() => a?.resolve(false)} disabled={a.busy}>Cancel</button></div>
       {:else}
         <p class="small soft">Only an administrator can install plugins. Ask one to install {a.name}.</p>
         <div class="row"><button onclick={() => a?.resolve(false)}>OK</button></div>

@@ -8,7 +8,7 @@
   import SortPick from './SortPick.svelte'
 
   const KIND: Record<string, string> = { serial: 'Serial port', bluetooth: 'Bluetooth', modem: 'Cellular modem', gps: 'GPS', printer: 'Printer', docker: 'Docker', sdr: 'SDR receiver' }
-  const STATE: Record<string, string> = { ok: 'Reachable', no: 'Out of reach', info: 'Note' }
+  const STATE: Record<string, string> = { ok: 'Reachable', no: 'Unreachable', info: 'Note' }
   const RANK: Record<string, number> = { no: 0, ok: 1, info: 2 }
   const WORDS = ['Serial ports', 'Bluetooth', 'Cellular modem', 'Printers', 'Docker', 'Devices check']     // names that are words, not a device's own name
   let res = $state<any>(null), checking = $state(false)
@@ -36,7 +36,7 @@
       {:else}<li>{`MeshFu runs directly on the computer, as user ${a.user}.`}</li>{/if}
       {#if a.groups.length}<li>{`Groups: ${a.groups.join(', ')}.`}</li>{/if}
     </ul>
-    <div class="row wrap"><p class="small grow" style="margin:0.3em 0">{out === 0 ? 'Nothing is out of reach.' : out === 1 ? 'One thing is out of reach.' : `${out} things are out of reach.`}</p>
+    <div class="row wrap"><p class="small grow" style="margin:0.3em 0">{out === 0 ? 'Everything is reachable.' : out === 1 ? '1 item is unreachable.' : `${out} items are unreachable.`}</p>
       <span class="narrow"><SortPick {s} /></span></div>
     <table class="nt small"><thead><tr>{#each ['kind', 'name', 'state', 'detail', 'fix'] as k}<SortTh {s} key={k} />{/each}</tr></thead>
       <tbody>{#each s.sort(res.rows) as r, i (r.kind + r.name + i)}

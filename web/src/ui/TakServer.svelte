@@ -4,8 +4,11 @@
   import { onMount } from 'svelte'
   import { app, attempt, say, clock } from '../lib/state.svelte'
   import { api } from '../lib/api'
+  import { t } from '../lib/i18n.svelte'
   import { sorter } from '../lib/sorting.svelte'
   import SortPick from './SortPick.svelte'
+  import TakShared from './TakShared.svelte'
+  import TakUplink from './TakUplink.svelte'
 
   const admin = $derived(app.me.role === 'admin'), can = $derived(app.me.role !== 'viewer')
   let v = $state<any>(null), info = $state<any>(null), tab = $state<'connect' | 'people' | 'packages' | 'missions'>('connect')
@@ -28,13 +31,25 @@
     if (!f) { say('Choose a file first.'); return }
     busy = true
     try {
-      const r = await fetch(`/api/takserver/files?kind=${kind}&password=${encodeURIComponent(kind === 'client' ? p12pass : trustpass)}`, { method: 'POST', body: f, credentials: 'same-origin' })
+      // the password goes in a header, not the address: addresses end up in the server's access log
+      const r = await fetch(`/api/takserver/files?kind=${kind}`, { method: 'POST', body: f, credentials: 'same-origin', headers: { 'X-Password': encodeURIComponent(kind === 'client' ? p12pass : trustpass) } })
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText)
       say('Uploaded.')
     } catch (e) { say((e as Error).message) }
     busy = false; load()
   }
-  async function stream(on: boolean) { const out = await run(() => api('/api/takserver/stream', 'POST', { on }), on ? 'Stream started.' : 'Stream stopped.'); if (out) v = out }
+  // an outside TAK server and the devices connected here run together (the uplink, below)
+  async function stream(on: boolean) { const out = await run(() => api('/api/takserver/stream', 'POST', { on }), on ? 'Stream started.' : 'Stream stopped.'); if (out) { v = out; refreshTak() } }
+  const refreshTak = async () => { app.tak = (await api('/api/tak').catch(() => null)) || app.tak }
+  // a server that takes the stream without a sign-in: the same connection out, with no certificate of ours
+  const signedStream = $derived(!!(v?.has_certificate && v.stream?.on && v.stream.host === v.host))
+  const plainOn = $derived(!!app.tak?.relay?.on && !signedStream)
+  let plainHost = $state<string | null>(null), plainPort = $state<number | null>(null), plainTls = $state<boolean | null>(null)
+  const plainNow = $derived({ host: plainHost ?? (signedStream ? '' : app.tak?.relay?.host || ''), port: plainPort ?? (signedStream ? 8087 : app.tak?.relay?.port || 8087), tls: plainTls ?? (signedStream ? false : !!app.tak?.relay?.tls) })
+  async function plain(on: boolean) {
+    const out = await run(() => api('/api/tak', 'PUT', { relay: { on, ...plainNow } }), on ? 'Connecting.' : 'Disconnected.')
+    if (out) { app.tak = out; load() }
+  }
   async function loadPackages() { packages = (await attempt(() => api('/api/takserver/packages'))) || []; routes = (await attempt(() => api('/api/routes'))) || [] }
   async function sendFile() {
     const f = pick?.files?.[0]
@@ -98,11 +113,11 @@
       <h3>Status</h3>
       {#if v.has_certificate}
         <p><span class="chip" style="background:var(--ok)">{`Signed in as ${v.user} on ${v.host}`}</span>{#if info?.version?.version} <span>{`server version ${info.version.version}`}</span>{/if}</p>
-        <p class="small soft">Certificate: {v.certificate?.subject}, issued by {v.certificate?.issuer}. <span class:bad={v.certificate?.days_left < 30}>{v.certificate?.days_left} days left.</span> Device ID {v.uid}.</p>
+        <p class="small soft"><span>{t('Certificate: {subject}, issued by {issuer}.', { subject: v.certificate?.subject ?? '', issuer: v.certificate?.issuer ?? '' })}</span> <span class:bad={v.certificate?.days_left < 30}>{t('{n} days left.', { n: v.certificate?.days_left ?? '' })}</span> <span>{t('Device ID {uid}.', { uid: v.uid ?? '' })}</span></p>
         {#if info?.problem}<p class="bad small">{info.problem}</p>{/if}
         <p><strong>CoT stream:</strong> {v.stream?.on && v.stream.host === v.host ? v.stream_note || 'starting…' : 'off'}
           {#if admin}{#if v.stream?.on && v.stream.host === v.host}<button onclick={() => stream(false)} disabled={busy}>Stop</button>{:else}<button class="primary" onclick={() => stream(true)} disabled={busy || app.dark.on}>Start</button>{/if}{/if}</p>
-        <p class="small soft">With the stream on, mesh nodes and positions appear to TAK users as contacts, TAK users appear on MeshFu's map, and chat is passed on as set under Links, TAK.</p>
+        <p class="small soft">With the stream on, mesh nodes and positions appear to TAK users as contacts, TAK users appear on MeshFu's map, and chat is passed on as set under Shared with TAK, below.</p>
       {:else}<p><span class="chip" style="background:var(--soft)">Not connected</span> MeshFu has no certificate for a TAK Server yet.</p>{/if}
     </div>
     {#if admin}
@@ -131,9 +146,20 @@
           <button class="primary" disabled={busy || !user || !password || !(v.fingerprint || v.has_trust_store)}>Enroll for a certificate</button></form>
         <p class="small soft">The password is used once to request a certificate and is not stored.</p>
         <div class="row wrap small"><span>Or upload a client certificate (.p12) from the administrator:</span><input type="file" accept=".p12" bind:this={p12} style="width:auto" /><input bind:value={p12pass} placeholder="Password" style="width:9em" aria-label="Certificate password" /><button onclick={() => upload('client')} disabled={busy}>Upload</button></div>
-        {#if v.has_certificate}<p><button class="danger" onclick={async () => { if (confirm('Remove MeshFu\'s certificate and trust settings for this server?')) { v = await api('/api/takserver', 'DELETE'); info = null } }}>Remove certificate</button></p>{/if}
+        {#if v.has_certificate}<p><button class="danger" onclick={async () => { if (confirm('Remove MeshFu\'s certificate and trust settings for this server?')) { const out = await attempt(() => api('/api/takserver', 'DELETE')); if (out) { v = out; info = null } } }}>Remove certificate</button></p>{/if}
+      </div>
+      <div class="card">
+        <h3>Without signing in</h3>
+        <p class="small soft">For a TAK server that takes the stream without a certificate, such as FreeTAKServer on a trusted network. Mesh nodes are sent and TAK users appear on MeshFu's map. Groups, data packages and missions need the sign-in above.</p>
+        <div class="row wrap"><label class="grow">Address<input value={plainNow.host} oninput={(e) => (plainHost = e.currentTarget.value)} placeholder="tak.example.org" disabled={plainOn} /></label>
+          <label>Port<input type="number" value={plainNow.port} oninput={(e) => (plainPort = Number(e.currentTarget.value))} style="width:7em" disabled={plainOn} /></label>
+          <label class="row check"><input type="checkbox" checked={plainNow.tls} onchange={(e) => (plainTls = e.currentTarget.checked)} disabled={plainOn} /> TLS</label>
+          {#if plainOn}<button onclick={() => plain(false)} disabled={busy}>Disconnect</button>{:else}<button class="primary" onclick={() => plain(true)} disabled={busy || app.dark.on || !plainNow.host.trim()}>Connect</button>{/if}</div>
+        {#if plainOn && app.tak?.note?.relay}<p class="small soft">{app.tak.note.relay}</p>{/if}
       </div>
     {:else}<p class="small soft">An administrator sets up the connection.</p>{/if}
+    {#if admin}<TakUplink />{/if}
+    <TakShared />
   {:else if tab === 'people'}
     <div class="card"><div class="row hd"><h3 class="grow">Groups</h3>{#if info?.groups?.length}<SortPick s={groupSort} />{/if}</div>
       {#each groupSort.sort(info?.groups || []) as g (g.name + g.direction)}
@@ -159,7 +185,7 @@
     <div class="cols">
       <div class="card list"><h3>Missions</h3>
         {#if missions?.length}<div class="sortrow"><SortPick s={missionSort} /></div>{/if}
-        {#each missionSort.sort(missions || []) as m (m.name)}<button class="mis" class:on={mission?.name === m.name} onclick={() => openMission(m.name)}><strong>{m.name}</strong><span class="small soft">{m.contents.length} files · {m.items} map items{m.protected ? ' · password' : ''}</span></button>{:else}<p class="soft">{missions ? 'No missions.' : 'Loading…'}</p>{/each}
+        {#each missionSort.sort(missions || []) as m (m.name)}<button class="mis" class:on={mission?.name === m.name} onclick={() => openMission(m.name)}><strong>{m.name}</strong><span class="small soft">{t('{files} files · {items} map items', { files: m.contents.length, items: m.items })}{m.protected ? ' · password' : ''}</span></button>{:else}<p class="soft">{missions ? 'No missions.' : 'Loading…'}</p>{/each}
         {#if can}<form class="row" onsubmit={async (e) => { e.preventDefault(); const m = await run(() => api('/api/takserver/missions', 'POST', { name: newMission }), 'Mission created.'); if (m) { newMission = ''; mission = m; loadMissions() } }}>
           <input bind:value={newMission} placeholder="New mission name" maxlength="60" /><button disabled={busy || !newMission.trim()}>Create</button></form>{/if}</div>
       <div class="card grow">

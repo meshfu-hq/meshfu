@@ -164,3 +164,55 @@ def test_routes_for_admins_and_the_list_for_everyone(tmp_path):
         assert [x["id"] for x in listed["regions"]] == [rid] and listed["regions"][0]["layer_name"] == "Topo here"
         assert c.delete("/api/offline-maps/%s?tiles=true" % rid, headers=H).json()["forgotten"] == rid
         assert c.get("/api/offline-maps", headers=H).json()["regions"] == []
+
+
+def test_a_download_that_keeps_failing_backs_off_and_stops(tmp_path, monkeypatch):
+    lay = FakeLayers(str(tmp_path / "cache"))
+    calls = []
+
+    async def broken(lid, z, x, y, fetch_only=False):
+        calls.append((z, x, y))
+        raise LayerError("The map source could not be reached: down")
+    lay.tile = broken
+    slept = []
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(OM.asyncio, "sleep", lambda s: (slept.append(s), real_sleep(0))[1])
+    om = OM.OfflineMaps(lay, str(tmp_path), pause=0.01)
+    r = {"id": "r1", "name": "x", "layer": "topo", "bounds": VT, "minzoom": 0, "maxzoom": 12, "total": OM.count(VT, 12), "done": 0, "fetched": 0, "failed": 0, "state": "waiting", "note": ""}
+    om.regions = [r]
+    asyncio.run(om._one(r))
+    assert len(calls) == OM.GIVE_UP and r["state"] == "stopped" and "could not be fetched" in r["note"]
+    assert r["done"] == 0 and r["failed"] == 0                                      # Resume tries them again
+    assert slept and slept[-1] > slept[0]                                           # it slowed down
+
+    async def full(lid, z, x, y, fetch_only=False):
+        raise OSError(OM.errno.ENOSPC, "No space left on device")
+    lay.tile = full
+    r.update(state="waiting", note="")
+    asyncio.run(om._one(r))
+    assert r["state"] == "stopped" and "1 GB" in r["note"] and r["failed"] == 0
+
+    lay.tile = broken
+    lay.rows.pop("topo")                                                           # the layer was removed during the download
+    r.update(state="waiting", note="")
+    asyncio.run(om._one(r))
+    assert r["state"] == "stopped" and "removed" in r["note"]
+
+
+def test_the_list_file_is_written_safely_from_two_threads(tmp_path):
+    import threading
+    om = OM.OfflineMaps(FakeLayers(str(tmp_path / "cache")), str(tmp_path))
+    om.regions = [{"id": "r%d" % i, "state": "stopped"} for i in range(200)]
+    errors = []
+
+    def save():
+        try:
+            for _ in range(100):
+                om._save()
+        except Exception as e:
+            errors.append(e)
+    ts = [threading.Thread(target=save) for _ in range(4)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert not errors and len(OM.json.load(open(om.path))["regions"]) == 200
+    assert [f for f in os.listdir(tmp_path) if f != "cache"] == ["offline-maps.json"]

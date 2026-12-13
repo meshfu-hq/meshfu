@@ -15,7 +15,7 @@ class DemoDriver(Driver):
     capabilities = ("channels", "direct", "position", "replies", "reactions", "waypoints", "acks_always")
     extras = ("send_waypoint", "delete_waypoint", "silence", "hear", "hear_node", "has_key", "add_contact", "read_contact", "contact_code", "asks", "key_of", "favorite")
     key_lengths = (16, 32)
-    node_tools = (("position", "Request position"), ("nodeinfo", "Ask for its key"))
+    node_tools = (("position", "Request position"), ("nodeinfo", "Request its key"))
     actions = (("reboot", "Restart radio", "Restart this radio now?"),)
     backup_parts = (("channels", "Channels and keys"), ("owner", "Name"))
 
@@ -48,6 +48,10 @@ class DemoDriver(Driver):
                                   **({"info": {"path": path}} if path else {})}, **more))
 
     def _run(self):
+        while self.options.get("needs_position") and not getattr(self, "_placed", False):    # as an online aircraft source: nothing to ask for
+            self.set_state("connecting", "Waiting for a position.")                          # until it is told where the server is
+            if self._stop.wait(0.1):
+                return
         self.set_state("connected")
         period = float(self.options.get("period", 5))
         for i, (long_name, short) in enumerate(NAMES):
@@ -144,7 +148,7 @@ class DemoDriver(Driver):
         return "The radio will restart shortly."
 
     # ---- keys for direct messages, as newer Meshtastic firmware (options: {"pki": true} to need them, {"silent": [node,
-    # ...]} for nodes that never answer "Ask for its key")
+    # ...]} for nodes that never answer "Request its key")
     def _stale(self):
         """Nodes this program believes the radio has a key for, though the radio has dropped them (option "stale")."""
         if not hasattr(self, "_stale_nodes"):
@@ -251,6 +255,7 @@ class DemoDriver(Driver):
         return True
 
     def set_position(self, lat, lon, alt=None):
+        self._placed = True
         self.emit("packet", {"nolog": True, "t": time.time(), "facts": [{"fact": "position", "node_id": self.me["id"], "lat": lat, "lon": lon, "alt": alt, "precision": 32, "source": "station"}]})
         return True
 

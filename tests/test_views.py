@@ -38,10 +38,10 @@ def test_the_kids_screen_is_left_with_its_pin_and_waits_after_wrong_ones():
     v = Views(s, clock=lambda: now[0])
     v.choose("kid", "kids", new_pin="1357")
     assert "1357" not in str(s.p) and s.p["views"]["kid"]["pin"].startswith("scrypt$")      # the PIN is kept hashed
-    with pytest.raises(ViewError, match="not right"):
+    with pytest.raises(ViewError, match="Incorrect PIN"):
         v.choose("kid", "full")
     for _ in range(4):
-        with pytest.raises(ViewError, match="not right"):
+        with pytest.raises(ViewError, match="Incorrect PIN"):
             v.choose("kid", "full", pin="0000")
     with pytest.raises(ViewError, match="Too many"):
         v.choose("kid", "full", pin="1357")                       # even the right one waits now
@@ -59,10 +59,14 @@ def test_an_administrators_choice():
     with pytest.raises(ViewError, match="Only an administrator"):
         v.choose("gran", "full")
     assert v.choose("gran", "kids", new_pin="9999")["mode"] == "kids"
-    assert v.choose("gran", "full", pin="9999")["mode"] == "full"    # the kids' PIN leaves to any view
+    with pytest.raises(ViewError, match="Only an administrator"):
+        v.choose("gran", "full", pin="9999")                         # a PIN it chose itself is no way out to the full view
+    assert v.choose("gran", "simple", pin="9999")["mode"] == "simple"   # back to the view the administrator chose
+    assert v.choose("gran", "kids")["mode"] == "kids"
     v.set("gran", "kids", pin="4321", leave=False, by="ann")
-    with pytest.raises(ViewError, match="not right"):
+    with pytest.raises(ViewError, match="Incorrect PIN"):
         v.choose("gran", "simple", pin="9999")                       # the administrator's new PIN replaced it
+    assert v.choose("gran", "full", pin="4321")["mode"] == "full"    # the administrator's PIN leaves to any view
     assert v.set("gran", "full")["mode"] == "full" and v.of("gran")["may_leave"] and not v.of("gran")["chosen_by_admin"]
     with pytest.raises(ViewError, match="4 to 8 digits"):
         v.set("gran", "simple", pin="12")

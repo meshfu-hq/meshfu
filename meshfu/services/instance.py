@@ -1,7 +1,7 @@
 """Export an instance's settings to one YAML file, and import them into another MeshFu so it continues as it was.
 
 In the file: everything that is configured, not what was heard. Radios (with their options), the radio kinds that
-are on, accounts and roles, plugins (on or off, options, granted permissions, files installed here, what each
+are on, accounts and roles, plugins (on or off, options, granted permissions, what each
 account keeps in them), web hooks, bridges, scheduled messages, people, the channel library, drawings, saved routes,
 the notes kept about nodes (nickname, color, team, tags and the like), the Handheld radios lists and library blocks,
 the transceiver settings file, and every setting under Settings (server, map layers, TAK, weather, automation,
@@ -26,7 +26,12 @@ import yaml
 
 FORMAT, VERSION = "meshfu-instance", 1
 VOLATILE_PREFS = {"advert_last", "glass_unreviewed", "home_picture", "dark"}   # moments, pictures and states, not settings
-TABLES = ("radios", "accounts", "plugins", "plugin_store", "hooks", "bridges", "scheduled", "people", "channel_lib", "drawings")
+# plugin_grants and plugin_choices: what each plugin was granted and each operator's own choices travel with the
+# plugins' on/off state, so an import neither withdraws permissions nor allows optional ones that were withheld
+TABLES = ("radios", "accounts", "plugins", "plugin_grants", "plugin_choices", "plugin_store", "hooks", "bridges", "scheduled", "people", "channel_lib", "drawings")
+# the only files an import writes (relative to the data folder): the ones export writes, nothing else
+FILES = (re.compile(r"plugin-data/handhelds/lists/[^/\\.][^/\\]*\.csv"), re.compile(r"plugin-data/handhelds/lists/index\.json"),
+         re.compile(r"plugin-data/handhelds/library\.json"), re.compile(r"sticks\.json"))
 # tables that moved into a plugin's own database: a file from before keeps them under "tables", they go to the plugin
 MOVED = {"routes": "plan"}
 JSON_COLUMNS = {("radios", "options"), ("hooks", "kinds"), ("drawings", "geometry"), ("plugins", "granted")}
@@ -141,14 +146,14 @@ class Instance:
                               "data": Fernet(_key(passphrase, salt)).encrypt(json.dumps(found).encode()).decode()}
         else:
             doc["secrets"] = None
-        head = ("# MeshFu instance settings. Import it under Settings, Server, Import instance.\n"
-                "# Secrets are %s.\n" % ("encrypted with the passphrase chosen at export" if passphrase else "NOT included (no passphrase was given)"))
+        head = ("# MeshFu instance settings. Import it under Settings \u203a Server \u203a Import instance settings.\n"
+                "# Secrets are %s.\n" % ("encrypted with the passphrase chosen at export" if passphrase else "NOT included (no passphrase entered)"))
         return head + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=120)
 
     def _files(self):
-        """Text files that are settings: plugins installed here, the transceiver file, the Handheld radios lists and library."""
+        """Text files that are settings: the transceiver file, the Handheld radios lists and library."""
         out = {}
-        wanted = [("plugins", lambda n: n.endswith(".html")), ("plugin-data/handhelds/lists", lambda n: n.endswith(".csv") or n == "index.json"),
+        wanted = [("plugin-data/handhelds/lists", lambda n: n.endswith(".csv") or n == "index.json"),
                   ("plugin-data/handhelds", lambda n: n == "library.json"), ("", lambda n: n == "sticks.json")]
         for folder, ok in wanted:
             base = os.path.join(self.dir, folder) if folder else self.dir
@@ -213,7 +218,7 @@ class Instance:
         sec = doc.get("secrets")
         if sec:
             if not passphrase:
-                raise InstanceError("This file's secrets are encrypted: give the passphrase used when it was exported.")
+                raise InstanceError("This file's secrets are encrypted: enter the passphrase used when it was exported.")
             from cryptography.fernet import Fernet, InvalidToken
             try:
                 key = _key(passphrase, base64.b64decode(sec["salt"]), int(sec["n"]), int(sec["r"]), int(sec["p"]))
@@ -282,8 +287,13 @@ class Instance:
         for rel, body in (doc.get("files") or {}).items():
             if rel.startswith("handhelds/"):                 # an export from before Handheld radios became a plugin
                 rel = "plugin-data/" + rel
+            # only the settings files export writes (a file from elsewhere could otherwise put code on a plugin's import
+            # path or replace any other file); single-file plugins of interface version 1 are no longer loaded either
+            if not isinstance(rel, str) or not isinstance(body, str) or any(p in ("", ".", "..") for p in rel.split("/")) \
+                    or not any(f.fullmatch(rel) for f in FILES):
+                continue
             path = os.path.normpath(os.path.join(self.dir, rel))
-            if not path.startswith(os.path.normpath(self.dir) + os.sep) or ".." in rel.split("/"):
+            if not path.startswith(os.path.normpath(self.dir) + os.sep):
                 continue
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path + ".new", "w", encoding="utf-8") as f:

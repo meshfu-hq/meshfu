@@ -37,7 +37,7 @@ def attach(app, views, accounts, viewer, admin, audit, changed=lambda: None, vie
         itself), pin (4 to 8 digits, to leave the kids' screen), clear_pin}."""
         acc = next((a for a in accounts() if a["name"] == name), None)
         if not acc:
-            raise HTTPException(404, "No such account.")
+            raise HTTPException(404, "Account not found.")
         if acc["role"] in ("adult", "kid"):
             raise HTTPException(400, "This account's level decides its view: an adult account has the simple view, a kid account the kids' screen.")
         out = run(lambda: views.set(name, body.get("start"), leave=body.get("leave", True), pin=body.get("pin"), clear_pin=bool(body.get("clear_pin")), by=who["name"]))

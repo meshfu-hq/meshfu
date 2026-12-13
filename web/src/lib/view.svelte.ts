@@ -21,7 +21,7 @@ export async function chooseView(mode: Mode, pin = '', newPin = ''): Promise<str
     if (app.me) app.me = { ...app.me, view: v }
     return ''
   } catch (e: any) {
-    return e?.message || t('That did not work.')
+    return e?.message || t('Something went wrong.')
   }
 }
 

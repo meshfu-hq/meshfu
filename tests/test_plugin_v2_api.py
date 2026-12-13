@@ -160,7 +160,7 @@ def test_optional_permissions_changed_while_on(tmp_path):
     with TestClient(app(tmp_path)) as c:
         c.post("/api/plugins/v2/file", json={"name": "echo.mfp", "data": mfp()}, headers=H)
         r = c.put("/api/plugins/v2/echo/permissions", json={"optional": [opt]}, headers=H)
-        assert r.status_code == 409 and "on first" in r.json()["detail"]                  # off: nothing to change yet
+        assert r.status_code == 409 and "Enable the plugin first" in r.json()["detail"]                  # off: nothing to change yet
         c.put("/api/plugins/v2/echo", json={"enabled": True, "optional": []}, headers=H)
         p = c.put("/api/plugins/v2/echo/permissions", json={"optional": [opt, "radios:control"]}, headers=H).json()
         assert p["enabled"] and p["granted"] == ["nodes:read", opt]                        # one it never asked for is ignored
@@ -320,3 +320,49 @@ def test_a_plugin_in_its_own_process_hears_events_and_starts_on_its_own_loop(tmp
             r = c.get("/api/p/echo/big?n=%d" % n, headers=H)                     # and the plugin goes on answering after it
             assert r.status_code == 200 and len(r.json()["data"]) == n, r.text[:200]
         assert c.get("/api/p/echo/seen", headers=H).status_code == 200
+
+
+PAGE_SERVER = '''
+from fastapi.responses import HTMLResponse, JSONResponse
+
+def setup(ctx):
+    @ctx.router.get("/api/p/echo/page")
+    def page(who=ctx.need("viewer")):
+        return HTMLResponse("<script>fetch('/api/accounts')</script>", headers={"Content-Security-Policy": "default-src *"})
+
+    @ctx.router.get("/api/p/echo/data")
+    def data(who=ctx.need("viewer")):
+        return JSONResponse({"ok": True})
+'''
+
+
+def test_plugin_documents_never_run_with_meshfus_origin_and_disabling_stops_the_process(tmp_path):
+    m = {"manifest": 2, "id": "echo", "name": "Echo", "version": "1.0.0", "api": 2, "author": "A third party", "license": "MIT",
+         "kind": ["server", "frame"], "requires": ["nodes:read"]}
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("meshfu-plugin.json", json.dumps(m))
+        z.writestr("server/__init__.py", PAGE_SERVER)
+        z.writestr("page/index.html", "<script>fetch('/api/accounts')</script>")
+        z.writestr("page/pic.svg", "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>")
+        z.writestr("page/index.js", "export function mount() {}")
+    with TestClient(app(tmp_path)) as c:
+        assert c.post("/api/plugins/v2/file", json={"name": "echo.mfp", "data": base64.b64encode(buf.getvalue()).decode()}, headers=H).status_code == 200
+        assert c.put("/api/plugins/v2/echo", json={"enabled": True, "optional": []}, headers=H).json()["enabled"]
+        for name in ("index.html", "pic.svg"):                  # a link straight to a plugin's document: an origin of its own
+            r = c.get("/plugins/echo/1.0.0/" + name, headers=H)
+            assert r.status_code == 200 and r.headers["content-security-policy"].startswith("sandbox allow-scripts") and r.headers["x-content-type-options"] == "nosniff"
+        r = c.get("/plugins/echo/1.0.0/index.js", headers=H)      # a script module the page imports: unchanged
+        assert r.status_code == 200 and "content-security-policy" not in r.headers
+        for _ in range(100):
+            r = c.get("/api/p/echo/page", headers=H)
+            if r.status_code == 200:
+                break
+            time.sleep(0.1)
+        assert r.status_code == 200 and r.headers["content-security-policy"] == "sandbox allow-scripts allow-forms"     # the plugin's own header is replaced
+        assert "content-security-policy" not in c.get("/api/p/echo/data", headers=H).headers
+        assert "echo" in c.app.state.plugin_procs.procs
+        c.put("/api/plugins/v2/echo", json={"enabled": False}, headers=H)
+        assert "echo" not in c.app.state.plugin_procs.procs     # disabled: its process stops at once
+        p = c.put("/api/plugins/v2/echo", json={"enabled": True, "optional": []}, headers=H).json()
+        assert p["enabled"] and "echo" in c.app.state.plugin_procs.procs      # enabled again: a new process

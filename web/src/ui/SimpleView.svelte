@@ -23,7 +23,7 @@
   onMount(() => { loadUrgent(); const tick = setInterval(loadUrgent, 30000); return () => clearInterval(tick) })
   async function seen(n: any) { await api('/api/safety/notices/seen', 'POST', { ids: [n.id] }).catch(() => {}); urgent = urgent.filter((x) => x.id !== n.id) }
 
-  const TITLES: Record<Screen, string> = { home: 'MeshFu', messages: 'Messages', where: 'Where is everyone', ok: "I'm OK or I need help", find: 'Find the way' }
+  const TITLES: Record<Screen, string> = { home: 'MeshFu', messages: 'Messages', where: 'Where is everyone', ok: "I'm OK or I need help", find: 'Get directions' }
   function find(t: Target) { findKey = t.key; screen = 'find' }
   async function full() { err = await chooseView('full') }
 </script>
@@ -50,7 +50,7 @@
         <button class="tile" onclick={() => (screen = 'messages')}><span class="ico" aria-hidden="true">💬</span>Messages{#if unread}<span class="badge">{t('{n} new', { n: unread })}</span>{/if}</button>
         <button class="tile" onclick={() => (screen = 'where')}><span class="ico" aria-hidden="true">🗺️</span>Where is everyone</button>
         <button class="tile ok" onclick={() => (screen = 'ok')}><span class="ico" aria-hidden="true">👋</span>I'm OK or I need help</button>
-        <button class="tile" onclick={() => { findKey = ''; screen = 'find' }}><span class="ico" aria-hidden="true">🧭</span>Find the way</button>
+        <button class="tile" onclick={() => { findKey = ''; screen = 'find' }}><span class="ico" aria-hidden="true">🧭</span>Get directions</button>
       </div>
       <p class="small soft who">{app.me.name}</p>
     {:else if screen === 'messages'}<SimpleMessages />

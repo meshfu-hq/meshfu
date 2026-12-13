@@ -262,9 +262,149 @@ def test_routes(client):
     r = c.get("/api/history/export?format=zip", headers=H)
     assert r.status_code == 423 and r.json()["code"] == "locked" and "Unlock" in r.json()["detail"]
     assert c.get("/api/people/export", headers=H).status_code == 423
+    assert c.get("/api/export?format=csv", headers=H).status_code == 423
     assert c.post("/api/people", json={"name": "New"}, headers=H).status_code == 423
     assert c.post("/api/lock/unlock", json={"passphrase": "wrong one here"}, headers=H).status_code == 400
     assert c.post("/api/lock/unlock", json={"recovery_key": key}, headers=H).json()["locked"] is False
     assert c.put("/api/lock", json={"idle_min": 0}, headers=H).json()["idle_min"] == 0
     assert c.post("/api/lock/off", json={"passphrase": PW}, headers=H).json()["on"] is False
-    assert any("lock: switched on" in a["what"] for a in c.get("/api/audit", headers=H).json())
+    assert any("lock: enabled" in a["what"] for a in c.get("/api/audit", headers=H).json())
+
+
+# ---- words that begin like a locked value ("mfl1:"): anyone on the mesh can send them
+LOOKALIKES = ("mfl1:hello", "mfl1:s:" + __import__("base64").b64encode(bytes(range(64))).decode(), "mfl1:k:" + __import__("base64").b64encode(bytes(40)).decode(), "mfl1:")
+
+
+def texts(s):
+    return [m["text"] for m in s.messages(rid(s))]
+
+
+def test_switching_on_with_lookalike_words_kept(s):
+    lk, key, pid = locked_with(s, "plain one", *LOOKALIKES)
+    assert lk.on and not lk.locked and lk.busy == ""
+    stored = [r[0] for r in sqlite3.connect(s.path).execute("SELECT text FROM messages ORDER BY id")]
+    assert all(v.startswith("mfl1:k:") for v in stored) and len(set(stored)) == len(stored)
+    assert not set(stored) & set(LOOKALIKES)                         # every one really locked, none left as it was
+    assert b"hello" not in on_disk(s)
+    assert texts(s) == ["plain one", *LOOKALIKES]
+    lk.lock()
+    assert all(m["locked"] and m["text"] == "" for m in s.messages(rid(s)))
+    lk.unlock(PW)
+    assert texts(s) == ["plain one", *LOOKALIKES]
+    lk.off(PW)
+    assert [r[0] for r in sqlite3.connect(s.path).execute("SELECT text FROM messages ORDER BY id")] == ["plain one", *LOOKALIKES]
+
+
+def test_lookalike_words_arriving_while_locked_or_unlocked(s):
+    lk, key, pid = locked_with(s, "before")
+    for i, w in enumerate(LOOKALIKES):
+        rx(s, rid(s), w, 1_800_000_100 + i)                          # unlocked: locked with the data key, like any words
+    lk.lock()
+    for i, w in enumerate(LOOKALIKES):
+        rx(s, rid(s), w, 1_800_000_200 + i)                          # locked: sealed, like any words
+    assert raw(s, "SELECT COUNT(*) FROM messages WHERE text LIKE 'mfl1:s:%'") == len(LOOKALIKES) == lk.state()["waiting"]
+    assert all(m["locked"] and m["text"] == "" for m in s.messages(rid(s)))      # read while locked: hidden, like any words
+    lk.unlock(PW)
+    assert texts(s) == ["before", *LOOKALIKES, *LOOKALIKES]
+    assert raw(s, "SELECT COUNT(*) FROM messages WHERE text NOT LIKE 'mfl1:k:%'") == 0
+    lk.off(PW)
+    assert not lk.on and [r[0] for r in sqlite3.connect(s.path).execute("SELECT text FROM messages ORDER BY id")] == ["before", *LOOKALIKES, *LOOKALIKES]
+
+
+def test_a_database_with_lookalikes_kept_by_older_versions(s):
+    """Older versions kept words that began "mfl1:" as they were while the lock was on: unlock, reading and switching off
+    still work, and the next unlock locks them."""
+    lk, key, pid = locked_with(s, "before")
+    lk.lock()
+    for i, w in enumerate(LOOKALIKES):
+        s._run("INSERT INTO messages (radio_id, t, direction, channel, text) VALUES (?,?,?,?,?)", (rid(s), 1_800_000_300 + i, "rx", 0, w))
+    lk.unlock(PW)                                                    # used to end in an error after the keys were loaded
+    assert not lk.locked and texts(s) == ["before", *LOOKALIKES]
+    assert raw(s, "SELECT COUNT(*) FROM messages WHERE text NOT LIKE 'mfl1:k:%'") == 0
+    for i, w in enumerate(LOOKALIKES):                               # and kept as is again, then read while unlocked: shown as they are
+        s._run("UPDATE messages SET text=? WHERE t=?", (w, 1_800_000_300 + i))
+    assert texts(s) == ["before", *LOOKALIKES]
+    lk.off(PW)                                                       # used to fail every time
+    assert not lk.on and [r[0] for r in sqlite3.connect(s.path).execute("SELECT text FROM messages ORDER BY id")] == ["before", *LOOKALIKES]
+
+
+def test_a_lock_left_half_switched_on(s):
+    """Switching on stopped half-way in an older version (the lock on, some rows still plain, no scrub): the next unlock
+    locks the rest and clears the file's free space."""
+    lk, key, pid = locked_with(s, "first", "second SECRET-PAPAYA")
+    s._run("UPDATE messages SET text='second SECRET-PAPAYA' WHERE id=(SELECT MAX(id) FROM messages)")
+    s._run("INSERT INTO messages (radio_id, t, direction, channel, text) VALUES (?,?,?,?,?)", (rid(s), 1_800_000_500, "rx", 0, LOOKALIKES[1]))
+    s.lock = lk = Lock(s)                                            # a restart: locked
+    assert lk.on and lk.locked
+    lk.unlock(PW)
+    assert texts(s) == ["first", "second SECRET-PAPAYA", LOOKALIKES[1]]
+    assert raw(s, "SELECT COUNT(*) FROM messages WHERE text NOT LIKE 'mfl1:k:%'") == 0 and b"PAPAYA" not in on_disk(s)
+
+
+def test_a_message_arriving_while_switching_off_is_kept_plain(s):
+    lk, key, pid = locked_with(s, "before")
+    rewrite, done = lk._rewrite, []
+
+    def slow(table, col, fn, where, batch=500):
+        rewrite(table, col, fn, where, batch)
+        if table == "messages" and not done:                        # the messages pass is over: one more arrives
+            done.append(1)
+            rx(s, rid(s), "DURING-OFF", 1_800_000_600)
+    lk._rewrite = slow
+    lk.off(PW)
+    assert [r[0] for r in sqlite3.connect(s.path).execute("SELECT text FROM messages ORDER BY id")] == ["before", "DURING-OFF"]
+
+
+def test_parallel_wrong_passphrases_are_all_counted(s, monkeypatch):
+    import threading, time as _t
+    import meshfu.core.lock as L
+    lk, key, pid = locked_with(s, "words")
+    lk.lock()
+    monkeypatch.setattr(L, "_unwrap", lambda w, secret: _t.sleep(0.05))   # slow and wrong, as scrypt is slow
+    out, go = [], threading.Barrier(20)
+
+    def try_():
+        go.wait()
+        try:
+            lk.unlock("wrong guess here")
+        except ValueError as e:
+            out.append(str(e))
+    ts = [threading.Thread(target=try_) for _ in range(20)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert sum("does not open" in m for m in out) == 5 and sum("Too many" in m for m in out) == 15
+    assert len(lk._fails) == 5
+
+
+def test_only_a_signed_in_persons_own_requests_keep_the_lock_open(client):
+    c = client
+    c.post("/api/lock/setup", json={"passphrase": PW, "understood": True, "idle_min": 30}, headers=H)
+    lk = c.app.state.store.lock
+    lk.last_used = 0
+    assert c.post("/api/people", json={"name": "Stranger"}).status_code == 401              # no sign-in
+    assert c.post("/api/nothing-here", json={}).status_code in (401, 404, 405)
+    c.post("/api/location/offer", json={"lat": 44.2, "lon": -72.5}, headers=H)              # sent by an open page by itself
+    assert lk.last_used == 0
+    r = c.post("/api/people", json={"name": "New"}, headers=H)
+    assert r.status_code == 200 and lk.last_used > 0
+    pid = c.get("/api/people", headers=H).json()[0]["id"]
+    c.post("/api/lock/lock", headers=H)
+    assert c.post("/api/people/%d/card" % pid, json={"fields": ["phones"]}, headers=H).status_code == 423     # no blank card goes out
+    assert c.get("/api/history/export?format=json", headers=H).status_code == 423
+    assert not any(a["what"] == "history exported" for a in c.get("/api/audit", headers=H).json())         # refused, so not logged
+
+
+def test_wrong_passphrases_through_the_routes_are_logged_and_other_refusals_are_not(client):
+    c = client
+
+    def wrong_tries():
+        return sum(a["what"] == "lock: wrong passphrase or recovery key" for a in c.get("/api/audit", headers=H).json())
+    assert c.post("/api/lock/unlock", json={"passphrase": PW}, headers=H).status_code == 400           # the lock is off: not a wrong passphrase
+    assert wrong_tries() == 0
+    assert c.post("/api/lock/setup", json={"passphrase": PW, "understood": True}, headers=H).status_code == 200
+    c.post("/api/lock/lock", headers=H)
+    assert c.post("/api/lock/unlock", json={"passphrase": "wrong one here"}, headers=H).status_code == 400
+    assert c.post("/api/lock/off", json={"passphrase": "wrong one here"}, headers=H).status_code == 400
+    assert c.post("/api/lock/recovery", json={"passphrase": "wrong one here"}, headers=H).status_code == 400
+    assert c.post("/api/lock/passphrase", json={"new": "another long one", "passphrase": "wrong one here"}, headers=H).status_code == 400
+    assert wrong_tries() == 4

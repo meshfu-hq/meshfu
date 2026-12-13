@@ -10,7 +10,7 @@
 
 <div class="card">
   <h3>Simple view and kids' screen</h3>
-  <p class="small soft">The simple view has four big buttons: Messages, Where is everyone, I'm OK or I need help, and Find. No channel numbers, signal figures or settings. Its "Full view" button brings you back here.</p>
+  <p class="small soft">The simple view has four big buttons: Messages, Where is everyone, I'm OK or I need help, and Get directions. No channel numbers, signal figures or settings. Its "Full view" button brings you back here.</p>
   <p><button onclick={() => go('simple')}>Use the simple view</button></p>
   <p class="small soft"><span>The kids' screen has three buttons: I'm OK, come and get me, and where am I. Leaving it takes a PIN.</span>{#if v.pin} <span>A PIN is already set for this account.</span>{/if}</p>
   <div class="row wrap">

@@ -4,56 +4,79 @@ MeshFu runs as one container. Everything it keeps is in one folder, mounted at `
 
 ## What it needs
 
-- **Docker Engine 28 or newer** (29 is current), with Docker Compose v2. From 28, a container on more than one network
+- **Docker Engine 28 or newer**, with Docker Compose v2. From 28, a container on more than one network
   can be told which one is its way out (`gw_priority`), which MeshFu relies on to reach other services without losing
   its radios. A system's own packages are often older (Debian 13's `docker.io` is 26): use Docker's own packages,
-  https://docs.docker.com/engine/install/. On Windows and macOS, a current Docker Desktop.
+  https://docs.docker.com/engine/install/. On Windows, Docker Desktop with its WSL integration enabled.
 - An x86-64 or 64-bit ARM machine (the images are built for both; on a Raspberry Pi, a 64-bit system).
 
-## The quick way: install.sh
+## The quick way: Docker Compose
 
-From a copy of the source, on Linux or inside WSL 2 on Windows:
+In an empty folder, with this repository's `compose.yaml` in it:
+
+    docker compose up -d
+
+Docker fetches the image named in the file (`ghcr.io/meshfu-hq/meshfu:0.99`, MeshFu Lite; change it to `0.99-super`
+for MeshFu Super) and starts MeshFu, with its data in `data/` beside the file.
+
+## install.sh
+
+From an offline bundle (the saved images, the plugin files and `install.sh`, for one kind of machine), or from a copy
+of the source that has the signed plugin files (see [Building the image](#building-the-image)), on Linux or inside
+WSL 2 on Windows:
 
     ./install.sh                         # into ~/meshfu, on port 8200
     ./install.sh --dir /srv/meshfu --port 8443 --listen 127.0.0.1
 
-It checks for Docker Engine 28 or newer (and where it is missing offers to install it with Docker's own installer), builds the
-image, makes the install folder with its `compose.yaml` and `data/`, starts MeshFu and waits until it answers. Run again
-on a folder that already has a `compose.yaml` (an install that was moved, or an update) it rebuilds the image and
-starts what is there.
+It checks for Docker Engine 28 or newer (and where it is missing offers to install it with Docker's own installer),
+loads the image from the bundle or builds it from the source, makes the install folder with its `compose.yaml` and
+`data/`, starts MeshFu and waits until it answers. A bundle needs no internet. Run again on a folder that already has
+a `compose.yaml` (an install that was moved, or an update) it loads or builds the image again and starts what is there.
 
-On Windows it needs Docker Desktop with WSL integration switched on. Docker Desktop keeps containers in a small machine
+On Windows it needs Docker Desktop with WSL integration enabled. Docker Desktop keeps containers in a small machine
 of its own, so there the script writes a compose file without the host's network and devices: radios on the network,
-MQTT and the TAK installer work; USB radios need `usbipd` to be attached to WSL first; Bluetooth radios do not work.
-**The Windows path is written from Docker's documented behavior and has not been run on a Windows machine.**
+MQTT and TAK work; USB radios need `usbipd` to be attached to WSL first; Bluetooth radios do not work.
 
 ## Images: Lite and Super
 
 MeshFu Lite is MeshFu with the Meshtastic and MeshCore radio plugins; MeshFu Super adds every official plugin (the
 Super pack). They are the same MeshFu, with a different number of plugins:
 
-    ghcr.io/meshfu-hq/meshfu:0.99          Lite          (also on Docker Hub as arugulax/meshfu)
+    ghcr.io/meshfu-hq/meshfu:0.99          Lite
     ghcr.io/meshfu-hq/meshfu:0.99-super    Super
 
 for x86-64 and arm64. A Lite install takes more plugins later, one at a time or as the Super pack, under Plugins.
 
 ## By hand
 
-The image is built with the plugin files made by the meshfu-plugins repository's release tool (tools/release.py):
+Without Compose:
+
+    docker run -d --name meshfu --network host -v "$PWD/data:/data" -e MESHFU_TLS=self ghcr.io/meshfu-hq/meshfu:0.99
+
+(the data folder must be writable by the image's user: see [What is in the image](#what-is-in-the-image)).
+
+Open `https://<this machine>:8200/` and make the first administrator. A command of MeshFu is run inside the container;
+with Compose, from the folder that holds `compose.yaml`:
+
+    docker compose exec meshfu meshfu break-glass
+    docker compose exec meshfu meshfu places fetch us
+    docker compose exec meshfu meshfu places bounds VT
+    docker compose exec meshfu meshfu plugins install /data/meshfu-super-pack-<date>-x86_64.tar
+
+and for a container started with `docker run --name meshfu`, the same with `docker exec -it meshfu meshfu ...`.
+
+## Building the image
+
+Building is for developers. The image takes only plugin files signed with the project's key, and refuses any other:
+those of the meshfu-plugins release of the same version (folders `x86_64` and `arm64`, as
+`.github/workflows/images.yml` fetches them), or made by the project with that repository's `tools/release.py`.
+With them in `../meshfu-plugins/dist`:
 
     docker build --build-context plugins=../meshfu-plugins/dist -t meshfu .                          # Lite
     docker build --build-context plugins=../meshfu-plugins/dist --build-arg VARIANT=super -t meshfu .  # Super
-    docker compose up -d            # with compose.yaml from this repository, edited for the machine
 
-or without Compose:
-
-    docker run -d --name meshfu --network host -v "$PWD/data:/data" -e MESHFU_TLS=self meshfu
-
-Open `https://<this machine>:8200/` and make the first administrator. A command of MeshFu is run inside the container:
-
-    docker exec -it meshfu meshfu break-glass
-    docker exec -it meshfu meshfu places fetch us
-    docker exec -it meshfu meshfu plugins install /data/meshfu-super-pack-<date>-x86_64.tar
+To run that image with Compose, change the `image:` line of `compose.yaml` to `meshfu`. `./install.sh` in a clone
+does both (it looks for the plugin files in `../meshfu-plugins/dist`, or in the folder named in `PLUGINS`).
 
 ## Standard and Full
 
@@ -61,18 +84,17 @@ Open `https://<this machine>:8200/` and make the first administrator. A command 
 privileged, with no Docker socket. MeshFu gets USB serial radios (also ones plugged in later: the device rules allow
 serial adapters and nothing else), Bluetooth and SMS through the machine's message bus, and nothing more of the machine.
 
-The **Full** setup adds what the TAK installer and the TAK, voice and video server management need: a privileged
+The **Full** setup adds what the voice and video servers and TAK server management need: a privileged
 container with the Docker socket, which is the same as full control of the machine. Use it where MeshFu's
 administrators are people you would give that to:
 
     docker compose -f compose.yaml -f compose.full.yaml up -d        # or: ./install.sh --full
 
-Nothing in either file is particular to one machine. Everything MeshFu keeps is in `data/`, and so is the data of a
-TAK server installed with the TAK installer (`data/tak/`). **To move to another machine: stop it, copy the folder
+Nothing in either file is particular to one machine. Everything MeshFu keeps is in `data/`. **To move to another machine: stop it, copy the folder
 holding the compose files and `data/`, and start it there the same way.** Images are fetched or built again on the
 new machine; the data comes with the folder.
 
-What does not move with the folder: a TAK server that was installed by hand outside MeshFu, the map tile server, the
+What does not move with the folder: a TAK server (MeshFu installs none: it connects to the one you have), the map tile server, the
 route engine and the print worker (each is another service with its own data), and a radio's own settings.
 
 ## A narrower setup: what each feature needs from the machine
@@ -131,7 +153,7 @@ something is out of reach. It lists serial ports without opening them (opening a
 | SMS and a modem's position | ModemManager on the computer, over D-Bus | Yes: `/run/dbus`, and root in the container (ModemManager answers root and people logged in at the computer) | `/run/dbus:/run/dbus:ro` and `user: "0:0"`, or the modem's GPS through gpsd |
 | GPS | gpsd, at `127.0.0.1:2947` unless set otherwise, or an NMEA device | Yes: on the host's network, `127.0.0.1` is the computer | gpsd listening on the network's gateway (below) |
 | Printers | CUPS: its socket, or `localhost:631` | Yes, through `localhost:631` | `/run/cups:/run/cups:ro`, or `CUPS_SERVER` |
-| Docker (the TAK installer; the TAK, voice and video servers) | its socket | Full setup only | Full setup only |
+| Docker (the voice and video servers; TAK server management) | its socket | Full setup only | Full setup only |
 | SDR receivers, read through a decoder program on the computer or another one (LoRa, aircraft, ships, wireless sensors, weather radio) | the decoder's output (UDP, TCP, ZeroMQ or HTTP) | Yes, as any network service | Yes, as any network service |
 | An RTL-SDR that MeshFu Super runs its own decoder with (Wireless sensors, Weather radio alerts) | `/dev/bus/usb`: rtl_433, or rtl_fm and multimon-ng, in the image | With `compose.sdr.yaml` as well (below) | The same rule and `/dev`, or `devices:` for the receiver |
 
@@ -218,7 +240,7 @@ computer's services and devices unless they are handed to it:
 
 - **gpsd** on the computer usually listens on `127.0.0.1:2947`, but inside the container `127.0.0.1` is the container
   itself. Have gpsd also listen on the address of MeshFu's container network on the computer (its gateway, for
-  example `172.23.0.1`: `docker network inspect <network> -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}'`). The GPS
+  example `172.18.0.1`: `docker network inspect <network> -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}'`). The GPS
   address in MeshFu can stay `127.0.0.1:2947`: MeshFu tries the same port on the computer by itself. With gpsd started
   by systemd, a drop-in does it:
 
@@ -229,7 +251,7 @@ computer's services and devices unless they are handed to it:
   ListenStream=
   ListenStream=/run/gpsd.sock
   ListenStream=127.0.0.1:2947
-  ListenStream=172.23.0.1:2947
+  ListenStream=172.18.0.1:2947
   FreeBind=yes
   # then
   sudo systemctl stop gpsd.service gpsd.socket
@@ -238,7 +260,7 @@ computer's services and devices unless they are handed to it:
 
   The list is written out again (the empty `ListenStream=` clears the packaged one) because gpsd serves only the
   first two network addresses systemd hands it: the packaged list already holds two, `[::1]:2947` and
-  `127.0.0.1:2947`, and a third takes connections and never answers (seen with gpsd 3.25). Here the container
+  `127.0.0.1:2947`, and a third takes connections and never answers. Here the container
   network's address takes the place of `[::1]:2947`; programs on the computer that ask for `localhost` still get
   `127.0.0.1`. `FreeBind` lets gpsd take the address before Docker has created the network at start-up. The local
   network can't reach that address; the computer and its containers can.
@@ -247,12 +269,12 @@ computer's services and devices unless they are handed to it:
   again, or name it: `sudo gpsdctl add /dev/ttyACM0`. Receivers listed in gpsd's own settings (`DEVICES` in
   `/etc/default/gpsd`) come back by themselves.
 - **Without changing gpsd**: a small relay beside MeshFu, on the computer's network, passes the gateway address on to
-  `127.0.0.1:2947`. It is part of MeshFu's own image (`meshfu.hostrelay`, from 0.99.3), so nothing more is
-  downloaded; add it to the compose file (or an override) and start it with `docker compose up -d host-relay`:
+  `127.0.0.1:2947`. It is part of MeshFu's own image from the next release (`meshfu.hostrelay`), so nothing
+  more is fetched; add it to the compose file (or an override) and start it with `docker compose up -d host-relay`:
 
   ```yaml
   services:
-    host-relay:                         # passes 172.23.0.1:2947 on to gpsd at 127.0.0.1:2947
+    host-relay:                         # passes 172.18.0.1:2947 on to gpsd at 127.0.0.1:2947
       image: ghcr.io/meshfu-hq/meshfu:0.99-super      # the image MeshFu uses
       network_mode: host
       restart: unless-stopped
@@ -260,13 +282,13 @@ computer's services and devices unless they are handed to it:
       cap_drop: [ALL]
       security_opt: ["no-new-privileges:true"]
       entrypoint: ["python", "-m", "meshfu.hostrelay"]
-      command: ["172.23.0.1", "2947"]   # the container network's address on the computer, then the ports to pass on
+      command: ["172.18.0.1", "2947"]   # the container network's address on the computer, then the ports to pass on
   ```
 
   It listens only on a private address (it refuses any other), reads and changes nothing on the way, and waits for
   the network's address if Docker has not made it yet. More ports can follow the first, for other services that
   listen only on the computer's own `127.0.0.1`: `8001` for Dire Wolf's KISS port, `4403` for meshtasticd, `1883`
-  for a local MQTT broker. Those are then entered in MeshFu with the gateway address (`tcp:172.23.0.1:4403`).
+  for a local MQTT broker. Those are then entered in MeshFu with the gateway address (`tcp:172.18.0.1:4403`).
 
   With either way, the GPS address in MeshFu can stay `127.0.0.1:2947`: in a container on a network of its own,
   MeshFu tries the same port on the computer by itself when `127.0.0.1` does not answer, and Settings, Location
@@ -277,7 +299,7 @@ computer's services and devices unless they are handed to it:
 - **A cellular modem's GPS**: MeshFu's "cellular modem" source asks ModemManager, which answers over the computer's
   system message bus (D-Bus), and from a container only to root. Without the message bus and root, or where gpsd on
   the computer already reads the modem's GPS (its NMEA port, or NMEA that ModemManager passes on), use the GPS (gpsd)
-  source and switch the modem source off.
+  source and disable the modem source.
 - **A GPS on a serial port** can be passed into the container instead (`devices: ["/dev/ttyACM0:/dev/ttyACM0"]` in a
   compose override) and read with the NMEA source, but only if nothing else on the computer, such as gpsd, has it open.
 
@@ -289,8 +311,8 @@ the Meshtastic and MeshCore radio plugins in Lite, every official plugin in Supe
 Super also has the SDR decoders its Wireless sensors and Weather radio alerts radios run: rtl_433, rtl_fm and
 multimon-ng, from Debian's packages, each under its own license (GPL-2.0). A Lite install that adds those plugins
 reads a decoder running outside the container.
-The route planner's page (BRouter-Web) is not in the image: put a build of it in the Plan and print plugin's folder,
-`data/plugin-data/plan/site`.
+The route planner's page (BRouter-Web) is not in the image: the Plan and print plugin fetches it with one press, or a
+build of it can be put in the plugin's folder, `data/plugin-data/plan/site`.
 
 The image runs as a user without privileges (number 1000), and the data folder must be writable by that user:
 `chown -R 1000:1000 data`. `compose.yaml` runs it as root inside the container instead (with only a few
@@ -300,11 +322,11 @@ capabilities), for serial devices whatever their group and for ModemManager.
 
 The Reticulum radio plugin carries MeshFu Loom and both of its add-ons, Voice (calls, voice rooms, voicemail) and
 Library (ZIM archives served as Nomad Network pages), with Codec2 for voice notes. They are in Super, and in Lite once
-the Reticulum plugin is added, with no image change. Each is switched on in the node's own page (the radio's Node
-tab, Plugins), off at first.
+the Reticulum plugin is added, with no image change. Each is enabled in the node's own page (the radio's Node
+tab, Plugins), disabled at first.
 
-- **Voice** needs LXST, which MeshFu may not ship (its license forbids it): the Voice tab's "Get LXST" button
-  downloads the tested version and checks it, after showing its license.
+- **Voice** needs LXST, which MeshFu may not ship (its license forbids it): the "Get LXST" button on the Reticulum
+  page's Voice rooms tab fetches the version MeshFu supports and checks it, after showing its license.
 - **Library** reads the ZIM files in its folder: `data/reticulum/<radio>/loom/plugins/library/zim` by default. To use
   archives kept elsewhere, mount their folder into the container read-only and give that path as the Library's
   folder, for example in `compose.yaml`:
@@ -316,5 +338,7 @@ tab, Plugins), off at first.
 
 ## Updating
 
-Build the new image and start the container again on the same data folder. The database brings itself up to date at
-start. Take a backup first (`docker exec meshfu meshfu backup /data/before-update.tar.gz`).
+Take a backup first (`docker compose exec meshfu meshfu backup /data/before-update.tar.gz`). Then, with this repository's
+`compose.yaml`, change its `image:` line to the new version and run `docker compose pull` and `docker compose up -d`;
+for an install made by `install.sh`, run the new version's `install.sh` (from its bundle or source) with the same
+`--dir`, which keeps the `compose.yaml` and data there. The database brings itself up to date at start.

@@ -123,7 +123,7 @@ def client(tmp_path, port):
     return t
 
 
-def test_enroll_by_accepting_the_shown_certificate_then_use_the_server(server, tmp_path):
+def test_enroll_by_accepting_the_shown_certificate_then_use_the_server(server, tmp_path, monkeypatch):
     t = client(tmp_path, server["port"])
     with pytest.raises(TakServerError):                     # nothing is sent to a server that has not been accepted
         t.enroll("meshfu", "secret")
@@ -145,6 +145,11 @@ def test_enroll_by_accepting_the_shown_certificate_then_use_the_server(server, t
     assert pk[0]["hash"] == digest and pk[0]["name"] == "Route one.zip" and pk[0]["tool"] == "public" and t.package_get(digest)[0] == b"PK-not-really-a-zip"
     with pytest.raises(TakServerError):
         t.package_get("../etc")
+    import meshfu.services.takserver as TS
+    monkeypatch.setattr(TS, "MAX_PACKAGE", 5)
+    with pytest.raises(TakServerError, match="larger than"):
+        t.package_get(digest)                        # too big is refused, not handed over cut short
+    monkeypatch.undo()
     m = t.mission_create("Search area 1", "test")
     assert m["name"] == "Search area 1" and t.mission_subscribe("Search area 1") and server["missions"]["Search area 1"]["subs"] == [v["uid"]]
     m = t.mission_add("Search area 1", digest)
@@ -274,7 +279,11 @@ def test_tak_management_checks_names_and_is_for_administrators(tmp_path, monkeyp
         def run2(cmd, capture_output=True, timeout=60, input=None):
             if cmd[3] == "run":
                 seen["cmd"], seen["env"] = cmd, open(cmd[cmd.index("--env-file") + 1]).read()
-            return subprocess.CompletedProcess(cmd, 0, b"" if cmd[3] == "ps" and "cmd" not in seen else b"running|Up|img\n", b"")
+            if cmd[3] == "ps" and "cmd" in seen:        # made by MeshFu: it carries the label
+                out = b"1|running\n" if "|{{.State}}" in cmd[-1] and cmd[-1].startswith("{{.Label") else b"running|Up|img|1\n"
+            else:
+                out = b"" if cmd[3] == "ps" else b"running|Up|img\n"
+            return subprocess.CompletedProcess(cmd, 0, out, b"")
         monkeypatch.setattr(TA.subprocess, "run", run2)
         c.post("/api/voice/mumble/install", headers=H)
         j = c.get("/api/voice/mumble/joining", headers=H).json()
@@ -290,3 +299,27 @@ def test_tak_management_checks_names_and_is_for_administrators(tmp_path, monkeyp
         c.post("/api/accounts", json={"name": "op", "role": "operator", "password": "a long password"}, headers=H)
         tok = c.post("/api/login", json={"name": "op", "password": "a long password"}).json()
         assert c.get("/api/takadmin", cookies=c.cookies).status_code in (401, 403)
+
+
+def test_a_failed_install_leaves_no_container_and_a_missing_tool_is_a_message(tmp_path, monkeypatch):
+    import subprocess
+    import meshfu.services.takadmin as TA
+    ran = []
+
+    def run(cmd, capture_output=True, timeout=60, input=None):
+        ran.append(cmd)
+        if cmd[1] == "run":
+            return subprocess.CompletedProcess(cmd, 125, b"", b"Error: port is already allocated")
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+    monkeypatch.setattr(TA.subprocess, "run", run)
+    ta = TA.TakAdmin(Store(str(tmp_path / "m.db")), str(tmp_path))       # no vault: a failed run seals nothing
+    ta.save_server({"kind": "mumble", "host": "tak.test"})
+    with pytest.raises(TA.TakAdminError):
+        ta.install("mumble")
+    assert ran[-1][1:3] == ["rm", "-f"] and ran[-1][3] == "mumble-server"
+
+    def gone(cmd, **k):
+        raise FileNotFoundError(cmd[0])
+    monkeypatch.setattr(TA.subprocess, "run", gone)
+    with pytest.raises(TA.TakAdminError, match="not installed"):
+        ta.logs("mumble", "mumble-server")

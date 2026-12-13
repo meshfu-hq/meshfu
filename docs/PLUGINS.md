@@ -1,61 +1,67 @@
-# Plugins
+# Plugins with a one-file screen
 
-A plugin is a small app for MeshFu: **one HTML file**. It gets its own item in the sidebar and its own pane.
-This is interface version 1 (`meshfu.api`); it is new and may still change.
+The simplest plugin to write is one whose whole screen is **one HTML file**. It gets its own item in the left bar
+and its own pane. It runs in the browser, never on the server: the page shows it in a locked frame, and everything
+the plugin gets from the mesh it asks for through one object, `meshfu`.
 
-A plugin runs in the browser, never on the server. The page shows it in a locked frame, and everything the plugin
-gets from the mesh it asks for through one object, `meshfu`.
+Such a plugin is a folder with two files:
 
-## Three kinds
+```
+checkin/
+  meshfu-plugin.json      the manifest: its name, what it may do, its options
+  page/index.html         the screen
+```
 
-- **Built in** (Plan and print, Reticulum files and pages, Weather): part of MeshFu itself. Their pane is compiled into the page and they may
-  have a server component, which only responds while the plugin is enabled. Weather is the only part of
-  MeshFu that connects to the internet, and it starts disabled.
-- **Included** and **installed** plugins: one HTML file each, in a locked frame. The rest of this page is about
-  these.
+This is a plugin of kind `frame` on the plugin interface every MeshFu plugin uses (interface version 2). Plugins
+with a server part, a page built as a module or a radio driver are described in [PLUGIN-HOST.md](PLUGIN-HOST.md);
+the manifest and the permissions are the same for all of them.
 
-New features are added as plugins where they can be, so that an install carries only what its people use.
-
-## Where plugins come from
-
-- **Included:** the files in `meshfu/plugins/`. They are enabled from the start: Nearby, Radar, Trip,
-  Signal log, Stopwatch and timer, Town locator.
-- **Installed on a server:** an administrator installs a file in the Plugin manager. It is stored in `<data folder>/plugins/`.
-  The file name is the plugin's ID on the server: up to 24 letters, digits, `-` or `_`, then `.html`.
-  A file installed with the same ID as an included plugin replaces it until it is removed.
-
-An installed plugin is **disabled until an administrator enables it**, and enabling it shows the permissions the plugin requests.
-If a new copy of the file requests more permissions, it is disabled again until it is enabled again. Enabling, disabling,
-installing and removing are recorded in the audit log.
-
-A file is at most 256 KB.
+Before MeshFu 1.0 a plugin could also be a single HTML file with its name and permissions in comment lines at the
+top (interface version 1). MeshFu no longer loads those; see [Moving a single-file plugin](#moving-a-single-file-plugin)
+below.
 
 ## Your first plugin, step by step
 
-1. **Write one HTML file** with the header lines below and your script. Plain JavaScript runs as it is: there is
-   nothing to build. Start from the small example below, or from the larger one in
-   [`examples/checkin.html`](examples/checkin.html).
-2. **Install it.** Sign in as an administrator, open the Plugin manager (in the sidebar), and under
-   **Install a plugin** pick your file and press **Install**. Its file name becomes its ID: up to 24 letters, digits, `-` or `_`,
-   then `.html`. A script can do the same with `POST /api/plugins` and `{"id": "...", "code": "..."}` (see
-   [API.md](API.md)).
-3. **Enable it.** It starts disabled; enabling it shows the permissions it asks for. It then appears in the
-   sidebar for everyone allowed to use it.
+1. **Make the folder** with the two files below. Plain JavaScript runs as it is: there is nothing to build. Start
+   from the small example here, or from the larger one in [`examples/checkin/`](examples/checkin/).
+2. **Put it where MeshFu looks.** Copy the folder into `<data folder>/plugins/`, or start MeshFu with
+   `MESHFU_PLUGINS` set to the folder that holds it (several folders are separated by `:`). Restart MeshFu.
+3. **Enable it.** Sign in as an administrator and open the Plugin manager. The plugin is listed as third party and
+   starts disabled; enabling it shows the permissions it asks for. It then appears in the left bar for everyone.
 4. **Try it without radios.** A server started with `MESHFU_DEMO=1` offers a demo network (simulated nodes and
    messages) under Radios, which a plugin sees like any other radio. One click removes it again.
-5. **Change and reinstall.** Installing a file with the same ID replaces it; reopen the pane to run the new copy.
-   The browser's developer tools show the plugin's console messages and errors (the plugin is the frame inside
-   the page).
-6. **Share it.** A plugin is one file: send it, put it in a repository, or offer it for MeshFu itself with a pull
-   request that adds it to `meshfu/plugins/` (then it ships with MeshFu and starts enabled).
+5. **Change and reload.** The screen is read from the folder each time its pane is opened, so after a change to
+   `page/index.html` reopen the pane. A change to the manifest needs a restart of MeshFu. The browser's developer
+   tools show the plugin's console messages and errors (the plugin is the frame inside the page).
+6. **Share it.** Zip the contents of the folder, with `meshfu-plugin.json` at the top of the zip, and name the file
+   `<id>-<version>-any.mfp`. An administrator installs that file in the Plugin manager under **Install a plugin
+   file**. A plugin that is not signed by the MeshFu project is shown as third party, with a warning, and only an
+   administrator can add it.
 
 ## What a plugin looks like
 
+`meshfu-plugin.json`:
+
+```json
+{
+  "manifest": 2,
+  "id": "hello",
+  "name": "Hello",
+  "version": "1.0.0",
+  "api": 2,
+  "meshfu": ">=0.99",
+  "author": "Your name",
+  "license": "GPL-3.0-only",
+  "about": "Counts the nodes that were heard",
+  "icon": "👋",
+  "kind": ["frame"],
+  "requires": ["nodes:read"]
+}
+```
+
+`page/index.html`:
+
 ```html
-<!-- name: Hello -->
-<!-- about: Counts the nodes that were heard -->
-<!-- icon: 👋 -->
-<!-- needs: nodes -->
 <h2>Hello</h2>
 <p id="out" class="big"></p>
 <script>
@@ -68,61 +74,68 @@ A file is at most 256 KB.
 </script>
 ```
 
-The header lines are HTML comments near the top of the file. All are optional.
-
-| Line | Meaning |
-|---|---|
-| `name` | what the sidebar and the plugin list show (otherwise the file name) |
-| `about` | one line for the plugin list |
-| `icon` | one emoji for the sidebar |
-| `needs` | the permissions the plugin requests, from the list below, separated by spaces |
-| `api` | the interface version it was written for (now 1). A plugin written for a newer one is not run |
+In the manifest, `id` is lowercase letters, digits, `-` or `_` (up to 32) and is the folder's name; `id`, `name`,
+`version`, `api`, `author` and `license` are required. Every field is described in
+[PLUGIN-HOST.md](PLUGIN-HOST.md), "The manifest".
 
 ## Options
 
-A plugin can declare options. The Plugin manager shows all of them; options marked `quick` are also shown at the
-bottom of the plugin's own pane. Options are stored on the server and changed by administrators.
+A plugin can declare options in its manifest. The Plugin manager shows all of them; options marked `"quick": true`
+are also shown at the bottom of the plugin's own pane. Options are stored on the server and changed by
+administrators.
 
-```html
-<!-- option: unit | Units | select:km=Kilometers,mi=Miles | mi | quick -->
-<!-- option: rings | Range rings | number | 4 -->
-<!-- option: labels | Show labels | bool | true -->
-<!-- option: note | Note | text | -->
+```json
+"options": [
+  {"key": "unit", "label": "Units", "type": "select", "choices": [["km", "Kilometers"], ["mi", "Miles"]], "default": "mi", "quick": true},
+  {"key": "rings", "label": "Range rings", "type": "number", "default": 4},
+  {"key": "labels", "label": "Show labels", "type": "bool", "default": true},
+  {"key": "note", "label": "Note", "type": "text", "default": ""}
+]
 ```
 
-The parts are: key (lowercase letters, digits, `_`), label, type (`text`, `number`, `bool`, or `select:` with
-`value=Label` pairs), default, and optionally `quick`. Read them with `await meshfu.options()`; the `options`
-event fires when they change.
+A key is lowercase letters, digits and `_`. The types are `text`, `number`, `bool`, `select` (with `choices` as
+`[value, label]` pairs) and `list`. Read the values with `await meshfu.options()`; the `options` event fires when
+they change.
 
-## Permissions (`needs`)
+## Permissions
 
-| Word | Lets the plugin |
+What the plugin may do is listed in its manifest as scopes: `requires` for what it cannot work without, `optional`
+for what an administrator may leave out. An administrator sees them before enabling the plugin. These are the
+scopes the `meshfu` object of a frame uses:
+
+| Scope | Lets the plugin |
 |---|---|
-| `nodes` | read the radios, the node list with positions, and the trails |
-| `location` | read this server's location |
-| `messages` | read messages |
-| `packets` | read the packet log |
-| `send` | send text messages (see `meshfu.send`) |
-| `places` | look up place names stored on the server (no internet lookup) |
-| `map` | draw its own shapes on the main map |
+| `nodes:read` | read the radios and the node list |
+| `positions:read` | the nodes' positions (without it a node's `lat` and `lon` are `null`) |
+| `tracks:read` | the trails (with `nodes:read`) |
+| `location:read` | read this server's location |
+| `messages:read` | read messages |
+| `packets:read` | read the packet log |
+| `messages:send` | send text messages (see `meshfu.send`); written with its rate, for example `messages:send?rate=lora:6/h,ip:60/h` |
+| `places:read` | look up place names stored on the server (no internet lookup) |
+| `map:draw` | draw its own shapes on the main map |
 
-Two more words, `maps` and `internet`, appear in the Plugin manager for built-in plugins only (route planning and
-printing, and the few built-in parts that reach the internet). A file plugin has no calls that use them.
-
-A request for a permission the plugin did not list is refused. A plugin never gets more than the signed-in account may do: a
-read-only account cannot send through a plugin either.
+A call the plugin was not granted is refused. A scope granted for one radio, channel or peer
+(`messages:read@mt1/channel/3`) gives that one only, and a `precision` (`positions:read?precision=3km`,
+`location:read?precision=3km`) blurs every position the plugin gets to that size. A plugin never gets more than the
+signed-in account may do: a read-only account cannot send through a plugin either. Every scope there is, with its rules, is in
+[API-PLAN.md](API-PLAN.md).
 
 ## Limits
 
 They are what keeps a plugin from harming the server or leaking from it, so they are not adjustable.
 
 - **No network.** The frame can make no request of any kind: no pictures, scripts, styles or fonts from
-  elsewhere, no `fetch`. Everything must be in the file itself (`data:` pictures are fine).
+  elsewhere, no `fetch`. Everything must be in the file itself (`data:` pictures are fine). One thing a browser does
+  not stop: the frame can open another address in itself, and whatever it puts in that address leaves with it.
+  MeshFu then closes the frame and the page from elsewhere gets no answers, but what was in the address has left.
+  Grant a third-party plugin only what you would let it pass on.
 - **No way to the page.** It cannot see the page around it, the session, cookies, or the browser's storage.
 - **No keys, passwords, settings or accounts.** Nothing in `meshfu` gives them.
 - **Sending requires confirmation.** The first message a plugin sends is shown to the person, who allows or refuses
-  it. After that the plugin may send while it stays open, at most one message every five seconds. Sends are
-  ordinary messages and show in the chat.
+  it. After that the plugin may send while it stays open, at most one message every five seconds, and within the
+  radios, channels and rate of its `messages:send` scope (checked on the server). Sends are ordinary messages and
+  show in the chat.
 - **Storage:** 64 KB for each account and plugin.
 - A plugin lives while its pane is shown. Leaving the pane ends it; keep what must last with `meshfu.store`.
 
@@ -130,30 +143,32 @@ They are what keeps a plugin from harming the server or leaking from it, so they
 
 Every function returns a promise, except `on`, `distance` and `bearing`.
 
-| Call | Needs | Gives |
+| Call | Scope | Gives |
 |---|---|---|
-| `meshfu.api` | | `1` |
+| `meshfu.api` | | `2`, the interface version |
 | `meshfu.lang`, `meshfu.units` | | the person's language (for example `en-US`) and units (`imperial` or `metric`), as plain values |
 | `meshfu.zone` | | the time zone the person chose (for example `America/Denver`), or empty for the browser's own |
 | `theme()` | | `{name, vars}`: the current theme and its colors (the same as the `theme` event) |
 | `who()` | | `{name, role}` of the signed-in account |
-| `radios()` | nodes | `[{id, name, kind, connected, me}]` |
-| `nodes()` | nodes | every node, see below |
-| `tracks({radio, id?, hours?})` | nodes | positions over time, oldest first: `[{node_id, t, lat, lon, alt}]`; `hours` up to 720 |
-| `here()` | location | `{lat, lon, alt, source, t, speed, course}` or `null` when the server has no position |
-| `messages({radio, channel})` or `({radio, peer})` | messages | the conversation's messages |
-| `packets({radio, limit?})` | packets | the newest packets of a radio (up to 500); without `radio`, what the page has seen since it was opened |
-| `send({radio, channel, text})` or `({radio, peer, text})` | send | sends a text message |
-| `places.near({lat, lon, limit?, km?})` | places | the places closest to a point, nearest first: `[{name, kind, admin, country, lat, lon, km, bearing}]` |
-| `places.find(text, from?)` | places | places by name; with `from` (`{lat, lon}`) nearest first and with `km` and `bearing` |
-| `map.show(geojson)` | map | draws a GeoJSON Feature or FeatureCollection on the main map (500 KB at most); a feature's `color` property is its color. A new call replaces the last |
-| `map.clear()` | map | takes the plugin's shapes off the map |
+| `radios()` | `nodes:read` | `[{id, name, kind, connected, me}]` |
+| `nodes()` | `nodes:read` | every node, see below |
+| `tracks({radio, id?, hours?})` | `nodes:read`, `tracks:read` | positions over time, oldest first: `[{node_id, t, lat, lon, alt}]`; `hours` up to 720, or less if the scope's `since` says so |
+| `here()` | `location:read` | `{lat, lon, alt, source, t, speed, course}` or `null` when the server has no position; with a `precision`, `lat` and `lon` blurred and the rest `null` |
+| `messages({radio, channel})` or `({radio, peer})` | `messages:read` | the conversation's messages (refused while the lock keeps the history closed) |
+| `packets({radio, limit?})` | `packets:read` | the newest packets of a radio (up to 500); without `radio`, what the page has seen since it was opened |
+| `send({radio, channel, text})` or `({radio, peer, text})` | `messages:send` | sends a text message |
+| `places.near({lat, lon, limit?, km?})` | `places:read` | the places closest to a point, nearest first: `[{name, kind, admin, country, lat, lon, km, bearing}]` |
+| `places.at({lat, lon})` | `places:read` | where a point is: `{name, kind, admin, country, by}`; `by` is `boundary` when the municipality was found by its boundary, `nearest` when it is only the nearest place (then with `km`); `{}` when nothing is known there |
+| `places.find(text, from?)` | `places:read` | places by name; with `from` (`{lat, lon}`) nearest first and with `km` and `bearing` |
+| `map.show(geojson)` | `map:draw` | draws a GeoJSON Feature or FeatureCollection on the main map (500 KB at most); a feature's `color` property is its color. A new call replaces the last |
+| `map.clear()` | `map:draw` | takes the plugin's shapes off the map |
 | `open({place: {lat, lon, name}})` | | shows a place on the map with a marker |
 | `open({node: {radio, id}})` | | opens the node's details |
 | `nodeLink({radio, id, name})` | | returns an element showing the node's name that opens its details when clicked. Any element with `data-node="radio\|id"` does the same |
 | `open({map: {radio, id}})` | | shows the node on the map |
 | `open({chat: {radio, peer}})` or `({chat: {radio, channel}})` | | opens that chat |
 | `say(text)` | | shows a short notice at the bottom of the page |
+| `download(name, text, type)` | | saves a file to the person's device (the frame cannot start a download itself): `name` a plain file name whose extension fits the type (`log.csv`), `type` one of `text/csv`, `text/plain`, `text/tab-separated-values`, `text/markdown`, `text/calendar`, `application/json`, `application/geo+json`, `application/gpx+xml`, `application/vnd.google-earth.kml+xml` (never a web page), 5 MB at most, one file every three seconds |
 | `options()` | | the plugin's option values, by key |
 | `status(key, spec)` | | puts a line on the top bar that stays while the person is in another view: `{label, since}` counts up from a time (ms), `{label, until, ring}` counts down and can sound at the end, `{label, text}` shows text; `null` removes it |
 | `store.get(key, otherwise)` | | a kept value, or `otherwise` |
@@ -164,12 +179,12 @@ Every function returns a promise, except `on`, `distance` and `bearing`.
 | `bearing(a, b)` | | degrees from north, from `a` to `b` |
 
 A **node** is `{radio, id, name, short, mine, lat, lon, alt, exact, heard, snr, rssi, hops, battery, color, starred}`
-(`starred`: the person looking has starred it in the map's node list, since 0.99.1.2).
-`lat` and `lon` are `null` when the node has given no position; `exact` is false when the position was given
-coarsely; `heard` is seconds since 1970; `mine` marks the server's own radios.
+(`starred`: the person looking has starred it in the map's node list).
+`lat` and `lon` are `null` when the node has given no position or the plugin has no `positions:read` for its radio,
+and blurred to the scope's `precision`; `exact` is false when the position was given or blurred coarsely; `heard` is seconds since 1970; `mine` marks the server's own radios.
 
-**Events** for `on`: `node` (needs nodes; a node as above), `location` (needs location; as `here()`),
-`message` (needs messages), `packet` (needs packets), `theme` (the colors changed), `options` (an administrator
+**Events** for `on`: `node` (`nodes:read`; a node as above), `location` (`location:read`; as `here()`),
+`message` (`messages:read`; only of the radios, channels and peers granted), `packet` (`packets:read`), `theme` (the colors changed), `options` (an administrator
 changed the plugin's options; read them again with `options()`).
 
 ## Looks
@@ -179,24 +194,48 @@ The frame is given the page's colors as CSS variables, and they follow the theme
 styled already. Ready classes: `card`, `row`, `grow`, `soft`, `small`, `big`, `bad`, `ok`, `primary` (button).
 A plugin that draws on a canvas should draw again on the `theme` event.
 
+A plugin is written in English. Where the page has a language file, the sentences of the plugin's screen that are
+in that file are shown in the person's language.
+
 ## A larger example
 
-[`examples/checkin.html`](examples/checkin.html) is a complete plugin of about 60 lines: it lists the nodes heard
-in the last few hours and sends a check-in message to a channel with one click. It shows options (one of them
-`quick`), `meshfu.store` for the time of the last check-in, `nodeLink` and `clock`, live `node` events, and
-`send` with its error handling. It is tested against the demo network.
+[`examples/checkin/`](examples/checkin/) is a complete plugin: it lists the nodes heard in the last few hours and
+sends a check-in message to a channel with one click. It shows options (one of them `quick`), `meshfu.store` for
+the time of the last check-in, `nodeLink` and `clock`, live `node` events, and `send` with its error handling.
 
-## Built-in plugins (for contributors)
+## Moving a single-file plugin
 
-A feature that needs the server (a radio, a file on disk, a background job) is a built-in plugin instead of a file.
-It is part of MeshFu's source and is switched on and off like any other plugin:
+A plugin written as one HTML file with comment lines at the top (interface version 1) becomes a folder:
 
-- an entry in `BUILT` in `meshfu/services/plugins.py` (name, icon, permissions, whether a new install starts with it
-  on, an `about` line, and optional settings);
+1. Make a folder named after the plugin, and in it `page/index.html` holding the file without its comment lines.
+2. Write `meshfu-plugin.json` beside `page/`. `name`, `about` and `icon` come from the comment lines of the same
+   names. Each `option` line becomes an entry of `options`. Each word of `needs` becomes a scope:
+
+   | `needs` word | Scope |
+   |---|---|
+   | `nodes` | `nodes:read` |
+   | `location` | `location:read` |
+   | `messages` | `messages:read` |
+   | `packets` | `packets:read` |
+   | `send` | `messages:send` with a rate |
+   | `places` | `places:read` |
+   | `map` | `map:draw` |
+
+3. The script needs no change: the `meshfu` object has the same calls. `meshfu.api` now gives `2`.
+
+The Plugin manager names any single-file plugin still in `<data folder>/plugins/`. Those files are not loaded and
+can be deleted.
+
+## Built-in features (for contributors)
+
+A few features are still part of MeshFu's own source and are enabled and disabled in the Plugin manager like a
+plugin (TAK devices, TAK Server and its management, voice and video relays, node groups, the Provisioner). They are becoming
+separate plugins one by one; new features are written as plugins from the start. A built-in feature has:
+
+- an entry in `BUILT` in `meshfu/services/plugins.py` (name, icon, the words for what it does, whether a new
+  install starts with it enabled, an `about` line, and the `bundle` it belongs to, if any: the TAK features are the
+  bundle SifuTAK, shown as a label in the Plugin manager and as a box of its own in the left bar);
 - its server part as a service in `meshfu/services/`, with its routes in `meshfu/api/app.py` under one prefix that
-  is listed in `PARTS`, so that every route answers 404 while the plugin is off;
+  is listed in `PARTS`, so that every route answers 404 while the feature is disabled;
 - its pane as a Svelte component in `web/src/ui/`, shown by `App.svelte` for the tab `plugin:<id>`;
-- tests in `tests/` (`tests/test_handhelds.py` and `tests/test_provision.py` are good models).
-
-Work that can stall (a radio, a slow device, outside code) runs in a separate process, as the Handheld radios
-plugin runs CHIRP, so that it can never hang the server.
+- tests in `tests/` (`tests/test_provision.py` is a good model).

@@ -8,6 +8,8 @@ Events a driver emits:
           facts are what the packet says, for the core to store with it:
             {fact: node, node_id, long_name, short_name, hw, role, public_key, battery, voltage, snr, rssi, hops}
             {fact: position, node_id, lat, lon, alt, precision, t}
+                (a source that knows which way the node is going may add course: degrees from true north, speed:
+                metres a second, and motion: "reported" or "worked out"; given as None, they clear what was kept)
             {fact: message, direction, channel | peer, from_id, from_name, text, reply_to, emoji}
             {fact: metric, node_id, values: {key: number}}
             {fact: ack, packet_id, ack: sent|delivered|failed: why}

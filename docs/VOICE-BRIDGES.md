@@ -1,6 +1,6 @@
 # Voice bridges
 
-A voice bridge joins two ends the way a text bridge joins two channels (Settings → Connections, under Bridges). Code:
+A voice bridge joins two ends the way a text bridge joins two channels (Connections, under Voice bridges). Code:
 `meshfu/services/voice_bridges.py`, routes `meshfu/api/voice_bridge_routes.py`, page `web/src/ui/VoiceBridges.svelte`.
 
 ## The ends
@@ -23,7 +23,7 @@ A voice bridge joins two ends the way a text bridge joins two channels (Settings
 
 ## Rules (enforced on the server)
 
-- Administrators only; a new bridge starts switched off.
+- Administrators only; a new bridge starts disabled.
 - One talker at a time: what comes from the other end while someone is talking is dropped.
 - No loops: what a radio hears while MeshFu sends into it, and for 1.5 s after, is never carried. Voice carries no
   mark as text does, so two servers bridging the same two channels could pass a transmission back and forth: each
@@ -36,9 +36,9 @@ A voice bridge joins two ends the way a text bridge joins two channels (Settings
 The analog radio transmits only when all of these hold:
 
 1. its own settings say the administrator is licensed to transmit with it on its frequency (the "licensed" box);
-2. station identification is switched on for it, with the operator's call sign (core; sending text or pressing
+2. station identification is enabled for it, with the operator's call sign (core; sending text or pressing
    push-to-talk on it is refused otherwise);
-3. for a bridge, the bridge is switched on by an administrator.
+3. for a bridge, the bridge is enabled by an administrator.
 
 MeshFu does not tune the radio and cannot check its frequency: the operator sets it. Station identification works as
 on other radios: with "timer", MeshFu sends "de CALL" within ten minutes of the first transmission and when sending
@@ -59,6 +59,3 @@ before the port is opened, so opening it never keys the radio.
 
 Until those are in the image, the Analog radio plugin works with its stand-in sound card (`analog:standin`, keys
 nothing), and on a server where MeshFu runs outside a container with alsa-utils installed.
-
-Not tried on a real radio: everything here was tested with stand-ins (stand-in sound card and keyer, stand-in serial
-port and HID device, stand-in Meshtastic, Loom and MeshCore radios).

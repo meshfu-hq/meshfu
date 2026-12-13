@@ -98,3 +98,19 @@ def test_a_nodes_latest_position_on_each_channel():
     rows = s.node_channel_positions("mt1", "!a")
     assert [(r["channel"], r["lat"], r["precision"]) for r in rows] == [(0, 44.51, 13), (1, 44.5012345, 32), (None, 44.4, 12)]
     assert rows[2]["source"] == "nodedb" and s.node_channel_positions("mt1", "!nobody") == []
+
+
+def test_a_transaction_that_cannot_begin_does_not_keep_the_lock():
+    import threading
+    from meshfu.core.store import Store
+    st = Store(":memory:")
+    st._db.execute("BEGIN")                      # a transaction left open: BEGIN IMMEDIATE now fails
+    with pytest.raises(Exception):
+        with st.tx():
+            pass
+    st._db.execute("ROLLBACK")
+    got = []
+    t = threading.Thread(target=lambda: got.append(st.pref("x", 1)))
+    t.start()
+    t.join(3)
+    assert got == [1]                            # another thread can still use the database

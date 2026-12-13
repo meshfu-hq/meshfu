@@ -26,7 +26,7 @@
     name: { label: 'Name', get: (x) => x.name },
     far: { label: 'Distance', get: (x) => away(x), kind: 'number' },
     kind: { label: 'What', get: (x) => kind(x) },
-    t: { label: 'Position given', get: (x) => x.t, kind: 'time' },
+    t: { label: 'Position shared', get: (x) => x.t, kind: 'time' },
   }, 'far')
   const all = $derived(targets())
   const list = $derived(sort.sort(all))
@@ -50,7 +50,7 @@
 </script>
 
 <div class="findp" class:big>
-  {#if onclose}<div class="row head"><span class="grow">Find the way</span><button class="mini" onclick={onclose} aria-label="Close">✕</button></div>{/if}
+  {#if onclose}<div class="row head"><span class="grow">Get directions</span><button class="mini" onclick={onclose} aria-label="Close">✕</button></div>{/if}
   {#if car.error}<p class="small">{car.error}</p>{/if}
   {#if target}
     <div class="who"><strong>{target.name}</strong>{#if target.state}<span class="state {target.state}">{stateWords(target.state)}</span>{/if}</div>

@@ -14,6 +14,8 @@
   import Gateway from './Gateway.svelte'
   import IconPicker from './IconPicker.svelte'
   import { sorter } from '../lib/sorting.svelte'
+  import { VARIABLES_TOPIC } from '../lib/variables.svelte'
+  import { sharePos, startSharing, stopSharing } from '../lib/sharepos.svelte'
   import SortPick from './SortPick.svelte'
   import SortTh from './SortTh.svelte'
 
@@ -37,7 +39,7 @@
   // a color's place around the color wheel, so colors sort as a rainbow (grays first)
   const hue = (c: string) => { const x = /^#?([0-9a-f]{6})$/i.exec(c || ''); if (!x) return null; const n = parseInt(x[1], 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255, hi = Math.max(r, g, b), d = hi - Math.min(r, g, b); return !d ? -1 : (((hi === r ? (g - b) / d : hi === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60) + 360) % 360 }
   const radioSort = sorter<any>('settings-radios', {
-    order: { label: 'Usual order', get: (r) => app.radios.indexOf(r), kind: 'order' },
+    order: { label: 'Default order', get: (r) => app.radios.indexOf(r), kind: 'order' },
     shown: { label: 'Shown', get: (r) => !prefs.hiddenRadios.includes(r.id), kind: 'flag' },
     color: { label: 'Color', get: (r) => hue(radioColor(r.id)), kind: 'number' },
     name: { label: 'Name', get: (r) => r.label },
@@ -55,7 +57,7 @@
   const admin = $derived(app.me.role === 'admin')
   const fix = $derived(app.location?.fix)
   const SRC: Record<string, string> = { gpsd: 'GPS receiver', nmea: 'NMEA device', modem: 'Cellular modem', radio: 'Radio GPS', browser: 'A signed-in device', fixed: 'Set manually' }
-  let coords = $state(''), placeName = $state(''), locating = $state(false), keep = $state(false), watchId: number | null = null
+  let coords = $state(''), placeName = $state(''), locating = $state(false)
   function fromDevice(continuous: boolean) {
     if (!('geolocation' in navigator)) { say('This browser cannot provide a position.'); return }
     if (!window.isSecureContext) { say('Browsers only share a position over https.'); return }
@@ -64,11 +66,11 @@
       if (once && admin) { const v = await attempt(() => api('/api/location', 'PUT', { lat: p.coords.latitude, lon: p.coords.longitude, alt: p.coords.altitude ?? undefined, name: 'Set from a device' })); if (v) { app.location = v; say('Home base set from this device\'s position.') } }
       else { const r = await attempt(() => api('/api/location/offer', 'POST', { lat: p.coords.latitude, lon: p.coords.longitude, alt: p.coords.altitude, accuracy: p.coords.accuracy })); if (r && once) say(r.in_use ? 'Position shared and in use.' : 'Position shared. Another source currently has priority.') }
     }
-    const fail = (e: GeolocationPositionError) => { locating = false; keep = false; say(e.code === 1 ? 'Permission to use this device\'s position was denied.' : 'This device could not determine its position.') }
-    if (continuous) { keep = true; watchId = navigator.geolocation.watchPosition((p) => offer(p, false), fail, { enableHighAccuracy: true, maximumAge: 10000 }) }
+    const fail = (e: GeolocationPositionError) => { locating = false; say(e.code === 1 ? 'Permission to use this device\'s position was denied.' : 'This device could not determine its position.') }
+    // sharing that goes on is the page's own watch (lib/sharepos.svelte.ts): it survives leaving Settings, and can be stopped here or in the Server location box
+    if (continuous) startSharing()
     else { locating = true; navigator.geolocation.getCurrentPosition((p) => offer(p, true), fail, { enableHighAccuracy: true, timeout: 20000 }) }
   }
-  function stopSharing() { if (watchId != null) navigator.geolocation.clearWatch(watchId); watchId = null; keep = false }
   async function setManual(e: Event) {
     e.preventDefault()
     const m = coords.split(/[,\s]+/).filter(Boolean).map(Number)
@@ -76,7 +78,8 @@
     const v = await attempt(() => api('/api/location', 'PUT', { lat: m[0], lon: m[1], name: placeName || 'Set manually' }))
     if (v) { app.location = v; coords = ''; say('Home base set.') }
   }
-  const notify = $derived('Notification' in window ? Notification.permission : 'unsupported')
+  // kept as state: the browser's permission is not reactive, so the answer to the request is written back here
+  let notify = $state<string>('Notification' in window ? Notification.permission : 'unsupported')
 </script>
 
 <div class="settings">
@@ -107,7 +110,7 @@
         <form class="row" onsubmit={(e) => { e.preventDefault(); if (draft.trim()) { saveMine([...app.myMacros, draft.trim()]); draft = '' } }}>
           <input bind:value={draft} placeholder="New quick response" maxlength="200" aria-label="New quick response" /><button class="primary">Add</button></form>
         <p class="small soft">Keep them short: one mesh packet holds about 200 characters.</p>
-        <p class="small soft">{'Fields: text in braces is filled in when you insert the response. From the message you are replying to (or the last one received): {node}, {hops}, {snr}, {rssi}. From this server: {municipality} (the nearest place), {admin} (its administrative division), {country}, {coords}, {time}, {date}, {me}. Example: {node} received, {hops}, in {municipality}. Angle brackets work too.'}</p>
+        <p class="small soft"><span>{'Variables in braces are filled in when you insert the response. For example: {node} received, {hops}, in {municipality}.'}</span> <span>Angle brackets work too.</span> <button type="button" class="link" onclick={() => { app.helpTopic = VARIABLES_TOPIC; app.tab = 'help' }}>All variables</button></p>
       </div>
       <div class="card">
         <div class="row" style="margin-bottom:0.5em"><h3 class="grow" style="margin:0">Shared with every user ({app.macros.length} of 12)</h3><SortPick s={sharedSort} /></div>
@@ -126,7 +129,7 @@
       <p class="small soft">Where this server (the home base) is. Used for distances, the default map view, wardriving and directions.</p>
       <div class="card">
         <h3>Current position</h3>
-        {#if fix}<p><strong>{fix.lat.toFixed(5)}, {fix.lon.toFixed(5)}</strong> <span class="small soft">· source: {SRC[fix.source] || fix.source}</span></p>
+        {#if fix}<p><strong>{fix.lat.toFixed(6)}, {fix.lon.toFixed(6)}</strong> <span class="small soft">· source: {SRC[fix.source] || fix.source}</span></p>
         {:else}<p class="soft">Unknown. Choose one of the options below.</p>{/if}
       </div>
       <div class="card">
@@ -134,7 +137,7 @@
         <p class="small soft">Uses the position of the phone, tablet or computer showing this page.</p>
         <div class="row wrap">
           {#if admin}<button class="primary" onclick={() => fromDevice(false)} disabled={locating}>{locating ? 'Locating…' : 'Set the home base here, once'}</button>{/if}
-          {#if can}{#if keep}<button onclick={stopSharing}>Stop sharing</button>{:else}<button onclick={() => fromDevice(true)}>Keep sharing while this page is open</button>{/if}{/if}
+          {#if can}{#if sharePos.on}<button onclick={stopSharing}>Stop sharing</button>{:else}<button onclick={() => fromDevice(true)}>Keep sharing while this page is open</button>{/if}{/if}
         </div>
         <p class="small soft">"Once" saves this position as the home base. "Keep sharing" follows this device as it moves, for a server that travels with you; while recent, it takes priority over the saved position.</p>
       </div>
@@ -160,8 +163,8 @@
       </div>
       <div class="card">
         <h3>Receivers and other sources</h3>
-        <p class="small soft">GPS receivers, NMEA devices, cellular modems and a radio's own GPS are set up in the server location panel.</p>
-        <button onclick={() => (app.showLocation = true)}>Open position sources…</button>
+        <p class="small soft">GPS receivers, NMEA devices, cellular modems and a radio's own GPS are set up under Server location.</p>
+        <button onclick={() => (app.showLocation = true)}>Open Server location…</button>
       </div>
     </div>
   {:else if app.settingsTab === 'sharing'}
@@ -195,12 +198,12 @@
       <h2>Notifications</h2>
       <div class="card">
         <label for="sa">Sound and notification for new messages</label>
-        <select id="sa" value={app.alerts} onchange={(e) => setAlerts(e.currentTarget.value as any)}><option value="off">Off</option><option value="private">Direct messages and private channels</option><option value="all">Every message</option></select>
+        <select id="sa" value={app.alerts} onchange={(e) => setAlerts(e.currentTarget.value as any)}><option value="off">No alerts</option><option value="private">Direct messages and private channels</option><option value="all">All messages</option></select>
         <label for="sn">Channel messages that alert</label>
         <select id="sn" bind:value={prefs.chatNotify}><option value="all">All messages</option><option value="mentions">Replies and mentions only (direct messages always alert)</option></select>
         <p class="small soft">A mention is a reply to something you sent, or @ followed by your name or the radio's name. Emergency reports (MAYDAY and URGENT) always sound, whatever is selected here.</p>
         <p class="small">Browser notifications: {notify === 'granted' ? 'allowed' : notify === 'denied' ? 'blocked in this browser (change it in the browser\'s site settings)' : notify === 'unsupported' ? 'not supported by this browser' : 'not yet allowed'}
-          {#if notify === 'default'}<button onclick={async () => { await Notification.requestPermission(); say('Updated.') }}>Allow notifications</button>{/if}</p>
+          {#if notify === 'default'}<button onclick={async () => { notify = await Notification.requestPermission(); say('Updated.') }}>Allow notifications</button>{/if}</p>
       </div>
       <div class="card">
         <h3>Notification sounds</h3>
@@ -215,7 +218,7 @@
                 {#each LIBRARY as [group, list]}<optgroup label={group}>{#each list as [t, name]}<option value={t}>{name}</option>{/each}</optgroup>{/each}
                 {#if s.tone === 'file'}<option value="file">{s.name || 'Your file'}</option>{/if}</select></td>
               <td><label class="row check" title="The sound comes again and again until Acknowledge is pressed"><input type="checkbox" checked={!!s.repeat} onchange={(e) => (prefs.sounds = { ...prefs.sounds, [id]: { ...prefs.sounds[id], repeat: e.currentTarget.checked } })} /> Until acknowledged</label></td>
-              <td class="row" style="gap:0.3em"><input type="range" min="0" max="100" step="5" value={s.volume} aria-label={'Volume for ' + title} style="width:7em;padding:0"
+              <td class="row ctl" style="gap:0.3em"><input type="range" min="0" max="100" step="5" value={s.volume} aria-label={'Volume for ' + title} style="width:7em;padding:0"
                   onchange={(e) => (prefs.sounds = { ...prefs.sounds, [id]: { ...prefs.sounds[id], volume: Number(e.currentTarget.value) } })} /><span style="width:3em">{s.volume}%</span>
                 <button class="mini" onclick={() => play(id, true)}>Preview</button>
                 <label class="mini filebtn">Choose file…<input type="file" accept="audio/*" hidden onchange={async (e) => { const f = e.currentTarget.files?.[0]; if (f) { const why = await importSound(id, f); say(why || 'Sound saved for this browser.') } e.currentTarget.value = '' }} /></label>
@@ -232,6 +235,7 @@
 </div>
 
 <style>
+  .link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; font: inherit; }
   .settings { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .tabs { display: flex; gap: 0.3em; padding: 0.5em 1em 0; border-bottom: 1px solid var(--line); background: var(--panel); overflow-x: auto; }
   .tabs button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; padding: 0.5em 0.8em; white-space: nowrap; }
@@ -241,5 +245,8 @@
   .wrap { flex-wrap: wrap; }
   .pick { color: var(--ink); margin: 0; } .pick input { width: auto; }
   form { margin-top: 0.6em; }
+  /* on a phone each event is a block of its own, its controls wrapping: the row was far wider than the screen */
+  .tones td.ctl { flex-wrap: wrap; } .tones select { max-width: 100%; }
+  @media (max-width: 620px) { .tones, .tones thead, .tones tbody { display: block; } .tones tr { display: flex; flex-wrap: wrap; gap: 0.2em 0.6em; align-items: center; } .tones tbody tr { border-bottom: 1px solid var(--line); padding: 0.3em 0; } .tones td { min-width: 0; } }
   .tones td, .tones :global(th) { padding: 0.2em 0.6em 0.2em 0; vertical-align: middle; } .tones :global(th) { text-align: left; } .tones select { width: auto; padding: 0.15em 0.3em; } .filebtn { border: 1px solid var(--line); border-radius: 6px; padding: 0.1em 0.5em; cursor: pointer; margin: 0; color: var(--ink); }
 </style>

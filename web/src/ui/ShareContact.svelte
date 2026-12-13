@@ -14,7 +14,7 @@
     ['calls', 'Call signs', (p) => !!p.calls?.length],
     ['lxmf', 'Reticulum addresses', (p) => !!p.lxmf?.length],
     ['notes', 'Notes', (p) => !!(p.notes || '').trim()],
-    ['position', 'Where they were last', (p) => !!p.nodes?.length],
+    ['position', 'Last known position', (p) => !!p.nodes?.length],
   ]
   const offered = $derived(CHOICES.filter(([, , has]) => has(person)))
   let ticks = $state<Record<string, boolean>>({}), card = $state<any>(null)
@@ -54,7 +54,7 @@
 
 <div class="card share">
   <div class="row"><h3 class="grow" style="margin:0">{`Share ${person.name}`}</h3><button onclick={close}>Close</button></div>
-  <p class="small soft">Only the name goes on the card unless you tick more.</p>
+  <p class="small soft">Only the name goes on the card unless you select more.</p>
   {#if offered.length}
     <fieldset><legend>Also on the card</legend>
       {#each offered as [k, label]}<label class="row"><input type="checkbox" bind:checked={ticks[k]} /> <span>{label}</span></label>{/each}
@@ -64,7 +64,7 @@
     <pre class="preview" translate="no">{card.readable}</pre>
     <h4>On a phone or computer</h4>
     <div class="row here">
-      {#if card.qr}<div class="qr" role="img" aria-label="QR code of the card, for a phone's camera">{@html card.qr}</div>{:else}<p class="small soft">Too much for one QR code. Untick some details, or use the file.</p>{/if}
+      {#if card.qr}<div class="qr" role="img" aria-label="QR code of the card, for a phone's camera">{@html card.qr}</div>{:else}<p class="small soft">Too much for one QR code. Clear some of the details, or use the file.</p>{/if}
       <div class="col">
         <a class="button" href={vcardUrl} download={fileName}>Download the vCard</a>
         {#if canShareFiles}<button onclick={shareHere}>Share from this phone…</button><span class="small soft">Bluetooth, messages and the other apps this phone offers.</span>{/if}
@@ -78,7 +78,7 @@
           {#each others as o}<option value={o.id}>{o.name}</option>{/each}
         </select>
         {#if to !== '' && ways.length}
-          <select bind:value={way} aria-label="Way to send it">
+          <select bind:value={way} aria-label="Send method">
             {#each ways as w}<option value={w.radio + '|' + w.node_id}>{`${w.name} on ${w.radio_label}`}</option>{/each}
           </select>
           <button class="primary" disabled={sending} onclick={send}>Send the card</button>

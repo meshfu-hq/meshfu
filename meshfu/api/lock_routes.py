@@ -1,18 +1,24 @@
 """The routes of the lock on contacts and message history (core/lock.py, docs/LOCK.md).
 
 Everyone signed in sees whether it is on and locked, so the page can say why something is hidden. Only an
-administrator switches it on or off, unlocks it, locks it, changes the passphrase or makes a new recovery key."""
+administrator enables or disables it, unlocks it, locks it, changes the passphrase or makes a new recovery key."""
 import asyncio, time
 
 from fastapi import Body, HTTPException
 from fastapi.responses import Response
 
+from ..core.lock import WrongSecret
+
 
 def attach(app, store, lock, viewer, admin):
-    async def slow(fn, *args, **kw):
+    async def slow(fn, *args, who=None, **kw):
         """Passphrases take a moment to check (on purpose), and writing everything again longer: off the main loop."""
         try:
             return await asyncio.get_running_loop().run_in_executor(None, lambda: fn(*args, **kw))
+        except WrongSecret as e:                     # each wrong try is in the activity log (docs/LOCK.md); other refusals are not
+            if who:
+                store.audit(who["name"], "lock: wrong passphrase or recovery key")
+            raise HTTPException(400, str(e))
         except ValueError as e:
             raise HTTPException(400, str(e))
 
@@ -23,27 +29,24 @@ def attach(app, store, lock, viewer, admin):
 
     @app.post("/api/lock/setup")
     async def lock_setup(body: dict = Body(...), who=admin):
-        """Switch the lock on: {"passphrase", "idle_min", "understood": true}. Everything kept is locked at once.
+        """Enable the lock: {"passphrase", "idle_min", "understood": true}. Everything kept is locked at once.
         Returns the recovery key, shown once: with neither it nor the passphrase, what is locked is gone."""
         if body.get("understood") is not True:
             raise HTTPException(400, "Confirm that a lost passphrase and a lost recovery key mean the locked contacts and history are gone.")
         key = await slow(lock.setup, body.get("passphrase") or "", body.get("idle_min", 60))
-        store.audit(who["name"], "lock: switched on")
+        store.audit(who["name"], "lock: enabled")
         return dict(lock.state(), recovery_key=key)
 
     @app.post("/api/lock/unlock")
     async def lock_unlock(body: dict = Body(...), who=admin):
         """{"passphrase"} or {"recovery_key"}. Messages that arrived sealed are opened and kept with the data key."""
-        try:
-            out = await slow(lock.unlock, body.get("passphrase"), body.get("recovery_key"))
-        except HTTPException:
-            store.audit(who["name"], "lock: wrong passphrase or recovery key")
-            raise
+        out = await slow(lock.unlock, body.get("passphrase"), body.get("recovery_key"), who=who)
         store.audit(who["name"], "lock: unlocked" + (" with the recovery key" if body.get("recovery_key") else ""))
         return out
 
     @app.post("/api/lock/lock")
     def lock_now(who=admin):
+        """Lock now: what is kept can be read again only after an unlock."""
         if not lock.on:
             raise HTTPException(400, "The lock is off.")
         store.audit(who["name"], "lock: locked")
@@ -59,14 +62,14 @@ def attach(app, store, lock, viewer, admin):
     @app.post("/api/lock/passphrase")
     async def lock_passphrase(body: dict = Body(...), who=admin):
         """{"new", and "passphrase" (the current one) or "recovery_key"}."""
-        out = await slow(lock.change_passphrase, body.get("new") or "", body.get("passphrase"), body.get("recovery_key"))
+        out = await slow(lock.change_passphrase, body.get("new") or "", body.get("passphrase"), body.get("recovery_key"), who=who)
         store.audit(who["name"], "lock: passphrase changed")
         return out
 
     @app.post("/api/lock/recovery")
     async def lock_recovery(body: dict = Body(...), who=admin):
         """{"passphrase"}: a new recovery key; the old one stops working. Shown once."""
-        key = await slow(lock.new_recovery, body.get("passphrase"))
+        key = await slow(lock.new_recovery, body.get("passphrase"), who=who)
         store.audit(who["name"], "lock: new recovery key made")
         return dict(lock.state(), recovery_key=key)
 
@@ -87,7 +90,7 @@ def attach(app, store, lock, viewer, admin):
 
     @app.post("/api/lock/off")
     async def lock_off(body: dict = Body(...), who=admin):
-        """{"passphrase"} or {"recovery_key"}: switch the lock off; everything is written back as plain text."""
-        out = await slow(lock.off, body.get("passphrase"), body.get("recovery_key"))
-        store.audit(who["name"], "lock: switched off")
+        """{"passphrase"} or {"recovery_key"}: disable the lock; everything is written back as plain text."""
+        out = await slow(lock.off, body.get("passphrase"), body.get("recovery_key"), who=who)
+        store.audit(who["name"], "lock: disabled")
         return out

@@ -78,7 +78,7 @@
   <div class="row" style="margin-bottom:0.4em"><h3 class="grow" style="margin:0">Network check</h3><button onclick={check} disabled={checking}>{checking ? 'Checking…' : 'Check now'}</button></div>
   <p class="small soft">Whether each radio with a network address and each service above answers, and from which of this server's addresses. Useful after a change to the network MeshFu runs on.</p>
   {#if net}
-    {#if net.default}<p class="small">{`The way out is ${net.default.iface}, through ${net.default.gateway || 'no gateway'}.`}</p>{/if}
+    {#if net.default}<p class="small">{net.default.gateway ? `Default route: ${net.default.iface}, through gateway ${net.default.gateway}.` : `Default route: ${net.default.iface}, no gateway.`}</p>{/if}
     {#if net.container}<p class="small soft">{net.networks > 1 ? `MeshFu runs in a container on ${net.networks} networks.` : 'MeshFu runs in a container.'}</p>{/if}
     {#if net.hint}<div class="hint small"><p>{net.hint}</p><p><a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/CONTAINER.md#reaching-other-services" target="_blank" rel="noopener noreferrer">Container guide: reaching other services</a></p></div>{/if}
     {#if net.addresses.length}

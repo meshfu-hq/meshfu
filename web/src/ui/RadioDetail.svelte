@@ -129,7 +129,7 @@
   }
   async function removeChannel(c: any) {
     const shift = radio?.about?.slots_shift
-    if (!confirm(`Remove “${c.name || c.title || 'channel ' + c.index}” from the radio?` + (shift ? ' Its stored messages are deleted, and the channels in higher slots move down by one.' : ' Its stored messages are kept.'))) return
+    if (!confirm(`Remove “${c.name || c.title || 'channel ' + c.index}” from the radio?` + (shift ? ' Its stored messages are deleted, and the channels in higher slots move down by one.' : ' Its stored messages are retained.'))) return
     const out = await attempt(() => api(`/api/radios/${rid}/channels/${c.index}`, 'DELETE'))
     if (out) chans = out
   }
@@ -150,7 +150,9 @@
   let restoreFile = $state(''), restoreParts = $state<Record<string, boolean>>({})
   async function restore() {
     const parts = Object.keys(restoreParts).filter((k) => restoreParts[k])
-    if (!confirm(`Restore ${parts.join(', ')} from ${restoreFile} to the radio? This replaces what is currently on the radio.`)) return
+    // name the parts as their check boxes do, not by their internal ids
+    const titles = parts.map((id) => (radio?.about?.backup_parts || []).find((p: any) => p[0] === id)?.[1] || id)
+    if (!confirm(`Restore ${titles.join(', ')} from ${restoreFile} to the radio? This replaces what is currently on the radio.`)) return
     busy = true
     const out = await attempt(() => api(`/api/radios/${rid}/restore`, 'POST', { file: restoreFile, parts }))
     busy = false
@@ -246,7 +248,7 @@
         {/if}
         {#if radio?.protocol === 'meshtastic'}
           <label for="cp">Position precision shared by this radio on this channel</label>
-          <select id="cp" bind:value={edit.precision}><option value={null}>{edit.used ? 'Leave unchanged' : 'About 6 km (default)'}</option>{#each PREC as [v, w]}<option value={v}>{w}</option>{/each}</select>
+          <select id="cp" bind:value={edit.precision}><option value={null}>{edit.used ? 'Leave unchanged' : 'Not shared (default)'}</option>{#each PREC as [v, w]}<option value={v}>{w}</option>{/each}</select>
         {/if}
         <p class="row"><button class="primary" disabled={busy}>Save to radio</button><button type="button" onclick={() => (edit = null)}>Cancel</button></p>
       </form>
@@ -362,7 +364,7 @@
               <thead><tr><SortTh s={sidSort} key="t" /><SortTh s={sidSort} key="kind" /><SortTh s={sidSort} key="to" /><SortTh s={sidSort} key="text" /></tr></thead>
               <tbody>{#each sidSort.sort(sidLog) as r (r.id)}<tr><td>{clock(r.t)}</td><td>{sidWhat(r.kind)}</td><td>{r.peer || (r.channel ?? '')}</td><td class="wrap">{r.text || ''}</td></tr>{/each}</tbody>
             </table>
-          {:else}<p class="soft small">{t('Nothing sent since identification was switched on.')}</p>{/if}
+          {:else}<p class="soft small">{t('Nothing sent since identification was enabled.')}</p>{/if}
         </div>
       {/if}
     {/if}

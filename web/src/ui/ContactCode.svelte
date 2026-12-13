@@ -114,7 +114,7 @@
       {#if !seen.radios.length}<p class="small bad">No radio here can take this contact.</p>
       {:else if !usable.length}<p class="small bad">This is this radio's own code. It is for other people to read.</p>
       {:else}
-        {#if usable.length > 1}<div class="small soft">Put the key into</div>{/if}
+        {#if usable.length > 1}<div class="small soft">Add the key to</div>{/if}
         {#each usable as r (r.id)}
           <div class="small radio">
             {#if usable.length > 1}<label class="tick"><input type="checkbox" bind:checked={pick[r.id]} /> <span translate="no">{r.label}</span></label>{/if}

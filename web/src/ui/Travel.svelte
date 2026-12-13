@@ -31,7 +31,7 @@
       <h2 class="grow" style="margin:0">Packet travel</h2>
       <button onclick={onclose} aria-label="Close">×</button>
     </div>
-    {#if failed}<p class="soft">That message is no longer kept.</p>
+    {#if failed}<p class="soft">That message is no longer stored.</p>
     {:else if !tr}<p class="soft">Loading…</p>
     {:else}
       {@const m = tr.message}
@@ -42,7 +42,7 @@
           <tr><th>{m.direction === 'tx' ? 'Sent' : 'Sent by'}</th><td>
             {#if m.direction === 'tx'}<span>You</span>{:else if tr.sender?.node_id}<NodeLink radio={m.radio_id} node={tr.sender.node_id} name={tr.sender.name || ''} />{:else}<span translate="no">{tr.sender?.name || 'Unknown'}</span>{/if}{' · ' + clock(m.t)}</td></tr>
           <tr><th>From</th><td>{#if tr.sender?.position}<span translate="no">{where(tr.sender.position)}</span>
-            {#if tr.sender.position.pin}<div class="soft small">A pinned place</div>{:else if tr.sender.position.server}<div class="soft small">This server's position</div>{:else if tr.sender.position.t}<div class="soft small">{`Position given ${clock(tr.sender.position.t)}`}</div>{/if}
+            {#if tr.sender.position.pin}<div class="soft small">A pinned place</div>{:else if tr.sender.position.server}<div class="soft small">This server's position</div>{:else if tr.sender.position.t}<div class="soft small">{`Position shared ${clock(tr.sender.position.t)}`}</div>{/if}
             {:else}<span class="soft">Location not known</span>{/if}</td></tr>
         </tbody>
       </table>
@@ -66,7 +66,7 @@
               {#if hopsText(h)}<tr><th>Hops</th><td>{hopsText(h)}</td></tr>{/if}
               {#if signal(h)}<tr><th>Signal</th><td translate="no">{signal(h)}</td></tr>{/if}
               {#if h.km != null}<tr><th>Distance</th><td>{`${km(h.km)} from the sender`}</td></tr>{/if}
-              {#if h.delay != null}<tr><th>Time on the way</th><td>{`${h.delay} seconds`}</td></tr>{/if}
+              {#if h.delay != null}<tr><th>Travel time</th><td>{`${h.delay} seconds`}</td></tr>{/if}
               {#if h.busy?.utilization != null}<tr><th>Channel use</th><td translate="no">{h.busy.utilization}%</td></tr>{/if}
               {#if h.busy?.air_tx != null}<tr><th>Your radio's airtime</th><td>{`${h.busy.air_tx}% of the last hour`}</td></tr>{/if}
               {#if h.rate}<tr><th>Link speed</th><td translate="no">{h.rate} bit/s</td></tr>{/if}

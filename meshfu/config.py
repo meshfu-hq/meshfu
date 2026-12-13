@@ -12,8 +12,6 @@ MULTIMESH_TILES_ATTRIBUTION   credit line shown on the map
 MULTIMESH_STICKS    settings file for USB transceivers (see services/sticks.py)   (default <data folder>/sticks.json, if there)
 MULTIMESH_ROUTER    address of a BRouter routing server (for example http://127.0.0.1:17777), for planning routes
 MULTIMESH_PRINTER   address of the map print worker (for example http://127.0.0.1:8100), for maps on paper
-MESHFU_LOCAL_HOST   in a container without the host's network: the name the machine itself is reached by (install.sh sets it)
-MESHFU_DATA_HOST    in a container: where the data folder is on the machine itself (compose.yaml sets it)
 MESHFU_PLANNER_SITE, MESHFU_PLANNER_PROFILES   folders of a BRouter-Web build and of the routing profiles (see services/planner.py)
 MESHFU_PLUGINS      folders of plugins that come with this install (Lite's, the Super pack), separated by ":"
                     (default /app/plugins in the container); plugins added on this server go to <data folder>/plugins
@@ -38,8 +36,6 @@ class Config:
     tiles_attribution: str = ""
     router: str = ""
     printer: str = ""
-    data_host: str = ""         # in a container: the path of the data folder on the machine itself, so that servers MeshFu installs keep their data inside it
-    local_host: str = "127.0.0.1"   # where MeshFu reaches what is published on the machine itself; differs only in a container without the host's network
     planner_site: str = ""      # a build of BRouter-Web to serve at /planner/ (default <data folder>/planner/site)
     planner_profiles: str = ""  # the routing profiles (default <data folder>/planner/profiles2)
     sticks: str = ""
@@ -80,5 +76,5 @@ def from_env(env=None):
         static=get("STATIC"),
         tiles=get("TILES"), tiles_attribution=get("TILES_ATTRIBUTION"),
         router=get("ROUTER").rstrip("/"), printer=get("PRINTER").rstrip("/"), sticks=get("STICKS"),
-        planner_site=get("PLANNER_SITE"), planner_profiles=get("PLANNER_PROFILES"), data_host=get("DATA_HOST"), local_host=get("LOCAL_HOST") or "127.0.0.1",
+        planner_site=get("PLANNER_SITE"), planner_profiles=get("PLANNER_PROFILES"),
         plugins=get("PLUGINS") or ("/app/plugins" if os.path.isdir("/app/plugins") else ""))

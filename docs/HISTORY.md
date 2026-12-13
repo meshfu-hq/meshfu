@@ -68,7 +68,20 @@ Settings → History → Export, for everything kept or a stretch of dates or on
 
 Exported files are not protected; keep them somewhere safe.
 
+## Import
+
+Settings → History → Import (administrators) restores a channel's or a contact's history from a file made with
+**History as JSON**. The file's conversations are listed with how many messages each holds and how many are here
+already; tick the ones to bring back. A conversation goes into the radio it came from, or, when that radio is no
+longer here, into another radio of the same network that you choose. Messages keep their own times and delivery
+marks and count as read. Those already here (the same radio, time, direction and sender) are left as they are, so a
+file can be read twice. A conversation whose level here keeps no messages beyond the window is marked: raise its
+level first, or the restored messages are removed again. The contact dates in the file are not restored.
+
 ## API
+
+- `POST /api/history/import/preview` (the file as the request body): what restoring would do; nothing is changed.
+- `POST /api/history/import?picks=KEY:RADIO,KEY:RADIO` (the file as the request body): restore the chosen conversations.
 
 | Route | Who | What |
 |---|---|---|

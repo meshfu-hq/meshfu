@@ -97,8 +97,13 @@ def verify_folder(root, keys=None, approvals=None):
     trust, signed_by = "unchecked", None
     spath = os.path.join(root, SIGFILE)
     if os.path.isfile(spath):
-        with open(spath) as fh:
-            doc = json.load(fh)
+        try:
+            with open(spath) as fh:
+                doc = json.load(fh)
+        except (OSError, ValueError):
+            raise PackageError("The plugin's signature list (%s) cannot be read." % SIGFILE)
+        if not isinstance(doc, dict) or not isinstance(doc.get("signatures", []), list) or any(not isinstance(x, dict) for x in doc.get("signatures", [])):
+            raise PackageError("The plugin's signature list (%s) is not in the expected form." % SIGFILE)
         if doc.get("files") != files:
             raise PackageError("The plugin's files do not match its signature list: something was changed after it was signed.")
         for s in doc.get("signatures", []):
@@ -128,9 +133,9 @@ def pack(root, out_path):
     return out_path
 
 
-def unpack(data, dest_parent, keys=None, approvals=None):
+def unpack(data, dest_parent, keys=None, approvals=None, official_only=False):
     """Unpack .mfp bytes into dest_parent/<id>/<version>/ after checking them. Returns verify_folder's answer plus
-    the folder."""
+    the folder. official_only: a file not signed by the project is refused before anything installed is replaced."""
     try:
         z = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
@@ -161,6 +166,9 @@ def unpack(data, dest_parent, keys=None, approvals=None):
     except PackageError:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
+    if official_only and info["trust"] != "official":
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise PackageError("It is not signed by the MeshFu project.")
     shutil.rmtree(dest, ignore_errors=True)
     os.replace(tmp, dest)
     info["folder"] = dest

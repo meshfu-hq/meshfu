@@ -19,10 +19,12 @@
   })
   onDestroy(() => untap?.())
 
-  async function put(body: any) { const out = await attempt(() => api('/api/gateway', 'PUT', body)); if (out) g = out }
-  async function allow(p: any, change: any) {
+  // a refused change puts the box back as it was, so it never shows a setting that was not saved
+  const undo = (box?: HTMLInputElement) => { if (box?.type === 'checkbox') box.checked = !box.checked }
+  async function put(body: any, box?: HTMLInputElement) { const out = await attempt(() => api('/api/gateway', 'PUT', body)); if (out) g = out; else undo(box) }
+  async function allow(p: any, change: any, box?: HTMLInputElement) {
     const out: any = await attempt(() => api(`/api/people/${p.id}/gateway`, 'PUT', { ...p.gateway, ...change }))
-    if (out) { p.gateway = out.gateway; say(`Saved for ${p.name}.`) }
+    if (out) { p.gateway = out.gateway; say(`Saved for ${p.name}.`) } else undo(box)
   }
   // private channels on the radios here, for what allowed contacts send when no exchange is open
   const privateChannels = $derived(app.radios.flatMap((r) => (r.channels || []).filter((c: any) => c.private).map((c: any) => ({ radio: r.id, channel: c.index, title: `${radioLabel(r.id)}: ${channelTitle(r.id, c.index)}` }))))
@@ -59,12 +61,12 @@
     {#if !g.ways.sms && !g.ways.email}
       <p class="small soft">There is no SMS radio or email radio here yet. Add one under Radios: SMS needs a cellular modem (the SMS plugin), email an ordinary mailbox (the Email plugin).</p>
     {/if}
-    <label class="row"><input type="checkbox" checked={g.settings.on} disabled={!admin} onchange={(e) => put({ on: e.currentTarget.checked })} /> <span>Use the gateway</span></label>
-    <label class="row"><input type="checkbox" checked={g.settings.confirm} disabled={!admin} onchange={(e) => put({ confirm: e.currentTarget.checked })} /> <span>Tell the sender on the mesh when a message went out</span></label>
+    <label class="row"><input type="checkbox" checked={g.settings.on} disabled={!admin} onchange={(e) => put({ on: e.currentTarget.checked }, e.currentTarget)} /> <span>Enable the gateway</span></label>
+    <label class="row"><input type="checkbox" checked={g.settings.confirm} disabled={!admin} onchange={(e) => put({ confirm: e.currentTarget.checked }, e.currentTarget)} /> <span>Tell the sender on the mesh when a message went out</span></label>
     <label class="field"><span>When an allowed contact writes first</span>
       <select value={inboxKey} disabled={!admin} onchange={(e) => pickInbox(e.currentTarget.value)}>
         <option value="">Keep it in their SMS or email conversation</option>
-        {#each privateChannels as c}<option value={`${c.radio}|${c.channel}`}>{`Pass it on to ${c.title}`}</option>{/each}
+        {#each privateChannels as c}<option value={`${c.radio}|${c.channel}`}>{`Forward to ${c.title}`}</option>{/each}
       </select></label>
     <p class="small soft">Only private channels are offered. Answers to a message sent through the gateway go back to the node that sent it, for a day.</p>
     <details class="small"><summary>How to use it from a radio</summary>
@@ -83,10 +85,10 @@
         <tbody>
           {#each people.sort(g.people) as p (p.id)}
             <tr>
-              <td><span translate="no">{p.name}</span>{#if !p.phones && !p.emails}<div class="small soft">No phone or email kept</div>{/if}</td>
-              <td><label><input type="checkbox" checked={p.gateway.sms} disabled={!admin || !p.phones} onchange={(e) => allow(p, { sms: e.currentTarget.checked })} /> <span class="lbl">By SMS</span></label></td>
-              <td><label><input type="checkbox" checked={p.gateway.email} disabled={!admin || !p.emails} onchange={(e) => allow(p, { email: e.currentTarget.checked })} /> <span class="lbl">By email</span></label></td>
-              <td><label><input type="checkbox" checked={p.gateway.send} disabled={!admin} onchange={(e) => allow(p, { send: e.currentTarget.checked })} /> <span class="lbl">May send from the mesh</span></label></td>
+              <td><span translate="no">{p.name}</span>{#if !p.phones && !p.emails}<div class="small soft">No phone or email stored</div>{/if}</td>
+              <td><label><input type="checkbox" checked={p.gateway.sms} disabled={!admin || !p.phones} onchange={(e) => allow(p, { sms: e.currentTarget.checked }, e.currentTarget)} /> <span class="lbl">By SMS</span></label></td>
+              <td><label><input type="checkbox" checked={p.gateway.email} disabled={!admin || !p.emails} onchange={(e) => allow(p, { email: e.currentTarget.checked }, e.currentTarget)} /> <span class="lbl">By email</span></label></td>
+              <td><label><input type="checkbox" checked={p.gateway.send} disabled={!admin} onchange={(e) => allow(p, { send: e.currentTarget.checked }, e.currentTarget)} /> <span class="lbl">May send from the mesh</span></label></td>
               <td><label><span class="lbl">Onto the mesh an hour</span> <input type="number" min="1" max="60" value={p.gateway.limit} disabled={!admin} style="width:4.5em"
                 onchange={(e) => allow(p, { limit: Number(e.currentTarget.value) })} aria-label={`Messages an hour onto the mesh from ${p.name}`} /></label></td>
             </tr>
@@ -113,7 +115,7 @@
 {/if}
 
 <style>
-  .warn { border-left: 3px solid var(--warn, #c80); padding-left: 0.6em; }
+  .warn { border-left: 3px solid var(--accent); padding-left: 0.6em; }
   .field { display: flex; flex-direction: column; gap: 0.2em; margin: 0.6em 0 0.2em; }
   .field select { max-width: 100%; }
   .scroll { overflow-x: auto; }

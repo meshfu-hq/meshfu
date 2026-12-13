@@ -32,7 +32,8 @@
   async function add(e: Event) {
     e.preventDefault()
     const end = (k: string, send = true) => { const c = pick(k)!; return { radio: c.radio, channel: c.channel, send } }
-    if (await attempt(() => api('/api/voice-bridges', 'POST', { a: end(a), b: end(b, !oneWay), max_s: maxS, per_minute_s: perMin, speak: speak && anyAnalog }))) { a = ''; b = ''; speak = false }
+    // an end's `send` says MeshFu may transmit into it: one way, first to second, means nothing is sent into the first
+    if (await attempt(() => api('/api/voice-bridges', 'POST', { a: end(a, !oneWay), b: end(b), max_s: maxS, per_minute_s: perMin, speak: speak && anyAnalog }))) { a = ''; b = ''; speak = false }
   }
   const patch = (id: number, body: object) => attempt(() => api('/api/voice-bridges/' + id, 'PATCH', body))
   const endName = (e: any) => radioLabel(e.radio) + ' ' + (e.name || '')
@@ -41,7 +42,7 @@
     a: { label: 'First end', get: (br) => endName(br.ends[0]) },
     b: { label: 'Second end', get: (br) => endName(br.ends[1]) },
     both: { label: 'Both ways', get: (br) => !!(br.ends[0].send && br.ends[1].send), kind: 'flag' },
-    enabled: { label: 'On', get: (br) => !!br.enabled, kind: 'flag' },
+    enabled: { label: 'Enabled', get: (br) => !!br.enabled, kind: 'flag' },
     talking: { label: 'Talking now', get: (br) => !!br.talking, kind: 'flag' },
     problem: { label: 'Problems', get: (br) => br.ends.some((e: any) => e.problem), kind: 'flag' },
     carried: { label: 'Transmissions carried', get: (br) => br.carried, kind: 'number' },
@@ -60,13 +61,13 @@
         {#each br.ends as e, i}{#if i}<span class="dir">{br.ends[0].send && br.ends[1].send ? '⇄' : br.ends[1].send ? '→' : '←'}</span>{/if}<span class="end"><span class="chip" style="background:{radioColor(e.radio)}">{radioLabel(e.radio)}</span> <span title={KIND[e.kind]}>{ICON[e.kind]}</span> {e.name}</span>{/each}
       </strong>
       {#if admin}
-        <button onclick={() => patch(br.id, { enabled: !br.enabled })}>{br.enabled ? 'Switch off' : 'Switch on'}</button>
+        <button onclick={() => patch(br.id, { enabled: !br.enabled })}>{br.enabled ? 'Disable' : 'Enable'}</button>
         <button class="danger" onclick={() => confirm('Remove this voice bridge?') && attempt(() => api('/api/voice-bridges/' + br.id, 'DELETE'))}>Remove</button>
       {/if}
     </div>
     {#each br.ends as e}{#if e.problem}<div class="bad small">{radioLabel(e.radio)}: {e.problem}</div>{/if}{/each}
     {#if br.talking}<div class="small"><span>🔴 Carrying voice now</span></div>{/if}
-    <div class="small soft">{br.enabled ? 'On' : 'Off'} · <span>{`at most ${br.max_s} s a transmission, ${br.per_minute_s} s a minute each way`}</span> · <span>{`carried ${br.carried} (${br.seconds} s), dropped ${br.dropped}`}</span>{br.note ? ' · ' + br.note : ''}</div>
+    <div class="small soft">{br.enabled ? 'Enabled' : 'Disabled'} · <span>{`at most ${br.max_s} s a transmission, ${br.per_minute_s} s a minute each way`}</span> · <span>{`carried ${br.carried} (${br.seconds} s), dropped ${br.dropped}`}</span>{br.note ? ' · ' + br.note : ''}</div>
     {#if admin && br.ends.some((e: any) => e.kind === 'analog')}
       <label class="row small" style="margin:0.3em 0 0;color:var(--ink)"><input type="checkbox" checked={br.speak} onchange={(e) => patch(br.id, { speak: e.currentTarget.checked })} style="width:auto" /> Speak text messages on the analog radio</label>
     {/if}
@@ -88,8 +89,8 @@
         <label class="row" style="margin:0"><input type="checkbox" bind:checked={oneWay} style="width:auto" /> One way only (first to second)</label>
         {#if anyAnalog}<label class="row" style="margin:0"><input type="checkbox" bind:checked={speak} style="width:auto" /> Speak text messages on the analog radio</label>{/if}
       </div>
-      {#if anyAnalog}<p class="small soft">An analog radio transmits under your license: it needs station identification switched on, with your call sign, and its own settings must say it is yours to use. MeshFu sends the identification itself, in Morse code or spoken.</p>{/if}
-      <p class="small soft">A new voice bridge starts switched off.</p>
+      {#if anyAnalog}<p class="small soft">An analog radio transmits under your license: it needs station identification enabled, with your call sign, and its own settings must say it is yours to use. MeshFu sends the identification itself, in Morse code or spoken.</p>{/if}
+      <p class="small soft">A new voice bridge starts disabled.</p>
       <div class="row"><span class="grow"></span><button class="primary">Add</button></div>
     {/if}
   </form>

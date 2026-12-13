@@ -21,7 +21,7 @@ def attach(app, voice_bridges, viewer, admin, audit):
     @app.post("/api/voice-bridges")
     async def voice_bridge_add(body: dict = Body(...), who=admin):
         """Join two ends: {a: {radio, channel, send}, b: {...}, name, max_s, per_minute_s, speak}. A new bridge starts
-        switched off."""
+        disabled."""
         b = await run(lambda: voice_bridges.add(body.get("a"), body.get("b"), body.get("name") or "", body.get("max_s", 30),
                                                 body.get("per_minute_s", 40), bool(body.get("speak"))))
         audit(who["name"], "voice bridge added", "%s <-> %s" % (b["ends"][0]["radio"], b["ends"][1]["radio"]))
@@ -29,7 +29,7 @@ def attach(app, voice_bridges, viewer, admin, audit):
 
     @app.patch("/api/voice-bridges/{bridge_id}")
     async def voice_bridge_edit(bridge_id: int, body: dict = Body(...), who=admin):
-        """Switch on or off, rename, change the limits, which ways it carries, and whether messages are spoken."""
+        """Enable or disable it, rename it, change the limits, which ways it carries, and whether messages are spoken."""
         b = await run(lambda: voice_bridges.update(bridge_id, body))
         if "enabled" in body:
             audit(who["name"], "voice bridge switched %s" % ("on" if body["enabled"] else "off"), str(bridge_id))
@@ -37,6 +37,7 @@ def attach(app, voice_bridges, viewer, admin, audit):
 
     @app.delete("/api/voice-bridges/{bridge_id}")
     async def voice_bridge_remove(bridge_id: int, who=admin):
+        """Remove a voice bridge."""
         await voice_bridges.remove(bridge_id)
         audit(who["name"], "voice bridge removed", str(bridge_id))
         return {"ok": True}

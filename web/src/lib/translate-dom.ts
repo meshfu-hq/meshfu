@@ -2,9 +2,10 @@
 //
 // The page is written in US English. This watches what is on screen (text, and the placeholder, title, label and
 // alt of things) and swaps each English sentence for the one in the chosen language file. A sentence with values
-// in it ("{0} of {1} tiles stored") is recognized with the values taken out and put back. What has no entry in
-// the file stays English. Anything inside an element marked translate="no" (what people wrote: messages, names)
-// is left alone.
+// in it ("{0} of {1} tiles stored") is recognized with the values taken out and put back as they were (only a value
+// the program wrote itself, a whole sentence such as a reason from the server or a number with its words, is
+// translated too). What has no entry in the file stays English. Anything inside an element marked translate="no"
+// (what people wrote: messages, names) is left alone.
 //
 // This one function is everything, with nothing from outside it, because plugin frames are given a copy of it as text.
 export function translator(doc: Document, words: Record<string, string>) {
@@ -33,6 +34,9 @@ export function translator(doc: Document, words: Record<string, string>) {
     patterns.sort((a, b) => b.n - a.n)                      // the sentence with the most fixed words is tried first
   }
 
+  // a value the program wrote itself: a whole sentence (capital first, three words or more, closing stop), as the
+  // server's reasons are, or a number with its words ("12 minutes", "3 h ago"); a name has neither
+  const fromUs = (v: string) => { const s = v.trim(); return /\d/.test(s) || (/^["'(«]?[A-Z]/.test(s) && /[.!?…]["')»]?$/.test(s) && s.split(/\s+/).length >= 3) }
   function say(text: string, depth = 0): string {
     if (!exact.size && !patterns.length) return text
     const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(text)!
@@ -44,7 +48,9 @@ export function translator(doc: Document, words: Record<string, string>) {
       if (out === undefined && depth < 3) {
         for (const p of patterns) {
           const hit = p.re.exec(core)
-          if (hit) { out = p.to.replace(/\u0001(\d+)\u0002/g, (_all, i) => say(hit[Number(i) + 1] || '', depth + 1)); if (out === core) out = undefined; else break }
+          // a value is put back as written (a node called "Home" stays "Home"), unless the program wrote it (above):
+          // "Could not save: {0}" with the server's reason, "About {0} at a slow walk" with "12 minutes"
+          if (hit) { out = p.to.replace(/\u0001(\d+)\u0002/g, (_all, i) => { const v = hit[Number(i) + 1] || ''; return fromUs(v) ? say(v, depth + 1) : v }); if (out === core) out = undefined; else break }
         }
       }
       if (out === undefined && depth < 3) {                 // a list of things, each of which may have an entry: "read messages; send messages"
@@ -52,10 +58,11 @@ export function translator(doc: Document, words: Record<string, string>) {
           const parts = core.split(sep)
           if (parts.length < 2 || parts.length > 40) continue
           const said = parts.map((part) => say(part, depth + 1))
-          // only when no piece is left in English words (a name or a number may stay): a sentence half in one
-          // language and half in another reads worse than one left whole in English
-          const english = (part: string, i: number) => part === parts[i] && /\b[a-z]{3,}\b[^]*\b[a-z]{3,}\b/.test(part)
-          if (said.some((part, i) => part !== parts[i]) && !said.some(english)) { out = said.join(sep); break }
+          // only when no piece is left in English (a number may stay): a sentence half in one language and half in
+          // another reads worse than one left whole in English. Every piece with letters must
+          // have an entry: a list of names ("Home, Base") is left alone even when one name is also a word of ours
+          const kept = (part: string, i: number) => part === parts[i] && /[A-Za-zÀ-ɏ]/.test(part)
+          if (said.some((part, i) => part !== parts[i]) && !said.some(kept)) { out = said.join(sep); break }
         }
       }
       out = out === undefined ? core : out

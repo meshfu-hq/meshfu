@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Offline maps in one press (services/offline_maps.py): an area's whole base map downloaded once and kept on this
-  // server. The size is shown before anything is fetched; downloads go on where they stopped; nothing while dark.
+  // Offline maps in one press (services/offline_maps.py): an area's whole base map fetched once and kept on this
+  // server. The size is shown before anything is fetched; fetching goes on where it stopped; nothing while dark.
   import { onMount, onDestroy } from 'svelte'
   import { app, attempt, say } from '../lib/state.svelte'
   import { prefs } from '../lib/prefs.svelte'
@@ -14,8 +14,8 @@
   const allowed = $derived(layers.filter((l: any) => l.role === 'base' && l.online && l.ahead && l.enabled))
   const shown = $derived(allowed.find((l: any) => l.id === prefs.baseLayer) || allowed[0])
   const size = (n: number) => (n < 1048576 ? Math.round(n / 1024) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB')
-  const STATE: Record<string, string> = { waiting: 'Waiting', working: 'Downloading', stopping: 'Stopping', stopped: 'Stopped', done: 'Kept offline' }
-  const stateText = (r: any) => (r.note === 'dark' && r.state === 'waiting' ? 'Waiting: MeshFu is dark' : STATE[r.state] || r.state)
+  const STATE: Record<string, string> = { waiting: 'Waiting', working: 'Fetching', stopping: 'Stopping', stopped: 'Stopped', done: 'Saved offline' }
+  const stateText = (r: any) => (r.note === 'dark' && r.state === 'waiting' ? 'Waiting: MeshFu is dark' : r.state === 'stopped' && r.note && r.note !== 'dark' ? r.note : STATE[r.state] || r.state)   // a stopped region's note is the server's whole sentence (disk full, layer removed, tiles failing)
   const sort = sorter<any>('offline-maps', {
     name: { label: 'Name', get: (r) => r.name },
     map: { label: 'Map', get: (r) => r.layer_name },
@@ -44,26 +44,27 @@
   async function start() {
     if (!est || !chosen?.allowed) return
     const r = await attempt(() => api('/api/offline-maps', 'POST', { name: name || 'Offline map', layer: est.layer, bounds: est.bounds, maxzoom: pick }))
-    if (r) { say('Downloading in the background. It goes on where it stopped if MeshFu restarts.'); est = null; name = ''; load() }
+    if (r) { say('Fetching in the background. It goes on where it stopped if MeshFu restarts.'); est = null; name = ''; load() }
   }
   const act = async (r: any, what: string) => { await attempt(() => api(`/api/offline-maps/${r.id}/${what}`, 'POST')); load() }
   async function forget(r: any) {
     if (!confirm(`Forget the offline map "${r.name}"?`)) return
-    const tiles = confirm('Also remove its stored tiles? Tiles another offline map needs are kept.')
+    // the map is forgotten either way; this second question is only about the tiles, so it says what each button does
+    const tiles = confirm('Remove its stored tiles too? OK removes them (tiles another offline map needs are kept); Cancel keeps them.')
     await attempt(() => api(`/api/offline-maps/${r.id}?tiles=${tiles}`, 'DELETE')); load()
   }
 </script>
 
 <div class="card">
   <div class="row" style="margin-bottom:0.4em"><h3 class="grow" style="margin:0">Offline maps</h3>{#if regions.length > 1}<SortPick s={sort} />{/if}</div>
-  <p class="small soft">An area's whole map, downloaded once and kept on this server, so the map works there with no internet. Only maps whose source allows it can be downloaded.</p>
+  <p class="small soft">An area's whole map, fetched once and kept on this server, so the map works there with no internet. Only maps whose source allows it can be fetched.</p>
   {#if admin}
     {#if !allowed.length}
-      <p class="small soft">No base map here allows downloading whole areas. Add one from the list below, such as USGS Topo.</p>
+      <p class="small soft">No base map here allows fetching whole areas. Add one from the list below, such as USGS Topo.</p>
     {:else if !est}
       <div class="row wrap">
         {#if allowed.length > 1}<select value={layer || shown?.id} onchange={(e) => (layer = e.currentTarget.value)} style="width:auto" aria-label="Map">{#each allowed as l (l.id)}<option value={l.id}>{l.name}</option>{/each}</select>{/if}
-        <button class="primary" onclick={() => measure()} disabled={busy}>Keep the area on the map offline…</button>
+        <button class="primary" onclick={() => measure()} disabled={busy}>Save this area for offline use…</button>
       </div>
       <p class="small soft">{app.mapView ? 'The area is what the main map shows now.' : 'Open the map and move to the area first.'}</p>
     {:else}
@@ -80,7 +81,7 @@
         {#if est.choices.some((c: any) => !c.allowed)}<p class="small soft">{`Choices over ${est.max_tiles.toLocaleString(prefs.lang || undefined)} tiles, or bigger than the free space, cannot be chosen. Zoom the map in to a smaller area for more detail.`}</p>{/if}
         <div class="row wrap">
           <input bind:value={name} placeholder="Name, such as Home or Camp" maxlength="60" style="flex:1;min-width:10em" />
-          <button class="primary" onclick={start} disabled={!chosen?.allowed}>Download</button>
+          <button class="primary" onclick={start} disabled={!chosen?.allowed}>Fetch</button>
           <button onclick={() => (est = null)}>Cancel</button>
         </div>
       </div>
@@ -114,7 +115,7 @@
   .est { padding: 0.5em; background: var(--bg); border-radius: 6px; display: flex; flex-direction: column; gap: 0.3em; }
   .choice { margin: 0; gap: 0.5em; flex-wrap: wrap; } .choice.no { opacity: 0.55; }
   .reg { border-top: 1px solid var(--line); padding: 0.5em 0; display: flex; flex-direction: column; gap: 0.25em; }
-  .chip.ok { background: var(--good, #2e7d32); color: #fff; }
+  .chip.ok { background: var(--ok); color: #fff; }
   .bar { height: 6px; border-radius: 3px; background: var(--soft); overflow: hidden; } .bar div { height: 100%; background: var(--accent); }
   .tools { gap: 0.4em; flex-wrap: wrap; } .tools button { padding: 0.2em 0.6em; }
 </style>

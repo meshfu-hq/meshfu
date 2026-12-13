@@ -6,12 +6,27 @@ import { join } from 'node:path'
 
 const out = new Set()
 const squash = (s) => s.replace(/\s+/g, ' ')
-const wordy = (s) => /[A-Za-z]{2}/.test(s.replace(/\{\d+\}/g, ''))
-// a value put in, or a number, counts as a word: "{0} hops" and "1 hop" are sentences too
-const sentence = (s) => { const w = s.replace(/\{\d+\}|\d+/g, 'X'); return wordy(s) && (/[A-Za-z] [A-Za-z(]/.test(w) || /^[A-Z][a-z]{2,}[a-z…:.!?]*$/.test(s.trim())) }
+const wordy = (s) => /[A-Za-z]{2}/.test(s.replace(/\{\w+\}/g, ''))
+// a value put in ({0} or a named one, {place}), or a number, counts as a word: "{0} hops", "From {place}" and "1 hop" are sentences too
+const sentence = (s) => { const w = s.replace(/\{\w+\}|\d+/g, 'X'); return wordy(s) && (/[A-Za-z] [A-Za-z(]/.test(w) || /^[A-Z][a-z]{2,}[a-z…:.!?]*$/.test(s.trim())) }
 // what a person reads even when short: a column's or a choice's label and title ({ label: 'SNR' }, { title: 'To' })
 const LABELS = new Set(['label', 'title', 'placeholder', 'why', 'about'])
 const add = (s) => { s = squash(s).trim(); if (s.length > 1 && s.length < 700 && wordy(s)) out.add(s) }
+// what the page itself hands to t() (i18n.svelte.ts) is meant to be translated whatever its shape: "just now", "never";
+// and a short word picked from a table and handed to t() (state.svelte.ts: say_(COMPASS[...]) for "N", "NW"...)
+const said = (s) => { s = squash(s).trim(); if (s && s.length < 700 && /[A-Za-z]/.test(s) && !s.includes('\\')) out.add(s) }
+const QUOTED = /'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g
+const unquote = (m) => { let i = 0; return (m[1] ?? m[2] ?? m[3]).replace(/\\(['"`])/g, '$1').replace(/\$\{[^}]*\}/g, () => '{' + i++ + '}') }
+function calls(text) {
+  // t('…') / say_('…'), and the ternary of two sentences: t(out ? 'a' : 'b'); a template's ${…} becomes {0}
+  const q = String.raw`(?:'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|\x60(?:[^\x60\\]|\\.)*\x60)`
+  const call = new RegExp(String.raw`(?<![\w.$])(?:t|say_)\(\s*(?:[\w.!?]+\s*\?\s*)?(${q})(?:\s*:\s*(${q}))?\s*[,)]`, 'g')
+  for (const m of text.matchAll(call)) for (const one of [m[1], m[2]]) if (one) for (const x of one.matchAll(QUOTED)) said(unquote(x))
+  for (const m of text.matchAll(/(?<![\w.$])(?:t|say_)\(\s*([A-Z_][A-Z0-9_]*)\[/g)) {
+    const table = new RegExp('const ' + m[1] + '\\s*(?::[^=]*)?=\\s*\\[([^\\]]*)\\]').exec(text)
+    if (table) for (const q of table[1].matchAll(QUOTED)) said(unquote(q))
+  }
+}
 
 function template(q) {            // `a ${x} b` -> "a {0} b"
   let s = ''
@@ -65,15 +80,15 @@ const skip = (name) => name === 'node_modules' || name === 'page' || name === 't
 function files(dir) { return readdirSync(dir, { withFileTypes: true }).flatMap((e) => (skip(e.name) ? [] : e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)])) }
 for (const f of roots.flatMap(files).filter((f) => /\.(svelte|ts)$/.test(f))) {
   const text = readFileSync(f, 'utf8')
+  calls(text)
   if (f.endsWith('.svelte')) {
     const ast = parse(text, { modern: true, filename: f })
     walk(ast.fragment)
     if (ast.instance) js(ast.instance.content)
     if (ast.module) js(ast.module.content)
   } else if (f.endsWith('.ts')) {
-    for (const m of text.matchAll(/'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g)) {
-      let s = (m[1] ?? m[2] ?? m[3]).replace(/\\(['"`])/g, '$1'), i = 0
-      s = s.replace(/\$\{[^}]*\}/g, () => '{' + i++ + '}')
+    for (const m of text.matchAll(QUOTED)) {
+      const s = unquote(m)
       if (sentence(s) && !/^[a-z]/.test(s) && !s.includes('\\')) add(s)
     }
   }

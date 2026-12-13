@@ -21,7 +21,7 @@
       </span>
     {/each}
     <span class="grow"></span>
-    <label class="auto"><input type="checkbox" checked={ptt.autoplay} onchange={(e) => setAutoplay(e.currentTarget.checked)} /> <span>Play voice as it arrives</span></label>
+    <label class="auto"><input type="checkbox" checked={ptt.autoplay} onchange={(e) => setAutoplay(e.currentTarget.checked)} /> <span>Auto-play incoming voice</span></label>
     {#if ptt.heard.length > 1}<button class="mini" onclick={() => (open = !open)}>{open ? 'Fewer' : 'More'}</button>{/if}
     <button class="mini" onclick={() => (ptt.heard = [])} title="Clear the list" aria-label="Clear the list">×</button>
   </div>

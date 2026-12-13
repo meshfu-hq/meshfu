@@ -13,7 +13,7 @@ through its socket (the Full setup only); SDR receivers through a decoder progra
 RTL-SDR it may open (Wireless sensors, Weather radio alerts), or one on the network.
 In a container each needs something given to it (docs/CONTAINER.md); the fixes say what.
 """
-import asyncio, grp, json, os, shutil, time
+import asyncio, grp, json, os, re, shutil, time
 
 from .location import in_container, not_allowed, own_network, parse_mmcli, the_computer
 
@@ -48,16 +48,16 @@ T = {
     "bt_denied_fix": "Allow MeshFu's user to use BlueZ (its D-Bus policy), or run MeshFu as root as compose.yaml does.",
     "bt_failed": "The Bluetooth service could not be asked: {0}.",
     "bt_none": "BlueZ runs, but the computer has no Bluetooth adapter it can use.",
-    "bt_on": "Switched on.",
-    "bt_off": "Switched off.",
-    "bt_off_fix": "Switch it on (bluetoothctl power on, or the computer's settings).",
+    "bt_on": "Enabled.",
+    "bt_off": "Disabled.",
+    "bt_off_fix": "Enable it (bluetoothctl power on, or the computer's settings).",
     "mm_missing": "ModemManager's tool (mmcli) is not installed where MeshFu runs.",
     "mm_down": "ModemManager is not running on the computer.",
     "mm_down_fix": "Start it on the computer (systemctl start ModemManager) if a cellular modem is to be used.",
     "mm_denied": "ModemManager refused MeshFu: it answers root and people logged in at the computer.",
     "mm_denied_fix": "Run MeshFu's container as root, as compose.yaml does, or allow MeshFu's user with a polkit rule (see the container guide).",
     "mm_denied_fix_host": "Allow the user MeshFu runs as with a polkit rule for ModemManager, or run MeshFu as root.",
-    "mm_failed": "ModemManager could not be asked: {0}.",
+    "mm_failed": "Could not reach ModemManager: {0}.",
     "mm_none": "ModemManager answers; no modem is plugged in.",
     "mm_modem": "State: {0}.",
     "mm_modem_fix": "State: {0}. Its position comes through: it has a satellite fix.",
@@ -65,7 +65,7 @@ T = {
     "mm_loc_denied": "ModemManager will not give MeshFu the modem's position: it answers root and people logged in at the computer.",
     "mm_loc_denied_fix": "Run MeshFu's container as root, as compose.yaml does, or read the modem's GPS through gpsd and use the GPS (gpsd) source.",
     "mm_loc_denied_fix_host": "Allow the user MeshFu runs as with a polkit rule for ModemManager, or read the modem's GPS through gpsd and use the GPS (gpsd) source.",
-    "gps_off": "Switched off under Settings, Location.",
+    "gps_off": "Disabled under Settings, Location.",
     "gps_ok": "gpsd {0} answers. It reads: {1}.",
     "gps_ok_none": "gpsd {0} answers, but reads no GPS device now.",
     "gps_ok_none_fix": "Check that the GPS is plugged in and that gpsd is told about it (its DEVICES setting).",
@@ -75,8 +75,8 @@ T = {
     "gps_silent_fix": "gpsd serves only the first two network addresses it is given. Put this address among the first two (see \"GPS and cellular modems\" in the container guide).",
     "gps_no": "Can't reach {0} ({1}).",
     "gps_no_fix_c": "MeshFu runs in a container with a network of its own, where 127.0.0.1 is the container itself. MeshFu also tried the computer's own address, where nothing answered on that port. Have gpsd on the computer also listen on the container network's address (see \"GPS and cellular modems\" in the container guide).",
-    "gps_no_fix": "Check that gpsd runs at that address, change the address, or switch the GPS (gpsd) source off, under Settings, Location.",
-    "nmea_ok": "The NMEA source is there.",
+    "gps_no_fix": "Check that gpsd runs at that address, change the address, or disable the GPS (gpsd) source, under Settings, Location.",
+    "nmea_ok": "The NMEA source is reachable.",
     "nmea_no": "{0} is not there.",
     "nmea_no_fix_c": "Pass the device into the container, or read it through gpsd on the computer (see the container guide).",
     "nmea_no_fix": "Check the device under Settings, Location.",
@@ -91,11 +91,11 @@ T = {
     "lp_stale": "The CUPS socket inside the container leads nowhere now: CUPS on the computer was restarted after MeshFu's container started.",
     "lp_stale_fix": "Restart MeshFu's container. To keep it from happening again, give the container the folder (/run/cups:/run/cups:ro) instead of the socket file (see the container guide).",
     "dk_missing": "Docker's tool is not installed where MeshFu runs.",
-    "dk_ok": "Docker {0} answers, for the TAK installer and the TAK, voice and video servers.",
+    "dk_ok": "Docker {0} answers, for the voice and video servers and TAK server management.",
     "dk_denied": "MeshFu may not use the Docker socket.",
     "dk_denied_fix": "Give MeshFu's user the socket's group, or use the Full setup (see the container guide).",
     "dk_denied_fix_host": "Add the user MeshFu runs as to the docker group, which is the same as full control of the computer.",
-    "dk_not_given": "Not given to MeshFu. Only the Full setup holds the Docker socket, for the TAK installer and the TAK, voice and video servers.",
+    "dk_not_given": "Not given to MeshFu. Only the Full setup holds the Docker socket, for the voice and video servers and TAK server management.",
     "dk_down": "Docker is not running on the computer.",
     "sdr_seen": "Seen on USB. MeshFu reads SDR receivers through a decoder program (for LoRa, aircraft or ships), not directly: add the decoder's output as a radio.",
     "sdr_open": "Seen on USB, and MeshFu can open it: a Wireless sensors or Weather radio alerts radio can run its decoder with it (one radio for each receiver).",
@@ -140,6 +140,11 @@ def host_dev(dev="/dev"):
     return any(os.path.exists(os.path.join(dev, n)) for n in ("bus", "input", "dri", "loop0", "nvme0", "sda", "mmcblk0"))
 
 
+def _names(conn, path):
+    """True when the connection names this whole path: /dev/ttyUSB1 is not named by serial:/dev/ttyUSB10."""
+    return bool(path) and re.search(re.escape(path) + r"(?![\w.-])", conn or "") is not None
+
+
 def serial_rows(radios, dev="/dev", container=False):
     by_id, names = os.path.join(dev, "serial", "by-id"), {}
     if os.path.isdir(by_id):
@@ -155,7 +160,7 @@ def serial_rows(radios, dev="/dev", container=False):
     out = []
     for p in ports:
         name = names.get(p) or os.path.basename(p)
-        users = [r for r in radios if p in (r.get("conn") or "") or (names.get(p) and names[p] in (r.get("conn") or ""))]
+        users = [r for r in radios if _names(r.get("conn"), p) or _names(r.get("conn"), names.get(p))]
         on = [r for r in users if r.get("state") == "connected"]
         allowed = os.access(p, os.R_OK | os.W_OK)
         g = _group(p)
@@ -370,7 +375,7 @@ async def printer_rows(container=False, runner=run, own_net=True, sock=CUPS_SOCK
     return [row("printer", "Printers", "info", say("lp_none"), say("lp_none_fix"))]
 
 
-# ---- Docker (the TAK installer and the TAK, voice and video servers)
+# ---- Docker (the voice and video servers, and management of a TAK server that runs in containers here)
 async def docker_rows(runner=run, container=False):
     if not shutil.which("docker"):
         return [row("docker", "Docker", "info", say("dk_missing"))]
@@ -453,8 +458,8 @@ def unless_used(rows, used):
 async def check(radios, location_conf):
     """Every row, gathered at once (each part has its own short time limit). Out of reach ("no") is kept for what is
     in use: Bluetooth by a Bluetooth radio, ModemManager by an SMS radio or the modem location source, GPS by its
-    location source; printers, which are used now and then, count as in use, and Docker, wanted only for the TAK
-    installer and the TAK, voice and video servers, does not."""
+    location source; printers, which are used now and then, count as in use, and Docker, wanted only for the voice
+    and video servers and TAK server management, does not."""
     c, own = in_container(), own_network()
     conns = [str(r.get("conn") or "").lower() for r in radios]
     modem_on = bool((location_conf.get("modem") or {}).get("on"))

@@ -3,12 +3,20 @@
 A driver that dies is started again after a growing pause. A driver that grows past its limits (threads, open
 files, memory) is killed and started again, and the reason is kept as the radio's error: one bad library cannot
 take the server or the other radios down."""
-import asyncio, base64, itertools, json, os, sys, time
+import asyncio, base64, itertools, json, logging, os, re, sys, time
 
 from .base import RadioError
 
 LIMITS = {"threads": 128, "files": 256, "rss_mb": 512}
+LINE_MAX = 1 << 20              # the longest line a driver may send; a longer one is dropped (and fails the request it answers)
+log = logging.getLogger("meshfu.drivers")
 BACKOFF = (2, 5, 15, 30, 60)
+
+
+def pause_for(fails):
+    """Seconds before the next start: short after a driver that ran a while (fails 0) or failed once, longer after each
+    quick failure in a row."""
+    return BACKOFF[max(0, min(fails, len(BACKOFF)) - 1)]
 
 
 def proc_use(pid):
@@ -88,7 +96,7 @@ class RadioProc:
                 break
             fails = 0 if time.time() - began > 120 else fails + 1
             self.restarts += 1
-            pause = BACKOFF[min(fails, len(BACKOFF)) - 1] * self.host.backoff_scale
+            pause = pause_for(fails) * self.host.backoff_scale
             self._set_status("error", "%s; trying again in %d s" % (why, pause) if pause >= 1 else why)
             await asyncio.sleep(pause)
 
@@ -104,7 +112,7 @@ class RadioProc:
         env = dict(os.environ, MESHFU_DRIVER=json.dumps(spec)) if spec else None
         self.proc = await asyncio.create_subprocess_exec(
             sys.executable, "-m", "meshfu.drivers.runner", self.protocol, env=env,
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=1 << 20)
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=LINE_MAX)
         reader = asyncio.create_task(self._read())
         watcher = asyncio.create_task(self._watch())
         why, self._said, self.about = "The driver stopped.", "", {}
@@ -131,9 +139,38 @@ class RadioProc:
             self._waiting.clear()
         return why
 
+    async def _line(self):
+        """The driver's next line; b"" at its end; None for a line over the limit, which is read past and dropped (one
+        too-large answer fails its own request, it does not end the driver)."""
+        out = self.proc.stdout
+        try:
+            return await out.readuntil(b"\n")
+        except asyncio.IncompleteReadError as e:      # the end, perhaps after a last line without its newline
+            return e.partial
+        except asyncio.LimitOverrunError as e:
+            head, need = b"", e.consumed
+        while True:                                   # take what is buffered up to the newline, keeping only the start
+            head = (head + await out.read(need))[:64]
+            try:
+                await out.readuntil(b"\n")
+                break
+            except asyncio.IncompleteReadError:
+                break
+            except asyncio.LimitOverrunError as e:
+                need = e.consumed
+        m = re.match(rb'\{"re":(\d+)', head)          # the runner writes "re" first, without spaces
+        log.warning("radio %s: a line from its driver over %d bytes was dropped", self.radio_id, LINE_MAX)
+        if m:
+            fut = self._waiting.pop(int(m.group(1)), None)
+            if fut and not fut.done():
+                fut.set_exception(RadioError("The answer from the radio was too large."))
+        return None
+
     async def _read(self):
         while True:
-            line = await self.proc.stdout.readline()
+            line = await self._line()
+            if line is None:
+                continue
             if not line:
                 return
             try:
@@ -195,8 +232,14 @@ class RadioProc:
         self.proc.stdin.write((json.dumps(dict(msg, id=mid)) + "\n").encode())
         return fut
 
+    # what a driver may be told while it is still starting ("connecting"): the server's position, which some sources
+    # wait for before they can begin at all (an online aircraft source asks for the area around it). Everything else
+    # needs a connected radio; a driver that cannot use the position yet says so itself.
+    WHILE_STARTING = ("set_position",)
+
     async def call(self, method, timeout=30, **args):
-        if not self.proc or self.proc.returncode is not None or self.status["state"] != "connected":
+        state = self.status["state"]
+        if not self.proc or self.proc.returncode is not None or not (state == "connected" or (state == "connecting" and method in self.WHILE_STARTING)):
             raise RadioError("The radio is not connected" + ((": " + self.status["error"]) if self.status["error"] else "."))
         try:
             return await asyncio.wait_for(self._request({"op": "call", "method": method, "args": args}), timeout)

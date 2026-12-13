@@ -1,6 +1,6 @@
 <script lang="ts">
   import { slots } from '../lib/pluginsdk.svelte'
-  import { app, attempt, nodeName, findNode, radioLabel, radioColor, ago, clock, openConv, say, tagsOf, STANDARD_TAGS, groups, batteryKnown, batteryLow, batteryText } from '../lib/state.svelte'
+  import { app, attempt, nodeName, findNode, radioLabel, radioColor, ago, clock, motionText, voyageText, openConv, say, tagsOf, STANDARD_TAGS, groups, batteryKnown, batteryLow, batteryText } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import IconPicker from './IconPicker.svelte'
   import RemoteAdmin from './RemoteAdmin.svelte'
@@ -27,6 +27,8 @@
       pin = n.pin_lat != null ? `${n.pin_lat}, ${n.pin_lon}` : ''
     }
   })
+  // tags compare without case, as on the map and in Node groups: 'vehicle' and 'Vehicle' are one tag
+  const hasTag = (list: string[], t: string) => list.some((x) => x.toLowerCase() === t.toLowerCase())
   const path = $derived(`/api/radios/${box.radio}/nodes/${encodeURIComponent(box.node)}`)
 
   // readings over the last week, one small chart per kind
@@ -95,7 +97,7 @@
   <div class="card box" role="dialog" aria-label="Node details">
     <div class="row">
       <span class="chip" style="background:{radioColor(box.radio)}">{radioLabel(box.radio)}</span>
-      <h2 class="grow ellipsis" style="margin:0">{nodeName(box.radio, box.node)}</h2>
+      <h2 class="grow ellipsis" style="margin:0" translate="no">{nodeName(box.radio, box.node)}</h2>
       <button onclick={() => (app.nodeBox = null)} aria-label="Close">×</button>
     </div>
     {#if !n}
@@ -104,9 +106,11 @@
       <table class="small">
         <tbody>
           <tr><th>ID</th><td class="id">{n.node_id}</td></tr>
-          {#if n.long_name}<tr><th>Reported name</th><td>{n.long_name}{n.short_name ? ` (${n.short_name})` : ''}</td></tr>{/if}
+          {#if n.long_name}<tr><th>Reported name</th><td translate="no">{n.long_name}{n.short_name ? ` (${n.short_name})` : ''}</td></tr>{/if}
           {#if n.hw || n.role}<tr><th>Type</th><td>{[n.hw, n.role].filter(Boolean).join(' · ')}</td></tr>{/if}
           <tr><th>Heard</th><td>{[ago(n.last_heard), n.hops == null ? '' : n.hops === 0 ? 'direct' : n.hops === 1 ? '1 hop away' : `${n.hops} hops away`, n.via === 'mqtt' ? 'via MQTT' : ''].filter(Boolean).join(', ')}</td></tr>
+          {#if motionText(n)}<tr><th>Moving</th><td>{motionText(n)}</td></tr>{/if}
+          {#if voyageText(n).length}{@const route = voyageText(n)}<tr><th>Route</th><td>{#each route as text, i}<div class:small={i === route.length - 1} class:soft={i === route.length - 1}>{text}</div>{/each}</td></tr>{/if}
           {#if n.snr != null}<tr><th>Signal</th><td>SNR {n.snr} dB{n.rssi != null ? `, RSSI ${n.rssi} dBm` : ''}</td></tr>{/if}
           {#if batteryKnown(n.battery)}<tr><th>Battery</th><td class:bad={batteryLow(n.battery)}>{batteryText(n.battery)}{n.voltage ? `, ${n.voltage.toFixed(2)} V` : ''}</td></tr>{/if}
           <tr><th>Position</th><td>{n.lat != null ? `${n.lat.toFixed(5)}, ${n.lon.toFixed(5)} (${ago(n.pos_time)}${n.precision != null && n.precision < 32 ? ', approximate' : ''})` : 'Not reported'}</td></tr>
@@ -142,7 +146,7 @@
       {#if myLoc?.known}
         <div class="row small"><label for="myloc">This server's location for them</label>
           <select id="myloc" style="width:auto" value={myLoc.setting == null ? '' : String(myLoc.setting)} onchange={(e) => setMyLoc(e.currentTarget.value)}>{#each LOCS as [v, w]}<option value={v}>{w}</option>{/each}</select>
-          {#if !myLoc.share}<span class="soft">(location sharing is switched off on the node page: nothing is sent)</span>{/if}</div>
+          {#if !myLoc.share}<span class="soft">(location sharing is disabled on the node page: nothing is sent)</span>{/if}</div>
       {/if}
       {#if rnx && !mine && radio?.status?.state === 'connected'}
         <details><summary>Run a command on this node (remote administration)</summary>
@@ -173,10 +177,10 @@
           <label for="nb-n">Nickname</label><input id="nb-n" bind:value={nickname} maxlength="40" />
           <span class="lbl">Tags</span>
           <div class="tags">
-            {#each [...STANDARD_TAGS, ...tagsOf(n).filter((x) => !STANDARD_TAGS.includes(x))] as t}
-              <button type="button" class="tagb" class:on={tagsOf(n).includes(t)} onclick={() => attempt(() => api(path, 'PATCH', { tags: tagsOf(n).includes(t) ? tagsOf(n).filter((x) => x !== t) : [...tagsOf(n), t] }))}>{t}</button>
+            {#each [...STANDARD_TAGS, ...tagsOf(n).filter((x) => !hasTag(STANDARD_TAGS, x))] as t}
+              <button type="button" class="tagb" class:on={hasTag(tagsOf(n), t)} onclick={() => attempt(() => api(path, 'PATCH', { tags: hasTag(tagsOf(n), t) ? tagsOf(n).filter((x) => x.toLowerCase() !== t.toLowerCase()) : [...tagsOf(n), t] }))}>{t}</button>
             {/each}
-            <input placeholder="+ custom tag" maxlength="24" aria-label="Custom tag" style="width:9em" onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const v = e.currentTarget.value.trim(); if (v) attempt(() => api(path, 'PATCH', { tags: [...tagsOf(n), v] })); e.currentTarget.value = '' } }} />
+            <input placeholder="+ custom tag" maxlength="24" aria-label="Custom tag" style="width:9em" onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const v = e.currentTarget.value.trim(); if (v && !hasTag(tagsOf(n), v)) attempt(() => api(path, 'PATCH', { tags: [...tagsOf(n), v] })); e.currentTarget.value = '' } }} />
           </div>
           <span class="lbl">Icon and picture</span>
           <IconPicker icon={n.icon || ''} picture={n.picture || ''} canEdit={true} uploadTo={path + '/picture'}

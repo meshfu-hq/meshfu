@@ -5,11 +5,13 @@ help, Find; no channel numbers, signal figures, presets or settings) and "kids" 
 where am I; a PIN to leave it). Kept in the preference "views", by account name:
 
     {"start": view an administrator chose for the account (or None), "leave": may it switch to the full view itself,
-     "now": the view it is in, "pin": scrypt hash of the PIN that leaves the kids' screen (or None), "by": who set it}
+     "now": the view it is in, "pin": scrypt hash of the PIN that leaves the kids' screen (or None), "by": who set it,
+     "pin_self": true when the account chose that PIN itself}
 
 Anyone may move from the full view to the simple view or the kids' screen and back. An administrator may make the simple
 view or the kids' screen an account's start, with or without the right to leave it. Leaving the kids' screen always
-takes its PIN; five wrong PINs in a minute and it waits a minute.
+takes its PIN; five wrong PINs in a minute and it waits a minute. A PIN the account chose itself does not take an
+account kept from leaving to the full view (else it would go to the kids' screen, set a PIN and leave with it).
 
 For an ordinary account these are pages, not permissions: what it may do on the server is still its role. The two
 simplified levels, adult and kid (api/simple_access.py), are permissions: an adult account always has the simple view and a
@@ -46,7 +48,8 @@ class Views:
         v = self._all().get(str(name)) or {}
         start = v.get("start") if v.get("start") in MODES else None
         now = v.get("now") if v.get("now") in MODES else (start or "full")
-        return {"start": start, "leave": bool(v.get("leave", True)), "now": now, "pin": v.get("pin") or None, "by": v.get("by") or ""}
+        return {"start": start, "leave": bool(v.get("leave", True)), "now": now, "pin": v.get("pin") or None, "by": v.get("by") or "",
+                "pin_self": bool(v.get("pin") and v.get("pin_self"))}
 
     def of(self, name):
         """What the page needs: the view to show, whether this account may go back to the full view by itself, whether
@@ -63,7 +66,7 @@ class Views:
         v = self._one(name)
         if not v["pin"] or not _check_pw(str(pin or ""), v["pin"]):
             self._wrong[name] = tries + [now]
-            raise ViewError("That PIN is not right.")
+            raise ViewError("Incorrect PIN.")
         self._wrong.pop(name, None)
 
     def choose(self, name, mode, pin=None, new_pin=None):
@@ -77,7 +80,7 @@ class Views:
         unlocked = False
         if v["now"] == "kids":                               # the kids' screen is left with its PIN, to any view
             self._check_pin(name, pin)
-            unlocked = True
+            unlocked = not v["pin_self"]                     # its own PIN does not let a kept account out to the full view
         if mode == "full" and not unlocked and not v["leave"] and v["start"] in ("simple", "kids"):
             raise ViewError("Only an administrator can switch this account to the full view.")
         allv = self._all()
@@ -85,7 +88,7 @@ class Views:
         if mode == "kids" and not v["pin"]:
             if not PIN.fullmatch(str(new_pin or "")):
                 raise ViewError("Choose a PIN of 4 to 8 digits first. It is needed to leave the kids' screen.")
-            rec["pin"] = _hash_pw(str(new_pin))
+            rec["pin"], rec["pin_self"] = _hash_pw(str(new_pin)), True
         rec["now"] = mode
         allv[str(name)] = rec
         self._save(allv)
@@ -102,8 +105,10 @@ class Views:
             if not PIN.fullmatch(str(pin)):
                 raise ViewError("A PIN is 4 to 8 digits.")
             rec["pin"] = _hash_pw(str(pin))
+            rec.pop("pin_self", None)
         elif clear_pin:
             rec.pop("pin", None)
+            rec.pop("pin_self", None)
         if start == "kids" and not rec.get("pin"):
             raise ViewError("Set a PIN for the kids' screen: it is needed to leave it.")
         if start == "full":

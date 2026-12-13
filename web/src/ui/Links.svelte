@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Connections: bridges between private channels on different radios, and TAK
+  // Connections: bridges between private channels on different radios (text and voice), and where TAK went
   import { app, attempt, radioLabel, radioColor } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import { sorter } from '../lib/sorting.svelte'
@@ -13,7 +13,8 @@
   async function addBridge(e: Event) {
     e.preventDefault()
     const end = (k: string, send = true) => { const [radio, index] = k.split('|'); return { radio, index: Number(index), send } }
-    if (await attempt(() => api('/api/bridges', 'POST', { a: end(a), b: end(b, !oneWay), per_minute: perMinute }))) { a = ''; b = '' }
+    // an end's `send` says MeshFu may send into it: one way, first to second, means nothing is sent into the first
+    if (await attempt(() => api('/api/bridges', 'POST', { a: end(a, !oneWay), b: end(b), per_minute: perMinute }))) { a = ''; b = '' }
   }
   const patch = (id: number, body: object) => attempt(() => api('/api/bridges/' + id, 'PATCH', body))
   // bridges sort by any of what they show; first in the order they were added
@@ -30,15 +31,8 @@
     dropped: { label: 'Dropped', get: (br) => br.dropped, kind: 'number' },
     note: { label: 'Note', get: (br) => br.note },
   }, 'added', 'asc')
-  let takPort = $state<number | null>(null), relayHost = $state<string | null>(null), relayPort = $state<number | null>(null), callsign = $state<string | null>(null)
-  const tak = $derived(app.tak)
-  let device = $state('')
-  // "1 TAK client connected: Alpha" or "3 TAK clients connected: …", each a whole sentence for translation
-  function clientsLine(list: any[]): string {
-    const names = list.map((c: any) => c.callsign || c.peer).join(', ')
-    return list.length === 1 ? `1 TAK client connected: ${names}` : list.length ? `${list.length} TAK clients connected: ${names}` : '0 TAK clients connected'
-  }
-  const takPut = async (body: object) => { const v = await attempt(() => api('/api/tak', 'PUT', body)); if (v) app.tak = v }
+  // TAK is no longer set here: it has panes of its own (SifuTAK in the left bar)
+  const has = (id: string) => app.plugins.some((p) => p.id === id && p.enabled)
 </script>
 
 <div class="page">
@@ -81,44 +75,17 @@
   <VoiceBridges />
 
   <h2>TAK</h2>
-  <p class="small soft">Shows mesh nodes as markers in ATAK, WinTAK and iTAK, and TAK users on the map here. Nothing is sent until a radio is selected below. With TLS enabled, only devices with a certificate issued here can connect; without it, the connection is plain TCP, for trusted networks only.</p>
-  {#if tak}
-    <div class="card">
-      {#if admin}
-        <div class="row" style="flex-wrap:wrap">
-          <label class="row" style="margin:0;color:var(--ink)"><input type="checkbox" checked={tak.serve.on} onchange={(e) => takPut({ serve: { on: e.currentTarget.checked, port: takPort ?? tak.serve.port } })} style="width:auto" /> Allow TAK clients to connect to this server on port</label>
-          <input type="number" value={takPort ?? tak.serve.port} oninput={(e) => (takPort = Number(e.currentTarget.value))} style="width:6em" aria-label="Port for TAK clients" />
-          <label class="row" style="margin:0;color:var(--ink)"><input type="checkbox" checked={tak.serve.tls} onchange={(e) => takPut({ serve: { tls: e.currentTarget.checked } })} style="width:auto" /> TLS with certificates</label>
-        </div>
-        {#if tak.serve.tls}
-          <div class="row small" style="margin-top:0.4em">Connection package for a TAK device: <input bind:value={device} placeholder="Device name" style="width:12em" maxlength="40" aria-label="TAK device name" />
-            <a class:off={!device.trim()} href={'/api/tak/package?name=' + encodeURIComponent(device.trim())} download>Download</a><span class="soft">Import it in the TAK app. It contains that device's own certificate.</span></div>
-        {/if}
-        <div class="row" style="flex-wrap:wrap; margin-top:0.5em">
-          <label class="row" style="margin:0;color:var(--ink)"><input type="checkbox" checked={tak.relay.on} onchange={(e) => takPut({ relay: { on: e.currentTarget.checked, host: relayHost ?? tak.relay.host, port: relayPort ?? tak.relay.port } })} style="width:auto" /> Also forward to a TAK server at</label>
-          <input value={relayHost ?? tak.relay.host} oninput={(e) => (relayHost = e.currentTarget.value)} placeholder="Host" style="width:12em" aria-label="TAK server host" />
-          <input type="number" value={relayPort ?? tak.relay.port} oninput={(e) => (relayPort = Number(e.currentTarget.value))} style="width:6em" aria-label="TAK server port" />
-          <label class="row" style="margin:0;color:var(--ink)"><input type="checkbox" checked={tak.relay.tls} onchange={(e) => takPut({ relay: { tls: e.currentTarget.checked } })} style="width:auto" /> TLS</label>
-        </div>
-        <div class="row" style="margin-top:0.5em"><span>Name shown in TAK</span><input value={callsign ?? tak.callsign} oninput={(e) => (callsign = e.currentTarget.value)} style="width:12em" aria-label="Name shown in TAK" maxlength="30" /><button onclick={() => takPut({ callsign })} disabled={callsign == null}>Set</button></div>
-        <div class="row" style="flex-wrap:wrap; margin-top:0.5em">Chat with TAK's “All Chat Rooms”:
-          <select value={tak.chat.mode} onchange={(e) => takPut({ chat: { mode: e.currentTarget.value } })} style="width:auto" aria-label="Chat with TAK"><option value="off">Off</option><option value="out">Mesh channel to TAK</option><option value="both">Both directions</option></select>
-          <select value={tak.chat.radio + '|' + tak.chat.channel} onchange={(e) => { const [radio, channel] = e.currentTarget.value.split('|'); takPut({ chat: { radio, channel: Number(channel) } }) }} style="width:auto" aria-label="Mesh channel for TAK chat">
-            <option value="|0">Choose a channel…</option>{#each app.radios as r}{#each r.channels as c}<option value={r.id + '|' + c.index}>{r.label}: {c.name || c.title}</option>{/each}{/each}</select>
-        </div>
-        {#if tak.chat.mode === 'both'}<div class="small soft">Messages from TAK users in that room are sent over the air as “»TAK Name: message text”, at most one message every 10 seconds.</div>{/if}
-        <div style="margin-top:0.6em">Radios whose nodes are sent to TAK:
-          {#each app.radios as r}<label class="row" style="margin:0.2em 0;color:var(--ink)"><input type="checkbox" checked={!!tak.radios[r.id]} onchange={(e) => takPut({ radios: { ...tak.radios, [r.id]: e.currentTarget.checked } })} style="width:auto" /><span class="chip" style="background:{radioColor(r.id)}">{r.label}</span></label>{/each}
-        </div>
-      {/if}
-      <div class="small soft" style="margin-top:0.5em">{tak.note.serve || 'Not listening for TAK clients.'}{tak.note.relay ? ' · ' + tak.note.relay : ''}{tak.note.chat ? ' · ' + tak.note.chat : ''}</div>
-      <div class="small"><span>{clientsLine(tak.clients)}</span>
-        · <span>{tak.units.length === 1 ? '1 TAK user on the map' : `${tak.units.length} TAK users on the map`}</span></div>
+  <div class="card">
+    <p style="margin-top:0">TAK has its own panes, under SifuTAK in the left bar.</p>
+    <div class="row" style="flex-wrap:wrap">
+      {#if has('takdevices')}<button onclick={() => (app.tab = 'plugin:takdevices')}>TAK devices</button>{/if}
+      {#if has('takserver')}<button onclick={() => (app.tab = 'plugin:takserver')}>TAK Server</button>{/if}
+      {#if admin && (!has('takdevices') || !has('takserver'))}<button onclick={() => (app.tab = 'plugins')}>Plugin manager</button>{/if}
     </div>
-  {/if}
+    <p class="small soft">TAK devices lets ATAK, iTAK and WinTAK connect straight to this server. TAK Server connects MeshFu to an external TAK server. An administrator enables each in the Plugin manager.</p>
+  </div>
 </div>
 
 <style>
   .page { flex: 1; overflow-y: auto; padding: 1em; display: flex; flex-direction: column; gap: 0.8em; max-width: 50em; }
-  .off { pointer-events: none; opacity: 0.5; }
 </style>

@@ -25,7 +25,8 @@
     const key = at.lat.toFixed(3) + ',' + at.lon.toFixed(3)
     if (key === asked) return
     asked = key
-    api(`/api/places/near?lat=${at.lat}&lon=${at.lon}&limit=1&km=30`).then((r) => (place = r?.[0] || null)).catch(() => (place = null))
+    // inside a municipality's boundary: "In X"; without boundaries here, the nearest place and how far its center is
+    api(`/api/places/at?lat=${at.lat}&lon=${at.lon}`).then((r) => (place = r?.name ? (r.by === 'boundary' ? { ...r, km: 0 } : r) : null)).catch(() => (place = null))
   })
   async function sendWhere() {
     const at = car.here

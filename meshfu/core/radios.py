@@ -13,7 +13,7 @@ KEY_WAIT_S = 15 * 60                # how long a direct message waits for the ot
 KEY_ASK_EVERY_S = 12 * 3600         # MeshFu asks a node for its key once in this time by itself. A node on current firmware answers
                                     # one asker's request once in 12 hours, and a request it ignores starts that time over
                                     # (firmware source, NodeInfoModule): asking again sooner only puts the answer off
-KEY_ASK_PRESSED_S = 15 * 60         # "Ask again", pressed by a person, asks once more after this: the first request may not have arrived
+KEY_ASK_PRESSED_S = 15 * 60         # "Request again", pressed by a person, asks once more after this: the first request may not have arrived
 KEY_COLLECT_EVERY_S = 5 * 60        # getting keys ahead of time: one node at most per radio in this time...
 KEY_COLLECT_NODE_S = 24 * 3600      # ...each node at most once in this time...
 KEY_COLLECT_HEARD_S = 2 * 3600      # ...and only nodes heard within this time
@@ -55,7 +55,9 @@ class Radios:
         self._retried = set()
         self.key_wait = KEY_WAIT_S
         self._key_waits = None          # {(radio_id, peer)} with direct messages kept back for a key; read from the database when first needed
-        self._wait_since = {}           # message id -> when its present wait began (a new "Ask again" starts a new one)
+        self._wait_since = {}           # message id -> when its present wait began (a new "Request again" starts a new one)
+        self._sending = set()           # ids of kept-back messages being handed to the radio now (each goes once)
+        self._releasing = set()         # (radio_id, peer) whose kept-back messages are being sent now (one release at a time)
         self._key_asked = {}            # (radio_id, node_id) -> when that node was last asked for its key (kept across restarts)
         self._asked_read = False
         self._collect_last = {}         # radio_id -> when keys were last looked for ahead of time
@@ -124,42 +126,56 @@ class Radios:
         await asyncio.sleep(120)
         self._again.discard(m["text"])
 
+    def text_room(self, radio_id, default=200):
+        """Bytes one text may have on this radio before send_text adds the call sign (station identification on each
+        message): text cut to this still fits in one packet once " de CALL" is added."""
+        tail = self.identify(radio_id, "") or ""
+        return max(0, (self.proc(radio_id).about.get("max_text") or default) - (len((" " + tail).encode("utf-8")) if tail else 0))
+
     def proc(self, radio_id):
         p = self.host.get(radio_id)
         if p is None:
             raise RadioError("Radio not found.")
         return p
 
-    def record(self, radio_id, pkt):
-        if pkt.get("dir") != "tx" and pkt.get("facts") and self.blocked(radio_id, pkt.get("src")):
+    def record(self, radio_id, pkt, account=None):
+        """Store a packet and announce what it changed. account: the signed-in account that wrote a message sent from
+        MeshFu's pages; it goes on that message's event for the services and plugins (the Safety plugin's duress code
+        is its writer's own), never to the database or the air (core/hub.py keeps it from the pages)."""
+        # a message with no sender id (a MeshCore channel) may name a contact it claims to be from ("claims"): a blocked
+        # contact stays blocked under its name, though the name credits nobody
+        if pkt.get("dir") != "tx" and pkt.get("facts") and (self.blocked(radio_id, pkt.get("src")) or (pkt.get("claims") and self.blocked(radio_id, pkt["claims"]))):
             pkt = dict(pkt, facts=[f for f in pkt["facts"] if f.get("fact") != "message"])      # the packet stays in the log; what it said is not kept
         self._key_heard(radio_id, pkt)
         events = self.store.record_packet(radio_id, pkt)
+        if account:
+            events = [(k, dict(d, account=account) if k == "message" and isinstance(d, dict) else d) for k, d in events]
         for kind, data in events:
             self.hub.publish(radio_id, kind, data)
         return events
 
-    async def send_text(self, radio_id, text, channel=0, peer=None, reply_to=None, relay=None, automatic=False, emoji=False, identified=False):
+    async def send_text(self, radio_id, text, channel=0, peer=None, reply_to=None, relay=None, automatic=False, emoji=False, identified=False, account=None):
         """Send, store and announce. Returns the stored message row. On a radio that identifies each message (station
-        identification, services/station_id.py), the call sign is added to the text unless identified."""
+        identification, services/station_id.py), the call sign is added to the text unless identified. account: the
+        signed-in account that wrote it on MeshFu's pages (see record); None for every automatic message."""
         if self.is_dark():
             raise RadioError("MeshFu is dark. Go live to send.")
         p = self.proc(radio_id)
         if "licensed" in (p.about.get("capabilities") or ()) and not self.licensed(radio_id):
-            raise RadioError("This radio transmits under a license. Switch on station identification for it, with your call sign (its Radio tab), first.")
+            raise RadioError("This radio transmits under a license. First enable station identification with your call sign on its Radio tab.")
         if not identified and not emoji:
             text = self.identify(radio_id, text)
         if not self.gate.ok(radio_id, automatic):
             raise RadioError("Rate limit reached: more than %d automatic messages per minute on this radio." % self.gate.per_minute)
         channel = int(channel or 0)
         if peer and "has_key" in (p.about.get("extras") or ()) and not await self._key_ready(p, peer, ask=True, radio_id=radio_id):
-            return self._keep_back(radio_id, p, text, peer, reply_to, relay, emoji)
+            return self._keep_back(radio_id, p, text, peer, reply_to, relay, emoji, account)
         # (a radio that takes one text every few seconds makes a quick second one wait its turn in its driver: hence the time allowed)
         sent = await p.call("send_text", timeout=90, text=text, channel=channel, peer=peer, reply_to=reply_to, emoji=bool(emoji))
         events = self.record(radio_id, {
             "dir": "tx", "src": sent.get("from_id"), "dst": peer or "^all", "channel": None if peer else channel, "kind": "text", "packet_id": sent.get("packet_id"),
             "facts": [{"fact": "message", "direction": "tx", "channel": None if peer else channel, "peer": peer, "from_id": sent.get("from_id"),
-                       "from_name": sent.get("from_name"), "text": text, "ack": sent.get("ack") or "pending", "reply_to": reply_to, "relay": relay, "emoji": bool(emoji)}]})
+                       "from_name": sent.get("from_name"), "text": text, "ack": sent.get("ack") or "pending", "reply_to": reply_to, "relay": relay, "emoji": bool(emoji)}]}, account=account)
         return next(d for k, d in events if k == "message")
 
     # ---- direct messages and the other node's key. Newer Meshtastic firmware sends a direct message only with the other
@@ -267,7 +283,7 @@ class Radios:
 
     def set_key_mode(self, radio_id, mode):
         if mode not in KEY_MODES:
-            raise RadioError("Keys are fetched ahead of time for: off, contacts, or direct (every node heard directly).")
+            raise RadioError("Choose off, contacts, or direct (every node heard directly).")
         modes = dict(self.store.pref("key_collect") or {})
         modes.pop(radio_id, None)
         if mode != "off":
@@ -455,12 +471,12 @@ class Radios:
             return
         loop.call_later(after, lambda: loop.create_task(self._expire(message_id)))
 
-    def _keep_back(self, radio_id, p, text, peer, reply_to, relay, emoji):
+    def _keep_back(self, radio_id, p, text, peer, reply_to, relay, emoji, account=None):
         """Store the message as waiting for the node's key (nothing is sent yet) and announce it."""
         me = (p.status or {}).get("me") or {}
         events = self.record(radio_id, {"nolog": True, "dir": "tx", "facts": [{"fact": "message", "direction": "tx", "channel": None, "peer": peer,
                              "from_id": me.get("id"), "from_name": me.get("name"), "text": text, "ack": WAITING, "packet_id": None,
-                             "reply_to": reply_to, "relay": relay, "emoji": bool(emoji)}]})
+                             "reply_to": reply_to, "relay": relay, "emoji": bool(emoji)}]}, account=account)
         m = next(d for k, d in events if k == "message")
         self._waits().add((radio_id, peer))
         self._wait_since[m["id"]] = time.time()
@@ -468,14 +484,23 @@ class Radios:
         return m
 
     async def _send_kept(self, radio_id, p, m):
-        """Send one kept-back message now, as the same message: it gets its packet id, so acknowledgements find it."""
+        """Send one kept-back message now, as the same message: it gets its packet id, so acknowledgements find it.
+        Never twice: a message already being sent, or no longer waiting or failed (sent meanwhile), is left as it is;
+        and nothing goes while dark (the message keeps waiting)."""
+        cur = self.store.message(m["id"])
+        if self.is_dark() or m["id"] in self._sending or not cur or not (cur["ack"] or "").startswith(("waiting", "failed")):
+            return cur
+        self._sending.add(m["id"])
         try:
-            sent = await p.call("send_text", timeout=90, text=m["text"], channel=0, peer=m["peer"], reply_to=m["reply_to"], emoji=bool(m["emoji"]))
-        except RadioError as e:
-            row = self.store.set_message_sent(m["id"], None, "failed: " + (str(e)[:160] or "error"))
-        else:
-            self.record(radio_id, {"dir": "tx", "src": sent.get("from_id"), "dst": m["peer"], "kind": "text", "packet_id": sent.get("packet_id"), "facts": []})
-            row = self.store.set_message_sent(m["id"], sent.get("packet_id"), sent.get("ack") or "pending")
+            try:
+                sent = await p.call("send_text", timeout=90, text=m["text"], channel=0, peer=m["peer"], reply_to=m["reply_to"], emoji=bool(m["emoji"]))
+            except RadioError as e:
+                row = self.store.set_message_sent(m["id"], None, "failed: " + (str(e)[:160] or "error"))
+            else:
+                self.record(radio_id, {"dir": "tx", "src": sent.get("from_id"), "dst": m["peer"], "kind": "text", "packet_id": sent.get("packet_id"), "facts": []})
+                row = self.store.set_message_sent(m["id"], sent.get("packet_id"), sent.get("ack") or "pending")
+        finally:
+            self._sending.discard(m["id"])
         self._wait_since.pop(m["id"], None)
         self.hub.publish(radio_id, "message", row)
         return row
@@ -487,13 +512,20 @@ class Radios:
     async def _release(self, radio_id, peer):
         """The node's key arrived, or the radio is back: send what waited for it, if the radio can now."""
         p = self.host.get(radio_id)
-        if p is None or self.is_dark() or (p.status or {}).get("state") != "connected":
+        # one packet can bring several node events (and a reconnect a status event too): only one release runs per node
+        if p is None or self.is_dark() or (p.status or {}).get("state") != "connected" or (radio_id, peer) in self._releasing:
             return
-        if not await self._key_ready(p, peer, ask=False):
-            return
-        for m in self.store.waiting_messages(radio_id, peer):
-            await self._send_kept(radio_id, p, m)
-        self._settle(radio_id, peer)
+        self._releasing.add((radio_id, peer))
+        try:
+            if not await self._key_ready(p, peer, ask=False):
+                return
+            for m in self.store.waiting_messages(radio_id, peer):
+                if self.is_dark():                       # went dark meanwhile: the rest keep waiting
+                    return
+                await self._send_kept(radio_id, p, m)
+            self._settle(radio_id, peer)
+        finally:
+            self._releasing.discard((radio_id, peer))
 
     async def _expire(self, message_id):
         m = self.store.message(message_id)
@@ -508,13 +540,13 @@ class Radios:
         self._settle(m["radio_id"], m["peer"])
 
     async def ask_again(self, radio_id, message_id):
-        """"Ask again" on a direct message that waited in vain or was refused for want of the node's key: send it now if
+        """"Request again" on a direct message that waited in vain or was refused for want of the node's key: send it now if
         the key is there, or ask the node again and wait another while."""
         m = self.store.message(message_id)
         if not m or m["radio_id"] != radio_id or m["direction"] != "tx" or not m["peer"]:
             raise RadioError("Message not found.")
         if not (m["ack"] or "").startswith(("failed", "waiting")):
-            raise RadioError("That message went out already.")
+            raise RadioError("That message was already sent.")
         if self.is_dark():
             raise RadioError("MeshFu is dark. Go live to send.")
         p = self.proc(radio_id)

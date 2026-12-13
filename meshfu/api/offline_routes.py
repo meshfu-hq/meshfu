@@ -14,7 +14,7 @@ def attach(app, offline, viewer, admin, audit):
 
     @app.get("/api/offline-maps")
     def offline_list(who=viewer):
-        """The regions kept offline, with how far each download has got."""
+        """The regions kept offline, with how far fetching each has got."""
         return {"regions": offline.list(), "max_tiles": MAX_TILES}
 
     @app.post("/api/offline-maps/estimate")
@@ -24,17 +24,19 @@ def attach(app, offline, viewer, admin, audit):
 
     @app.post("/api/offline-maps")
     async def offline_add(body: dict = Body(...), who=admin):
-        """Keep an area's map offline: downloaded once, in the background, and kept."""
+        """Keep an area's map offline: fetched once, in the background, and kept."""
         r = run(lambda: offline.add(body.get("name", ""), body.get("layer", ""), body.get("bounds"), body.get("maxzoom"), who["name"]))
         audit(who["name"], "offline map started", "%s: %s, %d tiles" % (r["name"], r["layer"], r["total"]))
         return r
 
     @app.post("/api/offline-maps/{rid}/resume")
     async def offline_resume(rid: str, who=admin):
+        """Go on fetching an area kept offline."""
         return run(lambda: offline.resume(rid))
 
     @app.post("/api/offline-maps/{rid}/stop")
     def offline_stop(rid: str, who=admin):
+        """Stop fetching an area kept offline."""
         return run(lambda: offline.stop(rid))
 
     @app.delete("/api/offline-maps/{rid}")

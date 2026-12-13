@@ -268,7 +268,7 @@ def test_a_message_the_radio_never_reported_on_becomes_not_confirmed(client):
 def test_a_node_is_asked_for_its_key_once_in_12_hours_and_that_is_remembered(client):
     """Firmware source (NodeInfoModule): a node answers one asker's request for its details once in 12 hours, and a
     request it ignores starts that time over. So asking again sooner only puts the answer off. MeshFu asks once by
-    itself, remembers it across a restart, and a person's "Ask again" asks once more after a quarter of an hour."""
+    itself, remembers it across a restart, and a person's "Request again" asks once more after a quarter of an hour."""
     from meshfu.core import radios as R
     radios, store = client.app.state.radios, client.app.state.radios.store
     radios.key_wait = 0.5
@@ -284,7 +284,7 @@ def test_a_node_is_asked_for_its_key_once_in_12_hours_and_that_is_remembered(cli
     assert store.pref("key_asked") == {"%s\t!demo0003" % rid: when}             # kept: a restart does not ask again
     radios._key_asked.clear(); radios._asked_read = False
     assert radios.asked_at(rid, "!demo0003") == when
-    # "Ask again" within a quarter of an hour waits again without asking; after it, it asks once more
+    # "Request again" within a quarter of an hour waits again without asking; after it, it asks once more
     wait(lambda: msgs(client, rid, "!demo0003")[0]["ack"] == "failed: KEY_NOT_RECEIVED")
     again = client.post("/api/radios/%s/messages/%d/ask-again" % (rid, m["id"]), headers=H).json()
     assert again["ack"].startswith("waiting") and count() == 1
@@ -386,3 +386,78 @@ def test_contacts_nodes_are_kept_in_the_radios_list_only_when_set(client):
     client.put("/api/radios/%s/keys" % base, json={"keep": True}, headers=H)
     assert client.portal.call(radios.keep_contacts_step) == []
     assert "Client Base" in client.get("/api/radios/%s/keys" % base, headers=H).json()["keep_note"]
+
+
+def _stand_in(dark=None):
+    """A store, a Radios and a stand-in radio that has the key and counts what it is asked to send (nothing on the air)."""
+    import asyncio
+    from meshfu.core.store import Store
+    from meshfu.core.radios import Radios, WAITING
+
+    class Hub:
+        def __init__(s):
+            s.listeners = []
+
+        def publish(s, *a):
+            for f in list(s.listeners):
+                f(*a)
+
+    class P:
+        about = {"extras": ["has_key"], "protocol": "demo"}
+        status = {"state": "connected", "me": {"id": "!me"}}
+        sends = 0
+
+        async def call(s, m, timeout=30, **k):
+            await asyncio.sleep(0.05)
+            if m == "has_key":
+                return True
+            if m == "send_text":
+                s.sends += 1
+                if dark is not None:
+                    dark[0] = True                     # Go dark is pressed while the first message is being sent
+                return {"packet_id": s.sends, "from_id": "!me"}
+
+    class Host:
+        def __init__(s):
+            s.p = P()
+
+        def get(s, rid):
+            return s.p
+
+    st = Store(":memory:")
+    st.add_radio("demo", "x")
+    h = Host()
+    r = Radios(st, h, Hub())
+    if dark is not None:
+        r.is_dark = lambda: dark[0]
+    for text in ("hi", "second"):
+        r.record("dm1", {"nolog": True, "dir": "tx", "facts": [{"fact": "message", "direction": "tx", "peer": "!a", "text": text, "ack": WAITING}]})
+    r._waits()
+    return st, h, r
+
+
+def test_a_kept_back_message_is_sent_once_though_several_events_release_it():
+    """One packet with a node fact and a position fact gives two node events (and a reconnect a status event): the
+    messages that waited for that node's key are each handed to the radio once, not once per event."""
+    import asyncio
+
+    async def go():
+        st, h, r = _stand_in()
+        r.record("dm1", {"src": "!a", "dir": "rx", "facts": [{"fact": "node", "node_id": "!a", "public_key": "K"}, {"fact": "position", "node_id": "!a", "lat": 1, "lon": 2}]})
+        r.hub.publish("dm1", "status", {"state": "connected"})
+        await asyncio.sleep(0.6)
+        assert h.p.sends == 2 and not st.waiting_messages("dm1", "!a")
+        await r._send_kept("dm1", h.p, st.message(1))  # a late second try of a message already sent sends nothing
+        assert h.p.sends == 2
+    asyncio.run(go())
+
+
+def test_kept_back_messages_stop_when_meshfu_goes_dark():
+    import asyncio
+
+    async def go():
+        dark = [False]
+        st, h, r = _stand_in(dark)
+        await r._release("dm1", "!a")
+        assert h.p.sends == 1 and len(st.waiting_messages("dm1", "!a")) == 1     # the second keeps waiting
+    asyncio.run(go())

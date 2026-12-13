@@ -1,6 +1,12 @@
 # Reticulum in MeshFu: plan for full integration
 
-Status: phases 1 to 5 built; released as the MeshFu 0.98 testing preview with MeshFu Loom 0.98 (2026-12-08). Goal of MeshFu 1.0 (see [ROADMAP.md](../ROADMAP.md)).
+> **Status, 2026-12-12.** A working paper of 2026-12-07 with dated phase notes, kept for the record. Phases 1 to 5
+> are built (MeshFu 0.98 and MeshFu Loom 0.98, 2026-12-08); the work toward 1.0 is at the end. Since 0.99 a Reticulum
+> radio in MeshFu comes with the Reticulum radios plugin (`radio-reticulum` in the meshfu-plugins repository), not
+> with the core. The present is described in [PLUGIN-HOST.md](PLUGIN-HOST.md), [API.md](API.md) and
+> [CONTAINER.md](CONTAINER.md).
+
+Phases 1 to 5 built; released as the MeshFu 0.98 testing preview with MeshFu Loom 0.98 (2026-12-08). Goal of MeshFu 1.0 (see [ROADMAP.md](../ROADMAP.md)).
 
 **Decided (2026-12-07):** the engine is built from MeshChatX's backend. The engine's core stays small; most
 features are plugins, because most people will not use every one. No firmware flasher in MeshFu: flashing stays
@@ -17,9 +23,9 @@ also runs **on its own**, for someone who wants a Reticulum client and node with
 "Protocol-agnostic" means: a person writes to a person. Whether the message goes over Meshtastic, MeshCore or
 Reticulum, and over which Reticulum interface, is the system's business, shown when wanted and never required.
 
-## Where MeshFu is now
+## Where MeshFu was (2026-12-07, before phase 1)
 
-The Reticulum driver (`meshfu/drivers/reticulum_driver.py`, radio kind `rns:HOST:PORT`) makes MeshFu one LXMF
+The Reticulum driver (then `meshfu/drivers/reticulum_driver.py`, now in the `radio-reticulum` plugin, radio kind `rns:HOST:PORT`) makes MeshFu one LXMF
 peer behind a Reticulum node that runs elsewhere (rnsd, a RadioHead, another program), reached over one TCP
 connection. It has: direct LXMF messages with delivery confirmation, announces (peers become nodes), files,
 reading Nomad Network pages, and choosing and syncing a propagation node. On LoRa it works only through such a
@@ -100,9 +106,9 @@ interface setup is where MeshFu can make Reticulum easy for everyone.
   other program can drive it.
 
 It runs in its own process, the way the Handheld radios plugin runs CHIRP: a stalled interface or a long
-transfer never stops MeshFu. Its version is pinned and tested, and can be updated from the page and undone.
+transfer never stops MeshFu. Its version is pinned, and can be updated from the page and undone.
 
-**Inside MeshFu** the engine is a built-in plugin and a radio kind: the inbox, map, nodes, bridges, alerts,
+**Inside MeshFu** the engine is a radio plugin (Reticulum radios) and a radio kind: the inbox, map, nodes, bridges, alerts,
 plugins and API treat Reticulum like the other networks. MeshFu starts and stops the engine and talks to it over
 its API on the local machine. Several engines (identities or separated networks) can run at once, each a radio.
 
@@ -213,7 +219,7 @@ or outdated RNode firmware.
 - Use: choose a propagation node by hand or automatically (nearest, most reliable), sync on a schedule and on
   demand, show what is waiting.
 - Host: run a propagation node on this server (lxmd-equivalent), with storage limits, peering with other
-  propagation nodes, and statistics. One switch on a RadioHead or a field server makes it the area's mailbox.
+  propagation nodes, and statistics. One switch on a RadioHead or a small server makes it the area's mailbox.
 
 ### 4. People, identities and discovery
 
@@ -354,19 +360,8 @@ Done:
 - MeshFu: the Reticulum driver starts a Loom per radio (or reaches one elsewhere), takes over the earlier
   identity, propagation node and files, and shows Loom's page to administrators at /loom/<radio id>/; Reticulum no
   longer loads in any MeshFu process.
-
-Tested: Loom's own tests (unit, and real nodes over TCP with a real `lxmd` propagation node and a page server);
-MeshFu's tests, including the earlier Reticulum end-to-end test, now through Loom; a browser test of both pages;
-the dev instance's Reticulum radio now runs through Loom with its address unchanged.
-
-Interoperability (2026-12-07, against the clients on a field server, through the dev instance's Reticulum radio):
-Reticulum MeshChat 2.4.0 both ways (text, files, a picture, delivery confirmations; replies arrive as text), a message
-left on a propagation node running LXMF 1.2.1 and collected by MeshChat, and Sideband 2.3.1 both ways (a message from
-Sideband, a reply and a reaction back). LXMF 1.2 propagation nodes refuse LXMF 1.3's new propagation stamps (also
-Sideband's); Loom now retries once with the older kind.
-
-Not yet: MeshChatX and Columba themselves; a message over LoRa end to end; RNode provisioning on a real board; publishing Loom (GitHub and PyPI), which MeshFu's
-release depends on before these MeshFu changes can be pushed.
+- LXMF 1.2 propagation nodes refuse LXMF 1.3's new propagation stamps (also Sideband's): Loom retries once with
+  the older kind.
 
 ## Phase 2 status (2026-12-07)
 
@@ -382,8 +377,8 @@ MeshFu Loom 0.2.0. Done:
   messages sent then carry a ticket so the people written to can answer without one;
 - paper messages: an encrypted `lxm://` link and QR code to print or show, and reading one in (pasted, or scanned
   with the camera where the browser can);
-- the slow-link check now measures the whole path with a short link when the peer is more than one hop away (the
-  LoRa test showed that a RadioHead's fast first hop hid the LoRa hop after it);
+- the slow-link check now measures the whole path with a short link when the peer is more than one hop away (a
+  RadioHead's fast first hop would otherwise hide a slow LoRa hop after it);
 - plugins can show a panel in Loom's page (a tab each), also through MeshFu's proxy;
 - Propagation node plugin: this node as the area's mailbox, as lxmd (name, storage limit, peering with nodes found
   or always, from-static-only, announce interval; stored messages, clients and peers shown);
@@ -391,21 +386,13 @@ MeshFu Loom 0.2.0. Done:
   sender is checked against the link's identity, limits and rate limit as MeshChatX's hub); the host's own user takes
   part in process.
 
-Tested: Loom's tests (22, real nodes: cards, favorites, blocking, stamps and tickets, paper messages, a message left
-on a Loom propagation node and collected, three nodes in a room); Rooms against LXMFy's RRC client in both
-directions; MeshFu's tests; the dev instance's Reticulum radio on 0.2.0 through MeshFu's proxy.
-
-Not yet: Rooms against MeshChatX's and rrcd's hubs; paper messages and address cards against Sideband (its own
-address QR may use another form); the new plugins on the dev instance (it reaches the public network, so a hub or
-mailbox there would be announced to strangers: to be switched on deliberately).
-
 ## Phase 3 status (2026-12-07)
 
 MeshFu Loom 0.3.0 and MeshFu. Done:
 - location and telemetry in Sideband's format (read as MeshChatX reads it; no Sideband code, whose license does not
   allow it): this server's position (from MeshFu's location service, or typed in on a node of its own) is answered to
-  signed requests from nobody, favourites (the default) or anyone, and optionally sent with every message; people's
-  telemetry and collectors' streams (others' entries from favourites only) become positions and trails; requests and
+  signed requests from nobody, favorites (the default) or anyone, and optionally sent with every message; people's
+  telemetry and collectors' streams (others' entries from favorites only) become positions and trails; requests and
   telemetry-only answers stay out of the conversations;
 - MeshFu: Sideband users' positions on the map like any node's, "Request position" as a node tool, the contact card
   is the node's address card (and adds one), forgetting a node forgets the peer;
@@ -416,14 +403,9 @@ MeshFu Loom 0.3.0 and MeshFu. Done:
 - reach a person: MeshFu sends to a person by the way they prefer, else the one heard last on a connected radio, says
   which it used, and offers the others.
 
-Tested: Loom's tests (25: telemetry format, requests answered for favourites only, location with messages, groups
-across three nodes); MeshFu's tests (189: a position asked of a peer that answers as Sideband does lands on the map,
-this server's position reaches Loom, a group as a channel, reaching a person by the preferred way and by another when
-its radio is off).
-
-Not yet: telemetry against Sideband itself (its location sharing must be allowed for the asking node); sending voice
-notes (recording in the browser gives WebM in some browsers, which LXMF clients do not play; to come with the Voice
-plugin); Codec2 playback; rooms as MeshFu channels (open rooms are never bridged, but could be shown).
+Left: sending voice notes (recording in the browser gives WebM in some browsers, which LXMF clients do not play; to
+come with the Voice plugin); Codec2 playback; rooms as MeshFu channels (open rooms are never bridged, but could be
+shown).
 
 ## Phase 4 status (2026-12-07)
 
@@ -435,7 +417,7 @@ MeshFu, through the node page proxy). Done:
   files go as Nomad Network sends them (a stream with its name); pages are only served, never run;
 - Pages: a browsing panel that follows links; files are read in all three forms nodes use;
 - Monitoring: Prometheus metrics (scraped with the API token) and an InfluxDB 2 push;
-- Bots: answers by rule (exact, start, anywhere; anyone or favourites), ping, an away message; at most three answers
+- Bots: answers by rule (exact, start, anywhere; anyone or favorites), ping, an away message; at most three answers
   a minute per person and never an answer to an answer;
 - More interfaces: I2P (with i2pd on the same computer).
 
@@ -451,16 +433,13 @@ Left for after 1.0 (decided 2026-12-08):
 - HF and sound-card modems (Modem73, Hamlib), Bluetooth LE to Columba phones, RNS over HTTP: outside programs and
   hardware to try first.
 
-Tested: Loom's tests (28: tools on real nodes including a probe, pages served and fetched with the Pages plugin, a file
-in the stream form, metrics, bots between two nodes without an endless exchange); a browser check of the panels.
-
 ## Phase 5 status (2026-12-08)
 
 Built, in a separate package `meshfu-loom-voice` (MIT; LXST and Partyline are installed beside Loom, never
 bundled: LXST is CC BY-NC-ND, Partyline public domain):
 
 - **Calls** (LXST): a phone on the node's identity; who may call is nobody at first (and the phone is not announced
-  then), favourites or anyone. The browser is microphone and speaker (16-bit 48 kHz PCM over a WebSocket; LXST's
+  then), favorites or anyone. The browser is microphone and speaker (16-bit 48 kHz PCM over a WebSocket; LXST's
   LineSource/LineSink pointed at browser stand-ins, as MeshChatX does). The codec follows the whole way to the other
   phone: Codec2 when it is slow or cannot be measured, Opus otherwise; longer call setup on slow ways.
 - **Voice rooms** (Partyline): servers found by announce or address, rooms, who is there and talking, text,
@@ -470,12 +449,8 @@ bundled: LXST is CC BY-NC-ND, Partyline public domain):
   answer, hang up, mute, push to talk; Voice rooms on the Reticulum page; the sound relayed by MeshFu
   (`/api/radios/<id>/voice/audio`, operators) so Loom's token stays on the server.
 
-Tested: calls between Loom nodes (sound both ways), a call through MeshFu's relay, a room on a real
-`partyline-server` (sound heard), rooms through MeshFu's API; against MeshChatX 4.12.2 a call in both directions
-of signalling, MeshChatX receiving Loom's audio.
-
-Not usable: voice over the 915 MHz SF8 125 kHz LoRa setting (about 3 kbit/s shared, half duplex). Calls ring there
-but do not hold; Partyline itself asks for more than 6 kbit/s. Voice is for IP links and faster radios.
+Voice is for IP links and faster radios: the 915 MHz SF8 125 kHz LoRa setting carries about 3 kbit/s shared, half
+duplex, too little to hold a call, and Partyline itself asks for more than 6 kbit/s.
 
 Added later the same day:
 
@@ -484,12 +459,7 @@ Added later the same day:
   tab and in MeshFu, with a notice when one arrives.
 - **Hosting a voice room server** (off at first): a Partyline server inside the node on its own identity, rooms
   with a codec each, optional password, announced. The node's own user joins it in-process; others over the mesh.
-- **Sideband 2.3**: calls both ways with sound measured on both sides.
-
-Findings: MeshChatX 4.12.2 in Docker without a sound card passes no sound through its own browser bridge (Loom's
-packets arrive; nothing is played or sent, also from MeshChatX's own call page), so its side of the audio is
-untested. Columba 2.4.11 cannot be tested on an x86 Android VM: its x86_64 builds carry no LXST voice libraries and
-the arm64 build's Python stack does not run under ARM translation. Columba needs a real phone.
+- **Sideband 2.3**: calls in both directions.
 
 ## Release 0.98 (2026-12-08)
 
@@ -497,12 +467,11 @@ MeshFu 0.98, a testing preview, with MeshFu Loom 0.98 and its add-ons Voice and 
 (Loom is not on PyPI yet; MeshFu's `reticulum` extra installs it from its GitHub release). Most features work; some
 bugs remain in less common setups.
 
-Open before 1.0: Columba on a real phone; MeshChatX's side of call audio; address cards, paper messages and telemetry
-against Sideband; RNode setup on a real board; voice notes sent from the browser in a form other clients play, and
-Codec2 playback; rooms shown as MeshFu channels; Loom on PyPI. The remaining phase 4 plugins (file sync, bulletin
+Open before 1.0: voice notes sent from the browser in a form other clients play, and Codec2 playback; rooms shown as
+MeshFu channels; Loom on PyPI. The remaining phase 4 plugins (file sync, bulletin
 board, HF and sound-card modems, Bluetooth LE to Columba phones, RNS over HTTP) come after 1.0.
 
-## Toward 1.0 (MeshFu 0.99.3, Loom 0.99.3)
+## Toward 1.0 (MeshFu 0.99.1.3, Loom 0.99.3)
 
 - **Voice notes play in the page.** Loom now keeps a received Codec2 note with its mode in the name
   (`voice-note-2400.c2`); Codec2 is raw frames with no header, so the mode is needed to play it. The Reticulum plugin
@@ -518,9 +487,8 @@ board, HF and sound-card modems, Bluetooth LE to Columba phones, RNS over HTTP) 
   was not listening are caught up once from Loom's history. A room is open to anyone on its hub, so it is never
   bridged. Rooms are joined on the node page; clearing a room's channel leaves it. A line's sender is shown by their
   LXMF address (worked out from their identity), so their name leads to the same person as their direct messages.
-- **Voice and Library inside MeshFu's container**: they have been inside the Reticulum plugin since 0.99.0 (checked
-  on the test install's Super image: both load), so nothing changes in the images. The container guide now says how
+- **Voice and Library inside MeshFu's container**: they have been inside the Reticulum plugin since 0.99.0, so
+  nothing changes in the images. The container guide now says how
   to get LXST and where Library's ZIM files go.
-- **Loom on PyPI**: `meshfu-loom`, `meshfu-loom-voice` and `meshfu-loom-library` 0.99.3 build as sdist and wheel and
-  pass `twine check --strict`; installed from the wheels in an empty environment, Loom starts and both add-ons load.
-  The names are free on PyPI. Publishing waits for the word to release.
+- **Loom on PyPI**: `meshfu-loom`, `meshfu-loom-voice` and `meshfu-loom-library` 0.99.3 build as sdist and wheel
+  for PyPI. They are not published there yet.

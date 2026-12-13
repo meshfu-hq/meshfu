@@ -28,7 +28,7 @@
 
 <div class="row"><h2 class="grow" style="margin:0">Views</h2>{#if rows.length > 1}<SortPick s={sort} />{/if}</div>
 <div class="card">
-  <p class="small soft">The simple view has four big buttons (messages, where everyone is, I'm OK or I need help, find) and no radio details. The kids' screen has three (I'm OK, come and get me, where am I) and needs a PIN to leave. They make MeshFu simpler to use; they do not change what an account may do, so give a child's account the viewer role.</p>
+  <p class="small soft">The simple view has four big buttons (messages, where everyone is, I'm OK or I need help, get directions) and no radio details. The kids' screen has three (I'm OK, come and get me, where am I) and needs a PIN to leave. They make MeshFu simpler to use; they do not change what an account may do. For a child, use the kid level: it always has the kids' screen and can reach nothing else.</p>
   {#each sort.sort(rows) as r (r.id)}
     <div class="acct">
       <strong class:soft={r.disabled}>{r.name}</strong> <span class="small soft"><span>{r.role}</span>{#if r.now !== r.start} · <span>{t('Now in: {view}', { view: t(NAMES[r.now]) })}</span>{/if}</span>

@@ -1,25 +1,26 @@
 <script lang="ts">
   import { askForPlugin } from '../lib/needplugin.svelte'
-  // Interface version 2 plugins in the Plugin manager: what each may do, its origin and warnings, update countdowns,
+  // The plugins in the Plugin manager: what each may do, its origin and warnings, update countdowns,
   // adding with required and optional permissions, an operator's own choices, installing from a file, break glass.
   import { onMount } from 'svelte'
   import { app, attempt, say } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import OptionsForm from './OptionsForm.svelte'
-  import { describe, TRUST, WARN_STANDARD, WARN_APPROVED, WARN_UNCHECKED, REMIND_UNCHECKED } from '../lib/scopes'
+  import { t } from '../lib/i18n.svelte'
+  import { describe, describeWhy, TRUST, WARN_STANDARD, WARN_APPROVED, WARN_UNCHECKED, REMIND_UNCHECKED } from '../lib/scopes'
 
   import { pluginOrder, sortDir } from '../lib/pluginsort'
   let { filter = '', show = 'all', sort = 'name:asc', view = 'cards', onsort = () => {} }: { filter?: string; show?: string; sort?: string; view?: string; onsort?: (key: string) => void } = $props()
   const admin = $derived(app.me.role === 'admin')
   const operator = $derived(app.me.role === 'admin' || app.me.role === 'operator')
-  let data = $state<any>({ plugins: [], problems: [], mode: 'standard', first_start: false, break_glass: null })
+  let data = $state<any>({ plugins: [], problems: [], mode: 'standard', first_start: false, break_glass: null, old_files: [] })
   let adding = $state<any>(null), picks = $state<Record<string, boolean>>({}), understood = $state(false)
   let restart = $state(false), picker = $state<HTMLInputElement>(), busy = $state(false)
   let glass = $state({ open: false, confirm: '', reason: '' })
 
   const official = (p: any) => p.trust === 'official'
   const shows = (p: any) => show === 'all' || (show === 'on' ? !!p.enabled : show === 'off' ? !p.enabled : show === 'official' ? official(p) : !official(p))
-  const list = $derived(data.plugins.filter((p: any) => shows(p) && (!filter.trim() || (p.name + ' ' + p.about).toLowerCase().includes(filter.trim().toLowerCase())))
+  const list = $derived(data.plugins.filter((p: any) => shows(p) && (!filter.trim() || (p.name + ' ' + p.about + ' ' + (p.bundle_name || '')).toLowerCase().includes(filter.trim().toLowerCase())))
     .sort(pluginOrder(sort)))
   const reminders = $derived(admin ? data.plugins.filter((p: any) => p.enabled && p.status?.state === 'remind-unchecked') : [])
 
@@ -46,12 +47,16 @@
     const f = packFile?.files?.[0]
     if (!f) return
     packBusy = true; packError = ''
-    const r = await fetch('/api/datapacks/file', { method: 'PUT', credentials: 'same-origin', body: f })
-    packBusy = false
-    if (r.ok) { packs = await r.json(); if (packFile) packFile.value = '' }
-    else packError = (await r.json().catch(() => ({}))).detail || r.statusText
+    // a raw upload (api() sends JSON): a dropped connection must still free the button and say so, and a lapsed sign-in is reported as api() does
+    try {
+      const r = await fetch('/api/datapacks/file', { method: 'PUT', credentials: 'same-origin', body: f })
+      if (r.status === 401) window.dispatchEvent(new Event('meshfu-signed-out'))
+      if (r.ok) { packs = await r.json(); if (packFile) packFile.value = '' }
+      else packError = (await r.json().catch(() => ({}))).detail || r.statusText
+    } catch (e: any) { packError = 'The file could not be sent: ' + (e?.message || String(e)) }
+    finally { packBusy = false }
   }
-  const packState: Record<string, string> = { downloading: 'Downloading…', checking: 'Checking…', installing: 'Installing…', done: 'Installed', failed: 'Failed' }
+  const packState: Record<string, string> = { downloading: 'Fetching…', checking: 'Checking…', installing: 'Installing…', done: 'Installed', failed: 'Failed' }
   const mb = (n?: number) => n ? (n / 1048576 >= 1024 ? (n / 1073741824).toFixed(1) + ' GB' : Math.round(n / 1048576) + ' MB') : ''
 
   // a part a plugin needs that MeshFu may not ship: the same Get it dialog as when something needs it
@@ -75,7 +80,7 @@
       if (await attempt(() => api(`/api/plugins/v2/${p.id}/permissions`, 'PUT', { optional: chosen }))) say(`${p.name}: permissions saved.`)
     } else {
       const out = await attempt(() => api('/api/plugins/v2/' + p.id, 'PUT', { enabled: true, optional: chosen }))
-      if (out) { say(`${p.name} switched on.`); if (out.restart) restart = true }
+      if (out) { say(`${p.name} enabled.`); if (out.restart) restart = true }
     }
     adding = null
     await reload()
@@ -91,12 +96,12 @@
     if (p.enabled) openPerms(p); else open(p)
   })
   async function disable(p: any) {
-    if (!confirm(`Switch "${p.name}" off? Its permissions are withdrawn and its key stops working.`)) return
-    if (await attempt(() => api('/api/plugins/v2/' + p.id, 'PUT', { enabled: false }))) say(`${p.name} switched off.`)
+    if (!confirm(`Disable "${p.name}"? Its permissions are withdrawn and its key stops working.`)) return
+    if (await attempt(() => api('/api/plugins/v2/' + p.id, 'PUT', { enabled: false }))) say(`${p.name} disabled.`)
     await reload()
   }
   async function mine(p: any, scope: string, used: boolean) {
-    if (await attempt(() => api(`/api/plugins/v2/${p.id}/mine`, 'PUT', { scope, used }))) say(used ? 'Allowed for you.' : 'Switched off for you.')
+    if (await attempt(() => api(`/api/plugins/v2/${p.id}/mine`, 'PUT', { scope, used }))) say(used ? 'Allowed for you.' : 'Disabled for you.')
     await reload()
   }
   async function install() {
@@ -109,7 +114,7 @@
     const out = await attempt(() => api('/api/plugins/v2/file', 'POST', { name: f.name, data: btoa(bin) }))
     busy = false
     if (picker) picker.value = ''
-    if (out) { say(`Installed ${out.name} ${out.version}. It is off until you switch it on.`); await reload(); open(out) }
+    if (out) { say(`Installed ${out.name} ${out.version}. It is off until you enable it.`); await reload(); open(out) }
   }
   async function extend(p: any) {
     const reason = prompt(`Keep "${p.name}" ${p.version} running longer without updating? Say why (recorded in the audit log):`)
@@ -129,16 +134,16 @@
     restart = false
   }
   const countdown = (s: any) => s?.state === 'superseded' ? (s.break_glass ? `Version ${s.newer} is out. Break glass keeps this one running.` : `Version ${s.newer} is out. This version stops working in ${s.days_left} day${s.days_left === 1 ? '' : 's'}: update it.`)
-    : s?.state === 'expired' ? `Switched off: version ${s.newer} is out and the grace period has ended. Update it.`
-    : s?.state === 'withdrawn' ? 'Switched off: this version was withdrawn because it is unsafe. Update it.' : ''
+    : s?.state === 'expired' ? `Disabled: version ${s.newer} is out and the grace period has ended. Update it.`
+    : s?.state === 'withdrawn' ? 'Disabled: this version was withdrawn because it is unsafe. Update it.' : ''
 </script>
 
 {#if data.break_glass}
   <div class="card glass"><strong>Break glass is on.</strong> Superseded plugins keep running with no end date{data.break_glass.reason ? ` (${data.break_glass.reason})` : ''}.
-    {#if admin}<button onclick={() => setGlass(false)}>Switch it off</button>{/if}</div>
+    {#if admin}<button onclick={() => setGlass(false)}>Disable it</button>{/if}</div>
 {/if}
 {#if restart && admin}
-  <div class="card note"><span class="grow">Restart MeshFu to start the plugins just switched on.</span><button class="primary" onclick={doRestart}>Restart now</button></div>
+  <div class="card note"><span class="grow">Restart MeshFu to start the plugins just enabled.</span><button class="primary" onclick={doRestart}>Restart now</button></div>
 {/if}
 {#each reminders as p (p.id)}
   <div class="card warn"><strong>{p.name}:</strong> {REMIND_UNCHECKED} {#if p.project}<a href={p.project} target="_blank" rel="noopener noreferrer">Project page</a>{/if}
@@ -152,13 +157,13 @@
     {#each packs.available as p (p.id)}
       <div class="row small"><span class="grow"><strong>{p.name}</strong> {p.version} <span class="soft">{packs.kinds[p.kind] || p.kind}{p.bytes ? ', ' + mb(p.bytes) : ''}</span>{#if p.about}<br /><span class="soft">{p.about}</span>{/if}</span>
         {#if packs.job?.id === p.id && packState[packs.job.state] && packs.job.state !== 'done'}<span class={packs.job.state === 'failed' ? 'bad' : ''}>{packState[packs.job.state]}</span>{/if}
-        {#if p.installed}<span class="ok">Installed</span>{:else}<button onclick={() => getPack(p.id)} disabled={!!packs.job && ['downloading', 'checking', 'installing'].includes(packs.job.state)}>Get it</button>{/if}</div>
+        {#if p.installed}<span class="ok">Installed</span>{:else}<button onclick={() => getPack(p.id)} disabled={!!packs.job && ['downloading', 'checking', 'installing'].includes(packs.job.state)}>Get</button>{/if}</div>
     {:else}
       <p class="small soft">{packs.dark ? 'MeshFu is dark, so the project’s list isn’t checked. ' : ''}No data packs are available here. You can install one from a file.</p>
     {/each}
     {#if packs.job?.state === 'failed'}<p class="bad small">{packs.job.error}</p>{/if}
     {#if packs.installed.length}<p class="small">Installed: {packs.installed.map((p: any) => `${p.name} ${p.version}`).join(', ')}</p>{/if}
-    <div class="row"><input type="file" accept=".mfdata" bind:this={packFile} /><button onclick={packFromFile} disabled={packBusy}>{packBusy ? 'Installing…' : 'Install from file'}</button></div>
+    <div class="row" style="flex-wrap:wrap"><input type="file" accept=".mfdata" bind:this={packFile} aria-label="Data pack file (.mfdata)" style="width:auto;max-width:100%;min-width:0" /><button onclick={packFromFile} disabled={packBusy}>{packBusy ? 'Installing…' : 'Install from file'}</button></div>
     {#if packError}<p class="bad small">{packError}</p>{/if}
   </div>
 {/if}
@@ -168,8 +173,8 @@
     <h3>Parts to get</h3>
     <p class="small soft">Some plugins need parts that MeshFu can't include because of their licenses. Get them from their own projects here.</p>
     {#each parts as c (c.plugin + c.id)}
-      <div class="row small"><span class="grow"><strong>{c.name} {c.version}</strong> for {c.plugin_name}: to {c.why}. <span class="soft">{c.license}</span></span>
-        {#if c.installed}<span class="ok">Installed</span>{:else}<button onclick={() => getPart(c)}>Get it</button>{/if}</div>
+      <div class="row small"><span class="grow"><span translate="no">{t('{name} {version} for {plugin}: to {why}.', { name: c.name, version: c.version, plugin: t(c.plugin_name), why: t(c.why) })}</span> <span class="soft">{c.license}</span></span>
+        {#if c.installed}<span class="ok">Installed</span>{:else}<button onclick={() => getPart(c)}>Get</button>{/if}</div>
     {/each}
   </div>
 {/if}
@@ -177,12 +182,21 @@
 {#if admin}
   <div class="card">
     <h3>Install a plugin file</h3>
-    <div class="row"><input type="file" accept=".mfp" bind:this={picker} aria-label="Plugin file (.mfp)" style="width:auto" />
+    <div class="row" style="flex-wrap:wrap"><input type="file" accept=".mfp" bind:this={picker} aria-label="Plugin file (.mfp)" style="width:auto;max-width:100%;min-width:0" />
       <button class="primary" onclick={install} disabled={busy}>{busy ? 'Installing…' : 'Install'}</button></div>
-    <div class="row small"><span>Plugins run:</span>
-      <select value={data.mode} onchange={async (e) => { if (await attempt(() => api('/api/plugins/v2/mode', 'PUT', { mode: e.currentTarget.value }))) { restart = true; await reload() } }} style="width:auto" aria-label="Where plugins run">
+    <div class="row small" style="flex-wrap:wrap"><span>Plugins run:</span>
+      <select value={data.mode} onchange={async (e) => { if (await attempt(() => api('/api/plugins/v2/mode', 'PUT', { mode: e.currentTarget.value }))) { restart = true; await reload() } }} style="width:auto;max-width:100%;min-width:0" aria-label="Where plugins run">
         <option value="standard">Standard: official plugins inside MeshFu</option><option value="high">High security: every plugin in its own process</option></select></div>
-    <p class="small soft">A plugin file (.mfp) holds a plugin written for interface version 2, for any machine or for this one. Only administrators add plugins; each starts switched off, and you see what it may do before switching it on. Plugins run {data.mode === 'high' ? 'each in its own process (high security)' : 'official ones inside MeshFu, others in their own process'}.</p>
+    <p class="small soft">A plugin file (.mfp) holds a plugin written for interface version 2, for any machine or for this one. Only administrators add plugins; each starts disabled, and you see what it may do before enabling it. Plugins run {data.mode === 'high' ? 'each in its own process (high security)' : 'official ones inside MeshFu, others in their own process'}.</p>
+  </div>
+{/if}
+
+{#if admin && data.old_files?.length}
+  <div class="card">
+    <h3>Old plugin files</h3>
+    <p class="small">MeshFu no longer loads plugins that are a single HTML file (interface version 1). These are still in the plugins folder of this server's data folder:</p>
+    <p class="small" translate="no"><code>{data.old_files.join(', ')}</code></p>
+    <p class="small soft">Ask the author for a plugin file (.mfp), or delete the file from that folder.</p>
   </div>
 {/if}
 
@@ -199,13 +213,13 @@
         <th></th></tr></thead>
       <tbody>{#each list as p (p.id)}
         <tr class:off={!p.enabled}>
-          <td title={p.about}><span aria-hidden="true">{p.icon || '🧩'}</span> <strong>{p.name}</strong>{#if countdown(p.status) || p.reason}<div class="small bad">{countdown(p.status) || p.reason}</div>{/if}</td>
+          <td title={p.about}><span aria-hidden="true">{p.icon || '🧩'}</span> <strong>{p.name}</strong>{#if p.bundle_name} <span class="chip bundle" translate="no">{p.bundle_name}</span>{/if}{#if countdown(p.status) || p.reason}<div class="small bad">{countdown(p.status) || p.reason}</div>{/if}</td>
           <td style="color:{TRUST[p.trust]?.color}" title={TRUST[p.trust]?.line}><span aria-hidden="true">{TRUST[p.trust]?.icon}</span> <span>{TRUST[p.trust]?.label || 'Origin unknown'}</span></td>
-          <td><span class="chip" style="background:{p.reason ? 'var(--bad)' : p.enabled ? 'var(--ok)' : 'var(--soft)'}">{p.reason ? 'Cannot run' : p.enabled ? 'On' : 'Off'}</span></td>
+          <td><span class="chip" style="background:{p.reason ? 'var(--bad)' : p.enabled ? 'var(--ok)' : 'var(--soft)'}">{p.reason ? 'Cannot run' : p.enabled ? 'Enabled' : 'Disabled'}</span></td>
           <td>{p.version}</td><td>{p.author}</td>
           <td class="acts">{#if p.enabled && p.kind.includes('page')}<button onclick={() => (app.tab = 'plugin:' + p.id)}>Open</button>{/if}
-            {#if admin}{#if p.enabled}{#if p.optional.length}<button onclick={() => openPerms(p)}>Permissions…</button>{/if}<button onclick={() => disable(p)}>Switch off</button>
-              {:else}<button class="primary" onclick={() => open(p)} disabled={!!p.reason}>Switch on…</button>{/if}{/if}</td>
+            {#if admin}{#if p.enabled}{#if p.optional.length}<button onclick={() => openPerms(p)}>Permissions…</button>{/if}<button onclick={() => disable(p)}>Disable</button>
+              {:else}<button class="primary" onclick={() => open(p)} disabled={!!p.reason}>Enable…</button>{/if}{/if}</td>
         </tr>{/each}</tbody>
     </table></div>
   {:else}
@@ -213,15 +227,16 @@
     {#each list as p (p.id)}
       <div class="card plug" class:off={!p.enabled} class:third={!official(p)} style="--origin:{TRUST[p.trust]?.color}">
         <div class="row"><span class="icon" aria-hidden="true">{p.icon || '🧩'}</span><strong class="grow ellipsis">{p.name}</strong>
-          <span class="chip" style="background:{p.reason ? 'var(--bad)' : p.enabled ? 'var(--ok)' : 'var(--soft)'}">{p.reason ? 'Cannot run' : p.enabled ? 'On' : 'Off'}</span></div>
+          {#if p.bundle_name}<span class="chip bundle" translate="no">{p.bundle_name}</span>{/if}
+          <span class="chip" style="background:{p.reason ? 'var(--bad)' : p.enabled ? 'var(--ok)' : 'var(--soft)'}">{p.reason ? 'Cannot run' : p.enabled ? 'Enabled' : 'Disabled'}</span></div>
         <p class="small origin"><span aria-hidden="true">{TRUST[p.trust]?.icon}</span> <span>{TRUST[p.trust]?.line || 'Origin unknown'}</span></p>
         <p class="small about">{p.about || 'No description.'}</p>
         {#if countdown(p.status)}<p class="small bad">{countdown(p.status)}</p>{/if}
         {#if p.reason}<p class="small bad">{p.reason}</p>{/if}
         <details class="small"><summary>Permissions</summary>
-          <p><strong>Needs to work:</strong> {p.requires.length ? p.requires.map(describe).join('; ') : 'nothing'}.</p>
+          <p><strong>Requirements:</strong> {p.requires.length ? p.requires.map(describe).join('; ') : 'nothing'}.</p>
           {#if p.optional.length}<p><strong>Optional:</strong></p>
-            <ul>{#each p.optional as o}<li>{describe(o.scope)}{o.why ? ` (for ${o.why})` : ''}{#if p.enabled && admin}<span class="mark {allowedOpt(p, o.scope) ? 'ok' : 'soft'}">{allowedOpt(p, o.scope) ? 'allowed' : 'not allowed'}</span>{/if}
+            <ul>{#each p.optional as o}<li><span translate="no">{describeWhy(o.scope, o.why)}</span>{#if p.enabled && admin}<span class="mark {allowedOpt(p, o.scope) ? 'ok' : 'soft'}">{allowedOpt(p, o.scope) ? 'allowed' : 'not allowed'}</span>{/if}
               {#if p.enabled && !admin && operator && p.granted.includes(o.scope)}
                 <label class="mine"><input type="checkbox" checked={p.mine.includes(o.scope)} onchange={(e) => mine(p, o.scope, e.currentTarget.checked)} /> use it for me</label>
               {/if}</li>{/each}</ul>{/if}
@@ -232,8 +247,8 @@
         <div class="row actions">
           {#if p.enabled && p.kind.includes('page')}<button onclick={() => (app.tab = 'plugin:' + p.id)}>Open</button>{/if}
           {#if admin}
-            {#if p.enabled}{#if p.optional.length}<button onclick={() => openPerms(p)}>Permissions…</button>{/if}<button onclick={() => disable(p)}>Switch off</button>
-            {:else}<button class="primary" onclick={() => open(p)} disabled={!!p.reason}>Switch on…</button>{/if}
+            {#if p.enabled}{#if p.optional.length}<button onclick={() => openPerms(p)}>Permissions…</button>{/if}<button onclick={() => disable(p)}>Disable</button>
+            {:else}<button class="primary" onclick={() => open(p)} disabled={!!p.reason}>Enable…</button>{/if}
             {#if p.status?.state === 'superseded' && !p.status.break_glass}<button onclick={() => extend(p)}>Extend…</button>{/if}
           {/if}
         </div>
@@ -247,7 +262,7 @@
   <details class="card small"><summary>Break glass</summary>
     <p>For a widespread emergency, when plugins cannot be updated: every superseded plugin keeps running with no end date. Versions withdrawn because they are unsafe stay off. This is recorded in the audit log and shown to administrators while it is on.</p>
     {#if !data.break_glass}
-      <div class="row"><input bind:value={glass.reason} placeholder="Why (recorded)" /><input bind:value={glass.confirm} placeholder="Type BREAK GLASS" />
+      <div class="row" style="flex-wrap:wrap"><input bind:value={glass.reason} placeholder="Why (recorded)" style="min-width:0" /><input bind:value={glass.confirm} placeholder="Type BREAK GLASS" style="min-width:0" />
         <button class="danger" disabled={glass.confirm !== 'BREAK GLASS' || !glass.reason.trim()} onclick={() => setGlass(true)}>Break glass</button></div>
     {/if}
   </details>
@@ -256,20 +271,20 @@
 {#if adding}
   <div class="veil" role="presentation" onclick={() => (adding = null)}></div>
   <div class="dialog card" role="dialog" aria-modal="true" aria-labelledby="addh">
-    <h3 id="addh">{editing ? `Permissions for ${adding.name}` : `Switch on ${adding.name}?`}</h3>
+    <h3 id="addh">{editing ? `Permissions for ${adding.name}` : `Enable ${adding.name}?`}</h3>
     <p class="small"><strong style="color:{TRUST[adding.trust]?.color}"><span aria-hidden="true">{TRUST[adding.trust]?.icon}</span> <span>{TRUST[adding.trust]?.line}</span></strong></p>
     <p class="small">{adding.version} · {adding.author} · {adding.license}{#if adding.project} · <a href={adding.project} target="_blank" rel="noopener noreferrer">official project page</a>{/if}</p>
     {#if adding.trust === 'approved'}<p class="warnbox">{WARN_APPROVED} {WARN_STANDARD}</p>{/if}
     {#if adding.trust === 'unchecked'}<p class="warnbox strong"><strong>Unchecked third-party plugin.</strong> {WARN_UNCHECKED} {WARN_STANDARD}</p>{/if}
     <p><strong>{editing ? 'It always has:' : 'It will have access to:'}</strong></p>
-    <ul>{#each adding.requires as s}<li>{describe(s)} <span class="soft">(needed for it to work)</span></li>{/each}
+    <ul>{#each adding.requires as s}<li><span translate="no">{describe(s)}</span> <span class="soft">(required)</span></li>{/each}
       {#if !adding.requires.length}<li class="soft">nothing beyond its own screen</li>{/if}</ul>
     {#if adding.optional.length}
       <p><strong>Optional</strong> <span class="small soft">{editing ? '(ticked ones are allowed; a change is in force at once)' : '(off unless you tick them; it works without them, minus what each is for)'}</span></p>
-      {#each adding.optional as o}<label class="opt"><input type="checkbox" bind:checked={picks[o.scope]} /> {describe(o.scope)}{o.why ? `, to ${o.why}` : ''}</label>{/each}
+      {#each adding.optional as o}<label class="opt"><input type="checkbox" bind:checked={picks[o.scope]} /> <span translate="no">{describeWhy(o.scope, o.why, true)}</span></label>{/each}
     {/if}
     {#if adding.trust !== 'official' && !editing}<label class="opt"><input type="checkbox" bind:checked={understood} /> I understand this plugin comes from a third party.</label>{/if}
-    <div class="row"><span class="grow"></span><button onclick={() => (adding = null)}>Cancel</button><button class="primary" disabled={!understood} onclick={enable}>{editing ? 'Save' : 'Switch on'}</button></div>
+    <div class="row"><span class="grow"></span><button onclick={() => (adding = null)}>Cancel</button><button class="primary" disabled={!understood} onclick={enable}>{editing ? 'Save' : 'Enable'}</button></div>
   </div>
 {/if}
 

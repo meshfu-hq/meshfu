@@ -50,7 +50,7 @@
         <label for="be">What did you expect instead? (optional)</label><textarea id="be" bind:value={expected} rows="2" maxlength="6000"></textarea>
         <label class="row pick"><input type="checkbox" bind:checked={hide} /> Leave network addresses out of the report</label>
         <p class="small soft">With your words go: the server log, versions, the state of each radio, row counts and settings, and what this page knew (its build, your browser, the screen that was open, errors it ran into). Text that looks like a key, password, token, channel link or position is replaced first. No messages are included.</p>
-        {#if admin}<p class="small soft">The log in memory starts again at every restart. To have the log from before a restart in a report, switch on the log file under Settings, Server.</p>{/if}
+        {#if admin}<p class="small soft">The log in memory starts again at every restart. To have the log from before a restart in a report, enable the log file under Settings, Server.</p>{/if}
         <p class="small soft">{#if admin}The report is saved on this server. MeshFu sends it nowhere.{:else}The report is saved on this server for the administrator. MeshFu sends it nowhere.{/if}</p>
         <div class="row"><button class="primary" disabled={busy || what.trim().length < 10}>{busy ? 'Saving…' : 'Save the report'}</button><button type="button" onclick={close}>Cancel</button></div>
       </form>

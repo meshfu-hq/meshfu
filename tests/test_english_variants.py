@@ -31,6 +31,7 @@ def test_word_list():
     assert gb("not authorized") == "not authorised" and ca("not authorized") == "not authorized"
     assert gb("Text size") == "Text size"                                          # not an -ize verb
     assert gb("To practice, add a drill") == "To practise, add a drill"
+    assert gb("Practice now and then. Practice messages are marked DRILL.") == "Practise now and then. Practice messages are marked DRILL."   # verb, then noun
     assert gb("programming cable") == ca("programming cable") == "programming cable"   # never programme
     # names, fields, addresses and code stay as written
     for s in ("TAK Server (TAK Product Center)", "GNU General Public License, version 3", "Harbor Scale (Telemetry Harbor)",

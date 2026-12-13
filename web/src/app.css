@@ -40,6 +40,7 @@ h2 { font-size: 1.15em; } h3 { font-size: 1em; }
 .soft { color: var(--soft); } .bad { color: var(--bad); } .small { font-size: 0.85em; }
 .row { display: flex; gap: 0.6em; align-items: center; } .grow { flex: 1; min-width: 0; }
 .chip { display: inline-block; padding: 0.05em 0.5em; border-radius: 999px; font-size: 0.8em; color: #fff; }
+.chip.bundle { background: var(--accent); white-space: nowrap; }   /* the bundle a plugin belongs to (SifuTAK): colored as a primary button is */
 .badge { background: var(--accent); color: #fff; border-radius: 999px; padding: 0 0.45em; font-size: 0.8em; min-width: 1.4em; text-align: center; }
 .dot { width: 0.65em; height: 0.65em; border-radius: 50%; display: inline-block; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

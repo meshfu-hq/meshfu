@@ -47,6 +47,9 @@ def test_serial_ports_listed_not_opened(tmp_path):
     assert by["usb-Heltec_V3-if00"]["state"] == "ok" and "Base" in by["usb-Heltec_V3-if00"]["detail"]
     assert by["ttyACM0"]["state"] == "no" and "Spare" in by["ttyACM0"]["detail"]
     assert by["ttyAMA0"]["state"] == "info" and "Not opened" in by["ttyAMA0"]["detail"]
+    (dev / "ttyACM1").write_text("")
+    by = {r["name"]: r for r in D.serial_rows([{"label": "Far", "conn": "serial:" + str(dev / "ttyACM12"), "state": "connected"}], dev=str(dev))}
+    assert by["ttyACM1"]["state"] == "info"                                   # a radio on ttyACM12 does not use ttyACM1
 
 
 def test_no_serial_ports_in_a_container(tmp_path):

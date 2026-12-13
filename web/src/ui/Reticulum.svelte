@@ -22,7 +22,8 @@
     const role = sel.value
     if (role !== 'admin' && !confirm('Let operators, not only administrators, run commands on other Reticulum nodes? Any node that accepts this server\'s identity would run what they send, including commands that change or stop it.')) { sel.value = app.prefs?.rnx_role || 'admin'; return }
     const p = await attempt(() => api('/api/prefs', 'PUT', { rnx_role: role }))
-    if (p) app.prefs = p
+    // the select is one-way: on failure it goes back to the stored value, so it never shows a role that was not saved
+    if (p) app.prefs = p; else sel.value = app.prefs?.rnx_role || 'admin'
   }
   const call = async (method: string, args: object = {}) => (await api(`/api/radios/${rid}/call`, 'POST', { method, args })).result
 
@@ -83,7 +84,8 @@
   // ---- voice rooms (Partyline servers, through Loom's Voice plugin)
   let rooms = $state<any>(null), servers = $state<any[]>([]), srvPick = $state(''), srvAddr = $state(''), srvRoom = $state(''), roomText = $state(''), roomLog = $state<string[]>([])
   let talking = $state(false)
-  let vm = $state<any>(null), vmPlaying: HTMLAudioElement | null = null
+  let vm = $state<any>(null), vmPlaying: HTMLAudioElement | null = null, vmUrl = ''
+  onDestroy(() => { vmPlaying?.pause(); if (vmUrl) URL.revokeObjectURL(vmUrl) })
   // voice needs LXST, which MeshFu may not ship: an administrator gets it here (the same dialog as Plugins, Parts to get)
   let lxst = $state<any>(null)
   $effect(() => { if (rooms && !rooms.available && app.me?.role === 'admin' && !lxst)
@@ -98,7 +100,9 @@
   async function playVm(id: string) {
     const r = await fetch(`/api/radios/${rid}/voicemail/${id}`)
     if (!r.ok) return say('That message could not be played.')
-    vmPlaying?.pause(); vmPlaying = new Audio(URL.createObjectURL(await r.blob())); vmPlaying.play(); setTimeout(loadVm, 800)
+    // one message's audio is kept at a time: the previous one's object URL is let go
+    vmPlaying?.pause(); if (vmUrl) URL.revokeObjectURL(vmUrl)
+    vmUrl = URL.createObjectURL(await r.blob()); vmPlaying = new Audio(vmUrl); vmPlaying.play(); setTimeout(loadVm, 800)
   }
   async function loadRooms() {
     if (!rid || !up || !can) return
@@ -185,7 +189,7 @@
   {:else if view === 'node'}
     <div class="card">
       {#if node}
-        <div class="row"><h3 class="grow" style="margin:0">{node.name || 'This node'}</h3>{#if node.pending_restart?.length}<span class="small" style="color:var(--warn, #a16207)">Changes wait for a restart on the node page.</span>{/if}</div>
+        <div class="row"><h3 class="grow" style="margin:0">{node.name || 'This node'}</h3>{#if node.pending_restart?.length}<span class="small warn">Changes wait for a restart on the node page.</span>{/if}</div>
         <p class="small soft">Address <code>{node.address}</code>{' · '}<span>{`MeshFu Loom ${node.version}${node.managed ? ', run by this server' : ', running elsewhere'}${node.public ? ' · on the public network' : ''}${node.transport ? ' · routes for others' : ''}`}</span></p>
         <table class="small ifaces">{#if node.interfaces.length}<thead><tr><SortTh s={ifaceSort} key="name" /><SortTh s={ifaceSort} key="kind" /><SortTh s={ifaceSort} key="up" /></tr></thead>{/if}<tbody>
           {#each ifaceSort.sort(node.interfaces) as i}<tr><td>{i.name}</td><td class="soft">{i.kind}</td><td>{i.online ? 'up' : 'down'}</td></tr>
@@ -198,8 +202,8 @@
         {#if admin}
           <div class="row small" style="margin-top:.6em"><span>Run commands on other Reticulum nodes (remote administration):</span>
             <select style="width:auto" value={app.prefs?.rnx_role || 'admin'} onchange={(e) => setRnxRole(e.currentTarget)} aria-label="Who may run commands on other nodes">
-              <option value="admin">administrators only</option><option value="operator">operators and administrators</option></select></div>
-          {#if app.prefs?.rnx_role === 'operator'}<p class="small" style="color:var(--warn, #a16207)">Warning: operators can now run commands on any node that accepts this server's identity, including commands that change or stop those nodes.</p>{/if}
+              <option value="admin">Administrators only</option><option value="operator">Operators and administrators</option></select></div>
+          {#if app.prefs?.rnx_role === 'operator'}<p class="small warn">Warning: operators can now run commands on any node that accepts this server's identity, including commands that change or stop those nodes.</p>{/if}
         {/if}
         <p class="small soft">{admin ? 'The node page sets up interfaces (local network, public hubs, a RadioHead, LoRa boards), identities and plugins.' : 'An administrator sets up the node’s interfaces on its node page.'}</p>
       {:else}<p class="soft">Reading the node…</p>{/if}
@@ -211,17 +215,18 @@
         <h3>Nodes serving pages</h3>
         {#if hosts.length}<div class="sortrow"><SortPick s={hostSort} /></div>{/if}
         {#each hostSort.sort(hosts) as h (h.id)}
-          <button class="host" class:on={at?.node === h.id} onclick={() => { back = []; open(h.id, '/page/index.mu', false) }}><strong class="ellipsis">{h.name}</strong><span class="small soft">{h.hops == null ? `heard ${ago(h.t)}` : h.hops === 1 ? `heard ${ago(h.t)} · 1 hop` : `heard ${ago(h.t)} · ${h.hops} hops`}</span></button>
+          <button class="host" class:on={at?.node === h.id} onclick={() => { back = []; open(h.id, '/page/index.mu', false) }}><strong class="ellipsis" translate="no">{h.name}</strong><span class="small soft">{h.hops == null ? `heard ${ago(h.t)}` : h.hops === 1 ? `heard ${ago(h.t)} · 1 hop` : `heard ${ago(h.t)} · ${h.hops} hops`}</span></button>
         {:else}<p class="soft small">None heard yet. A node appears here after it announces itself, which can take a while.</p>{/each}
       </div>
       <div class="card reader">
         {#if at}
           <div class="row small bar"><button onclick={() => { const b = back.pop(); if (b) open(b.node, b.path, false) }} disabled={!back.length}>← Back</button>
-            <button onclick={() => at && open(at.node, at.path, false)}>Reload</button><code class="grow ellipsis">{at.node.slice(0, 8)}…{at.path}</code></div>
+            <button onclick={() => at && open(at.node, at.path, false)}>Reload</button><code class="grow ellipsis" translate="no">{at.node.slice(0, 8)}…{at.path}</code></div>
           {#if trouble}<p class="bad">{trouble}</p>
           {:else if waiting}<p class="soft">Requesting the page… Over a slow link this can take a minute.</p>
           {:else}
-            <div class="mu">
+            <!-- a page written by a stranger: shown as written, never put through the page's translator -->
+            <div class="mu" translate="no">
               {#each lines as l}
                 {#if l.kind === 'rule'}<hr />
                 {:else}
@@ -240,7 +245,7 @@
       <div class="card">
         <h3>Send file</h3>
         <div class="row wrap">
-          <select bind:value={peer} aria-label="To" style="width:auto;max-width:16em"><option value="">To…</option>{#each peers as n}<option value={n.node_id}>{nodeName(rid, n.node_id)}</option>{/each}</select>
+          <select bind:value={peer} aria-label="To" style="width:auto;max-width:16em"><option value="">To…</option>{#each peers as n}<option value={n.node_id} translate="no">{nodeName(rid, n.node_id)}</option>{/each}</select>
           <input type="file" bind:this={picker} aria-label="File" style="width:auto" />
           <input bind:value={note} placeholder="Note (optional)" aria-label="Note" class="grow" maxlength="500" />
           <button class="primary" onclick={send} disabled={!peer || sending}>{sending ? 'Sending…' : 'Send'}</button>
@@ -251,10 +256,10 @@
     <div class="card">
       <div class="row hd"><h3 class="grow">Received and downloaded files</h3>{#if files.length}<SortPick s={fileSort} />{/if}</div>
       {#each fileSort.sort(files) as f (f.id)}
-        <div class="row line"><span class="grow ellipsis">{f.name}</span><span class="small soft">{size(f.size)} · {ago(f.t)}</span>
+        <div class="row line"><span class="grow ellipsis" translate="no">{f.name}</span><span class="small soft">{size(f.size)} · {ago(f.t)}</span>
           {#if /^voice-note(-[0-9a-z]+)?\.(c2|ogg)$/.test(f.name)}<VoiceNote radio={rid} file={f.id} />{/if}
           <a class="button" href={`/api/radios/${rid}/files/${f.id}`} download={f.name}>Download</a>
-          {#if can}<button class="danger" onclick={async () => { await attempt(() => api(`/api/radios/${rid}/files/${f.id}`, 'DELETE')); loadFiles() }}>Delete</button>{/if}</div>
+          {#if can}<button class="danger" onclick={async () => { if (!confirm(`Delete "${f.name}"?`)) return; await attempt(() => api(`/api/radios/${rid}/files/${f.id}`, 'DELETE')); loadFiles() }}>Delete</button>{/if}</div>
       {:else}<p class="soft">No files yet.</p>{/each}
       <p class="small soft">Files from other users are untrusted. They are saved exactly as received and never opened here. Treat them as you would an attachment from a stranger.</p>
     </div>
@@ -267,7 +272,7 @@
       <div class="card">
         <div class="row hd"><h3 class="grow">Voicemail</h3>{#if vm.messages?.length}<SortPick s={vmSort} />{/if}</div>
         {#each vmSort.sort(vm.messages || []) as m (m.id)}
-          <div class="row line"><span class="grow">{clock(m.t)}{m.heard ? '' : ' · new'} · {m.name || nodeName(rid, m.from)} · {m.seconds} s</span>
+          <div class="row line"><span class="grow">{clock(m.t)}{m.heard ? '' : ' · new'} · <span translate="no">{m.name || nodeName(rid, m.from)}</span> · {m.seconds} s</span>
             <button onclick={() => playVm(m.id)}>Play</button>
             <button class="danger" onclick={async () => { if (confirm('Delete this message?')) { await attempt(() => call('voicemail_delete', { mid: m.id })); loadVm() } }}>Delete</button></div>
         {:else}<p class="small soft">No messages. Voicemail answers calls nobody takes; it is set up on the node page (Voice).</p>{/each}
@@ -277,26 +282,26 @@
       {#if !voiceAudio.inRoom}
         <h3>Voice rooms</h3>
         <p class="small soft">Partyline servers: group voice, like a radio net. They need a link of more than about 6 kbit/s, so not a slow LoRa setting.</p>
-        <div class="row wrap"><select bind:value={srvPick} class="grow" aria-label="Server"><option value="">Servers heard…</option>{#each servers as x (x.hash)}<option value={x.hash}>{x.name || x.hash.slice(0, 8)}{x.hops != null ? ` · ${x.hops} hops` : ''}{x.password ? ' 🔒' : ''}</option>{/each}</select>
+        <div class="row wrap"><select bind:value={srvPick} class="grow" aria-label="Server"><option value="">Servers heard…</option>{#each servers as x (x.hash)}<option value={x.hash} translate="no">{x.name || x.hash.slice(0, 8)}{x.hops != null ? ` · ${x.hops} hops` : ''}{x.password ? ' 🔒' : ''}</option>{/each}</select>
           <input bind:value={srvAddr} placeholder="or the server's address" maxlength="32" aria-label="Server address" />
           <input bind:value={srvRoom} placeholder="room (optional)" aria-label="Room" style="width:9em" /><button class="primary" onclick={joinRoom}>Join</button></div>
       {:else}
-        <div class="row wrap"><h3 class="grow" style="margin:0">{rooms?.server_name || rooms?.server}{rooms?.state !== 'connected' ? ` (${rooms?.state})` : ''}</h3>
+        <div class="row wrap"><h3 class="grow" style="margin:0"><span translate="no">{rooms?.server_name || rooms?.server}</span>{rooms?.state !== 'connected' ? ` (${rooms?.state})` : ''}</h3>
           <select value={rooms?.mode} onchange={async (e) => { rooms = await attempt(() => call('rooms_mode', { mode: e.currentTarget.value })) }} aria-label="How to talk" style="width:auto">
             <option value="ptt">Push to talk</option><option value="vox">When I speak</option><option value="open">Open microphone</option></select>
-          <label class="row"><input type="checkbox" checked={rooms?.muted} onchange={(e) => attempt(() => call('rooms_mute', { muted: e.currentTarget.checked }))} style="width:auto" /> mute</label>
+          <label class="row"><input type="checkbox" checked={rooms?.muted} onchange={(e) => attempt(() => call('rooms_mute', { muted: e.currentTarget.checked }))} style="width:auto" /> Mute</label>
           <button class="danger" onclick={leaveRoom}>Leave</button></div>
-        {#if rooms?.motd}<p class="small soft">{rooms.motd}</p>{/if}
+        {#if rooms?.motd}<p class="small soft" translate="no">{rooms.motd}</p>{/if}
         {#if rooms?.mode === 'ptt'}<div class="row"><button class="ptt" class:on={talking} onpointerdown={(e) => { e.preventDefault(); ptt(true) }} onpointerup={() => ptt(false)} onpointerleave={() => ptt(false)}>Hold to talk</button>
           <span class="small soft">or hold the space bar</span>{#if rooms?.transmitting}<span class="small on-air">● on the air</span>{/if}</div>{/if}
         <table class="small"><thead><tr><SortTh s={roomSort} key="name" /><SortTh s={roomSort} key="people" /><th></th></tr></thead><tbody>
-          {#each roomSort.sort(rooms?.rooms || []) as r (r.id)}<tr><td>{#if r.id === rooms.room}<b>{r.name}</b>{:else}{r.name}{/if}{r.locked ? ' 🔒' : ''} <span class="soft">{r.profile}</span></td><td>{r.people}</td>
-            <td>{#if r.id === rooms.room}you are here{:else}<button onclick={async () => { await attempt(() => call('rooms_move', { room: r.name })); loadRooms() }}>Go here</button>{/if}</td></tr>{/each}
+          {#each roomSort.sort(rooms?.rooms || []) as r (r.id)}<tr><td><span translate="no">{#if r.id === rooms.room}<b>{r.name}</b>{:else}{r.name}{/if}</span>{r.locked ? ' 🔒' : ''} <span class="soft">{r.profile}</span></td><td>{r.people}</td>
+            <td>{#if r.id === rooms.room}You are here{:else}<button onclick={async () => { await attempt(() => call('rooms_move', { room: r.name })); loadRooms() }}>Go here</button>{/if}</td></tr>{/each}
         </tbody></table>
-        <p class="small"><b>Here:</b> {#each here as p, i (p.id)}{i ? ', ' : ''}<span class:on-air={p.talking}>{p.talking ? '🔊 ' : ''}{p.name}{p.me ? ' (you)' : ''}{p.muted ? ' 🔇' : ''}</span>{:else}nobody{/each}</p>
+        <p class="small"><b>Here:</b> {#each here as p, i (p.id)}{i ? ', ' : ''}<span class:on-air={p.talking}>{p.talking ? '🔊 ' : ''}<span translate="no">{p.name}</span>{p.me ? ' (you)' : ''}{p.muted ? ' 🔇' : ''}</span>{:else}Nobody{/each}</p>
         <form class="row" onsubmit={async (e) => { e.preventDefault(); if (roomText.trim()) { await attempt(() => call('rooms_say', { text: roomText.trim() })); roomText = '' } }}>
           <input bind:value={roomText} placeholder="A text message to the room" maxlength="500" class="grow" aria-label="Text to the room" /><button>Send</button></form>
-        {#each roomLog as l}<div class="small soft">{l}</div>{/each}
+        {#each roomLog as l}<div class="small soft" translate="no">{l}</div>{/each}
         {#if rooms?.error}<p class="small" style="color:var(--bad, #c0392b)">{rooms.error}</p>{/if}
         {#if voiceAudio.error}<p class="small" style="color:var(--bad, #c0392b)">{voiceAudio.error}</p>{/if}
       {/if}
@@ -309,7 +314,7 @@
       <p>{#if hold?.node}Selected: <code>{hold.node}</code> <button onclick={() => choose(null)}>Clear</button> <button class="primary" onclick={async () => { const t = await attempt(() => call('sync')); if (t) say(t) }}>Sync now</button>{:else}<span class="soft">None selected. Messages to offline peers will fail.</span>{/if}</p>
       {#if hold?.heard?.length}<div class="row"><span class="grow"></span><SortPick s={propSort} /></div>{/if}
       {#each propSort.sort(hold?.heard || []) as h (h.id)}
-        <div class="row line"><span class="grow ellipsis">{h.name} <code class="small soft">{h.id.slice(0, 12)}…</code></span><span class="small soft">heard {ago(h.t)}{h.hops != null ? ` · ${h.hops} hops` : ''}</span>
+        <div class="row line"><span class="grow ellipsis"><span translate="no">{h.name}</span> <code class="small soft">{h.id.slice(0, 12)}…</code></span><span class="small soft">heard {ago(h.t)}{h.hops != null ? ` · ${h.hops} hops` : ''}</span>
           <button onclick={() => choose(h.id)} disabled={hold?.node === h.id}>{hold?.node === h.id ? 'Selected' : 'Select'}</button></div>
       {:else}<p class="soft small">No propagation nodes heard yet.</p>{/each}
       <form class="row" onsubmit={(e) => { e.preventDefault(); if (/^[0-9a-fA-F]{32}$/.test(manual.trim())) { choose(manual.trim().toLowerCase()); manual = '' } else say('An address is 32 hexadecimal characters.') }}>
@@ -321,8 +326,9 @@
 <svelte:window onkeydown={(e) => key(e, true)} onkeyup={(e) => key(e, false)} />
 
 <style>
-  .ptt { border-radius: 30px; padding: 0.7em 2em; font-size: 1.1em; user-select: none; touch-action: none; } .ptt.on { background: #c0392b; color: #fff; border-color: #c0392b; }
-  .on-air { color: #1e8449; font-weight: 600; }
+  .ptt { border-radius: 30px; padding: 0.7em 2em; font-size: 1.1em; user-select: none; touch-action: none; } .ptt.on { background: var(--bad); color: var(--bg); border-color: var(--bad); }
+  .on-air { color: var(--ok); font-weight: 600; }
+  .warn { color: color-mix(in srgb, var(--ok) 40%, var(--bad)); }
   .page { flex: 1; overflow-y: auto; padding: 1em; display: flex; flex-direction: column; gap: 0.8em; min-width: 0; }
   .cols { display: flex; gap: 0.8em; align-items: flex-start; flex: 1; min-height: 0; } .hosts { width: 17em; flex: none; } .reader { flex: 1; min-width: 0; }
   .host { display: flex; flex-direction: column; width: 100%; text-align: left; margin-bottom: 0.3em; } .host.on { border-color: var(--accent); }

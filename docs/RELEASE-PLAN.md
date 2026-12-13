@@ -1,6 +1,11 @@
 # Release plan: Lite and Super, plugins on API version 2, Docker first (MeshFu 0.99)
 
-Status: plan, 2026-12-09. The work for MeshFu 0.99.0 and MeshFu Loom 0.99.0. The permission and API design it rests
+> **Status, 2026-12-12.** The plan of 2026-12-09, kept for the record; it was carried out in 0.99.0 (see "Where it
+> stands"), and development continues at 0.99.1.3; 1.0 is not released. The official plugins are in the meshfu-plugins
+> repository, and interface version 1 (a plugin as one HTML file) is removed. The present is described in
+> [PLUGIN-HOST.md](PLUGIN-HOST.md), [PLUGINS.md](PLUGINS.md), [API.md](API.md) and [CONTAINER.md](CONTAINER.md).
+
+Plan, 2026-12-09. The work for MeshFu 0.99.0 and MeshFu Loom 0.99.0. The permission and API design it rests
 on is in [API-PLAN.md](API-PLAN.md).
 
 ## The idea
@@ -32,7 +37,9 @@ plugins.
 ## Interface version 2 for every plugin
 
 - All official plugins move to interface version 2: the same scopes and grants as third-party plugins.
-- Version 1 is deprecated in 0.99 (plugins written for it still load, with a notice) and removed in 1.0.
+- Version 1 (a plugin as one HTML file with its permissions in comment lines) was deprecated in 0.99 and is removed:
+  MeshFu no longer loads such files, and the Plugin manager names any that a server still holds. A plugin with a
+  one-file screen is now a folder with a manifest ([PLUGINS.md](PLUGINS.md)).
 - **Where plugins run, chosen at first start:**
   - **standard (the default):** official plugins run inside MeshFu's process, through the version 2 interface,
     keeping memory low; third-party plugins run in their own sandboxed process;
@@ -70,8 +77,8 @@ checksums.
 | Core images | MeshFu, Loom (Lite), per machine type | ghcr.io and Docker Hub; saved image files in each release |
 | Super pack | every official plugin, per machine type | a layer in the `-super` images; a file in each release |
 | Plugin files | one per plugin (and machine type where needed), with its own dependencies | releases of the plugin repositories |
-| Data packs | translation language pairs; server images we may share: Mumble, MediaMTX, OpenTAKServer | releases of their own; OpenTAKServer rebuilt monthly from its repository |
-| Maps | not ours to ship | downloaded from their official sources (OpenStreetMap, Protomaps builds, USGS); for offline machines, a list of links and checksums to fetch elsewhere and carry over |
+| Data packs | translation language pairs; the voice and video servers' images as their makers publish them (Mumble, MediaMTX). No TAK server: each is fetched from its makers, never built or published by us | a release of their own |
+| Maps | not ours to ship | fetched from their official sources (OpenStreetMap, Protomaps builds, USGS); for offline machines, a list of links and checksums to fetch elsewhere and carry over |
 
 Every file has a SHA-256 checksum and MeshFu's signature, checked with no internet before use.
 
@@ -93,18 +100,17 @@ Every file has a SHA-256 checksum and MeshFu's signature, checked with no intern
 - **Proof of origin:** images signed, with a list of what is inside (an SBOM) and how they were built; the offline
   files also carry MeshFu's own signatures.
 - **Building:** a version tag starts GitHub Actions: both machine types (GitHub's ARM runners), images pushed to
-  both registries, files saved, checksums and signatures, all attached to the release. A monthly job rebuilds the
-  OpenTAKServer data pack.
+  both registries, files saved, checksums and signatures, all attached to the release.
 
 ## Parts that cannot be bundled
 
 Some components may not be shipped by us: LXST (Loom Voice's voice library, CC BY-NC-ND), the official TAK Server
 (behind a tak.gov account), voice models whose license forbids it, closed programs. For each, a plugin shows a
-**Get it** button:
+**Get** button:
 
-- It downloads the tested version straight from the project's own release, onto this server, after showing the
-  license to accept. MeshFu checks the checksum it expects for that version.
-- **If the download fails** (no internet, a moved file, a site that needs signing in), it shows the project's own
+- It fetches the version the plugin names straight from the project's own release, onto this server, after showing
+  the license to accept. MeshFu checks the checksum it expects for that version.
+- **If fetching fails** (no internet, a moved file, a site that needs signing in), it shows the project's own
   website, the version to get, and which file to choose by its type for this machine (for example "the `.whl` for
   Linux arm64", "the `.zip`", "the `.tar.gz`"), not a full file name, since names change.
 - The file fetched elsewhere is then given to MeshFu with **Install from file**; MeshFu checks it against the expected
@@ -133,13 +139,13 @@ Some components may not be shipped by us: LXST (Loom Voice's voice library, CC B
 4d. The top bar: each radio's name, the words beside it and its color, chosen from its menu (done).
 5. Packaging: the plugin repositories' releases, the Super pack, data packs, Get it buttons.
 6. Docker: images, tags, both registries, compose setups, offline files, signatures, release workflows.
-7. Tests across all of it, then MeshFu 0.99.0 and Loom 0.99.0, released when you say.
+7. Tests across all of it, then MeshFu 0.99.0 and Loom 0.99.0.
 
 ## Where it stands (2026-12-09, evening)
 
 - Steps 1, 2, 4b, 4c, 4d: done.
 - Step 3: 19 of the 27 built-ins moved into plugins (Map layers and Reticulum files and pages became core screens).
-  The TAK cluster (TAK Server, TAK stress test, the five server managers, the TAK installer) and Provisioner wait for
+  The TAK cluster (TAK Server, TAK stress test, the five server managers) and Provisioner wait for
   the decisions in PLUGIN-INVENTORY.md.
 - Step 4 (Loom): not started. Loom's plugins are handed the whole Reticulum engine, which cannot cross into a
   sandboxed process: Loom needs its own scope set and a decision on how far to isolate. Loom 0.99 must also carry the
@@ -151,18 +157,18 @@ Some components may not be shipped by us: LXST (Loom Voice's voice library, CC B
   (runs on a version tag; takes the signed plugin files from the meshfu-plugins release of that version, so the private key never goes to GitHub; Docker Hub only when DOCKERHUB_USERNAME and DOCKERHUB_TOKEN are set). The Lite image
   is mostly the map-file libraries (rasterio, fiona, pyproj: about 290 MB) and the Docker command-line tool, which
   only the Full setup needs: either could move out to slim it further.
-- The test install runs the 0.99 Super image (backup before the update in its data folder).
 
 Decisions later on 2026-12-09:
-- TAK is the exception: the TAK cluster and Provisioner stay in the core. Step 3 is done (19 moved, 2 became core
-  screens, the rest stay core).
+- TAK is the exception: the TAK cluster and Provisioner stay in the core, and so does Node groups. Step 3 is done (19
+  moved, 2 became core screens, the rest stay core).
 - Loom: plugins stay inside Loom (Loom is its own process, apart from MeshFu) but get only the permissions they declare
   and an administrator allows. Done (Loom a1eb705); Voice and Library declare theirs.
 - Map files: GeoTIFF and files of shapes are read by the Map files plugin. Whenever something needs a plugin that is
   missing or off, the page shows what it may do and its security implications, and installs or turns it on in one
   press, with no restart.
 - Get it and data packs: done. A plugin lists parts it may not ship ("components": LXST for Reticulum radios); the
-  page shows the license, downloads the tested version and checks it, or installs it from a file; Plugins shows
-  "Parts to get" and "Data packs". Data packs (tools/datapack.py: translation models, server images, the
-  OpenTAKServer project) are signed, installed from a file, this machine's store (`meshfu packs add`) or the project's
-  "data-packs" release, which is not published yet. The TAK installer uses a pack's images and project when present.
+  page shows the license, fetches the version the plugin names and checks it, or installs it from a file; Plugins shows
+  "Parts to get" and "Data packs". Data packs (tools/datapack.py: translation models and the voice and video
+  servers' images) are signed, installed from a file, this machine's store (`meshfu packs add`) or the project's
+  "data-packs" release, which is not published yet. No TAK server is in a pack, and MeshFu installs none (decided 2026-12-12): it
+  connects to the TAK server a person has.

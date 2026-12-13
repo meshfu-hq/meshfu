@@ -52,3 +52,67 @@ def test_a_stale_break_glass_code_is_refused():
     s._run("UPDATE glass SET expires=?", (time.time() - 1,))
     with pytest.raises(AuthError):
         a.glass_redeem(code)
+
+
+def test_parallel_wrong_passwords_are_all_counted(monkeypatch):
+    """Sign-ins run in a thread pool and the password check is slow: a burst of parallel guesses is still limited to five."""
+    import threading
+    import meshfu.core.auth as A
+    s, a = make()
+    slow = A._check_pw
+    monkeypatch.setattr(A, "_check_pw", lambda p, stored: (time.sleep(0.05), slow(p, stored))[1])
+    out, go = [], threading.Barrier(30)
+
+    def guess():
+        go.wait()
+        try:
+            a.check("ann", "a wrong guess")
+        except AuthError as e:
+            out.append(str(e))
+    ts = [threading.Thread(target=guess) for _ in range(30)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert sum("Incorrect" in m for m in out) == 5 and sum("Too many" in m for m in out) == 25
+    with pytest.raises(AuthError, match="Too many"):
+        a.login("ann", "correct horse")                                # the right one waits too
+
+
+def test_right_password_after_a_few_wrong_ones_and_many_other_names():
+    s, a = make()
+    for _ in range(4):
+        with pytest.raises(AuthError, match="Incorrect"):
+            a.check("ann", "wrong")
+    assert a.check("ann", "correct horse")["name"] == "ann"           # under the limit: in, and the count starts again
+    for _ in range(5):
+        with pytest.raises(AuthError):
+            a.check("ann", "wrong")
+    a._fails.update({"name%d" % i: [time.time()] for i in range(10001)})   # failing once for 10,001 other names
+    with pytest.raises(AuthError, match="Incorrect"):
+        a.check("someone else", "x")
+    with pytest.raises(AuthError, match="Too many"):
+        a.check("ann", "correct horse")                                # still refused: not forgotten with the rest
+    a._fails.update({"old%d" % i: [time.time() - 3600] for i in range(10001)})
+    with pytest.raises(AuthError):
+        a.check("one more", "x")
+    assert not any(k.startswith("old") for k in a._fails) and "ann" in a._fails   # old ones go, recent ones stay
+
+
+def test_a_non_ascii_token_is_not_valid():
+    s, a = make()
+    assert a.who("\xe9") is None and a.who("toké") is None and a.who("tok")["role"] == "admin"
+
+
+def test_values_of_another_type_are_refused_not_crashed():
+    s, a = make()
+    for bad in ((["ann"], "admin", "correct horse"), ("bob", "admin", 12345678), ("bob", {"x": 1}, "correct horse")):
+        with pytest.raises(AuthError):
+            a.add_account(*bad)
+    with pytest.raises(AuthError):
+        a.edit_account(1, "ann", password=12345678)
+    with pytest.raises(AuthError):
+        a.edit_account(1, "ann", role=["admin"])
+    with pytest.raises(AuthError):
+        a.check(["ann"], "correct horse")
+    with pytest.raises(AuthError):
+        a.check("ann", b"correct horse")
+    assert a.who(12345) is None and a.who(b"tok") is None and a.who("tök") is None

@@ -88,3 +88,56 @@ def test_tak_on_the_sheet(client):
     assert s["tak"]["enroll"]["qr"].startswith("data:image/svg+xml") and "generated-secret" not in str(s) and "link" not in s["tak"]["enroll"]   # the password rides in the code only
     s2 = client.post("/api/provision/sheet", json={"kit": k["id"], "who": "Bob", "base": "https://mesh.example:8200", "tak": False}, headers=H).json()
     assert s2["tak"] is None and made == ["Ann_2"]
+
+
+def test_tak_packages_are_deleted_when_their_link_ends(tmp_path):
+    import types
+    from meshfu.services import provision as P
+    old = tmp_path / "provision-0123456789ab.zip"
+    old.write_bytes(b"creds")
+    os.utime(old, (time.time() - P.LINK_S - 60,) * 2)
+    fresh = tmp_path / "provision-aaaaaaaaaaaa.zip"
+    fresh.write_bytes(b"creds")
+    mapfile = tmp_path / "valley.mbtiles"
+    mapfile.write_bytes(b"map")
+    p = P.Provision(None, None, types.SimpleNamespace(data_dir=str(tmp_path)), None, None)
+    assert not old.exists() and fresh.exists()                                     # left over from before a restart: gone
+    p.links["t"] = {"files": [("a-tak.zip", str(fresh), "application/zip"), ("valley.mbtiles", str(mapfile), "application/octet-stream")], "until": time.time() - 1}
+    assert p.fetch("t", 0) is None
+    assert not fresh.exists() and mapfile.exists() and p.links == {}               # the package goes, a map file never
+
+
+def test_meshcore_channel_link_quotes_the_name(client, monkeypatch):
+    from meshfu.services import provision as P
+    monkeypatch.setattr(P, "qr_svg", lambda text: text)
+    lib = client.app.state.provision.library
+    lib.add("Fire & EMS", base64.b64encode(bytes(16)).decode())
+    ids = {r["name"]: r["id"] for r in client.get("/api/provision", headers=H).json()["library"]}
+    k = kit(client, name="Fire", channels=[ids["Fire & EMS"]], maps=[])
+    s = client.post("/api/provision/sheet", json={"kit": k["id"], "who": "Ann", "base": "https://mesh.example:8200"}, headers=H).json()
+    assert s["mesh"]["meshcore"][0]["qr"] == "meshcore://channel/add?name=Fire%20%26%20EMS&secret=" + "00" * 16
+
+
+def test_this_server_as_the_tak_server_of_a_kit(client):
+    """SifuTAK itself can be a kit's TAK server: the sheet then carries a code that fetches the person's own connection
+    package. It is offered only while TAK devices lets devices in with certificates."""
+    import io, socket, zipfile
+    assert not [s for s in client.get("/api/provision", headers=H).json()["servers"] if s["id"] == "sifutak"]       # not offered: TAK devices is disabled
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+    client.put("/api/plugins/takdevices", json={"enabled": True}, headers=H)
+    client.put("/api/tak", json={"files": {"on": False}, "serve": {"on": True, "port": port, "tls": True}}, headers=H)
+    offered = client.get("/api/provision", headers=H).json()["servers"]
+    assert offered[0] == {"id": "sifutak", "name": "This server (SifuTAK)", "kind": "sifutak"}
+    k = kit(client, tak={"server": "sifutak", "team": "Green", "role": "Team Lead"})
+    sheet = client.post("/api/provision/sheet", json={"kit": k["id"], "who": "Ann 2", "base": "https://192.0.2.10:8200"}, headers=H).json()
+    t = sheet["tak"]
+    assert t["server"] == "SifuTAK" and t["team"] == "Green" and t["user"] == "Ann_2" and t["enroll"] is None and "<svg" in t["package"]["qr"] and t["package"]["name"] == "Ann_2-tak.zip"
+    got = client.get(t["package"]["url"].replace("https://192.0.2.10:8200", ""))                                  # the link on the sheet, no sign-in
+    z = zipfile.ZipFile(io.BytesIO(got.content))
+    assert got.status_code == 200 and "cert/Ann_2.p12" in z.namelist() and ":%d:ssl" % port in z.read("cert/config.pref").decode()      # this server's own address when it listens on one
+    assert [c["name"] for c in client.get("/api/tak/enroll", headers=H).json()["issued"]] == ["Ann_2"]             # and it is among the certificates that can be revoked
+    # without TLS there is no certificate to hand out: said in words, nothing made
+    client.put("/api/tak", json={"serve": {"tls": False}}, headers=H)
+    r = client.post("/api/provision/sheet", json={"kit": k["id"], "who": "Bob", "base": "https://192.0.2.10:8200"}, headers=H)
+    assert r.status_code == 400 and "TAK devices" in r.json()["detail"]
+    client.put("/api/tak", json={"serve": {"on": False}}, headers=H)

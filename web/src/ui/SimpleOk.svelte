@@ -8,6 +8,7 @@
   import { t } from '../lib/i18n.svelte'
   import { api } from '../lib/api'
   import { car, startWatch } from '../lib/car.svelte'
+  import { dateText, timeText } from '../lib/prefs.svelte'
 
   let { kids = false }: { kids?: boolean } = $props()
   const safetyOn = $derived(app.plugins.some((p: any) => p.id === 'safety' && p.enabled))
@@ -37,11 +38,11 @@
 </script>
 
 {#if !safetyOn}
-  <p>This needs the Safety plugin. Ask the person who runs MeshFu to switch it on and to put you in a circle of people to tell.</p>
+  <p>This needs the Safety plugin. Ask the person who runs MeshFu to enable it and to put you in a circle of people to tell.</p>
 {:else}
   {#if bar?.asks?.length}<div class="ask">{bar.asks[0].question || 'Are you OK?'} <span class="small">Answer with a button below.</span></div>{/if}
   {#if bar?.timer}
-    <div class="ask" class:late={bar.timer.state === 'missed'}><span>{bar.timer.state === 'missed' ? t('Your check-in is late.') : t('Check in by {time}.', { time: due?.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) || '' })}</span>
+    <div class="ask" class:late={bar.timer.state === 'missed'}><span>{bar.timer.state === 'missed' ? t('Your check-in is late.') : t('Check in by {time}.', { time: due ? (dateText(due) === dateText(new Date()) ? '' : dateText(due) + ' ') + timeText(due) : '' })}</span>
       {#if bar.timer.what}<span>{bar.timer.what}</span>{/if} <span class="small">"I'm OK" checks you in.</span></div>
   {/if}
   {#if bar?.ask_code}<label class="code">Your check-in code <input bind:value={code} inputmode="numeric" autocomplete="off" type="password" maxlength="12" /></label>{/if}

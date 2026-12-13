@@ -6,7 +6,7 @@
 #   ./install.sh --listen 127.0.0.1   answer on this machine only (for use behind a web server of your own)
 #   ./install.sh --yes           ask nothing (for a script)
 #   ./install.sh --super         MeshFu Super: every official plugin (Lite, the default, is the Meshtastic and MeshCore radios)
-#   ./install.sh --full          the Full setup: also the TAK installer and the TAK, voice and video server management
+#   ./install.sh --full          the Full setup: also the voice and video servers and TAK server management
 #                                (a privileged container with the Docker socket: full control of this machine)
 #   ./install.sh --more-serial   also the computer's own serial ports (ttyS0-3), a Raspberry Pi's serial port (ttyAMA)
 #                                and Bluetooth serial ports (rfcomm); USB serial radios need nothing extra
@@ -122,7 +122,6 @@ services:
     environment:
       MESHFU_PORT: "${PORT}"
       MESHFU_TLS: "self"
-      MESHFU_LOCAL_HOST: "host.docker.internal"
     volumes:
       - ./data:/data
       - /var/run/docker.sock:/var/run/docker.sock
@@ -207,7 +206,7 @@ echo "  On this machine:    https://localhost:${PORT}/"
 [ "$WSL" = 1 ] && echo "  From Windows:       https://localhost:${PORT}/   (the same address, in a Windows browser)"
 [ "$WSL" = 0 ] && [ -n "$ADDR" ] && [ "$LISTEN" = 0.0.0.0 ] && echo "  From the network:   https://${ADDR}:${PORT}/"
 echo "  The browser will warn about the certificate the first time: MeshFu made it for itself."
-echo "  The first visit makes the administrator account. After that, MeshFu offers to install a TAK server (optional)."
+echo "  The first visit makes the administrator account."
 echo
 echo "  Everything is in:   $DIR"
 echo "  Stop:               cd $DIR && $D compose down"

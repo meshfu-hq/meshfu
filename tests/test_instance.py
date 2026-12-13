@@ -11,7 +11,7 @@ from meshfu.config import Config
 H = {"Authorization": "Bearer tok"}
 KEY = base64.b64encode(bytes(range(32))).decode()
 HOOK_SECRET, PHRASE = "hook-secret-xyz-123", "correct horse battery staple"
-PLUGIN = "<!-- name: Hello -->\n<!-- needs: nodes -->\n<!-- option: greet | Greeting | text | hi -->\n<p>hello</p>\n"
+OLD_PLUGIN = "<!-- name: Hello -->\n<!-- needs: nodes -->\n<p>hello</p>\n"       # a single-file plugin of interface version 1
 
 
 def server(tmp_path, name):
@@ -40,9 +40,8 @@ def a(tmp_path):
     c.post("/api/accounts", json={"name": "vic", "role": "operator", "password": "vic password 1"}, headers=H)
     assert c.post("/api/hooks", json={"url": "http://127.0.0.1:9/x", "kinds": ["message"], "secret": HOOK_SECRET}, headers=H).status_code == 200
     c.post("/api/library", json={"name": "Family", "key_b64": KEY}, headers=H)
-    c.post("/api/plugins", json={"id": "hello", "code": PLUGIN}, headers=H)
-    c.put("/api/plugins/hello", json={"enabled": True}, headers=H)
-    c.put("/api/plugins/hello/options", json={"greet": "howdy"}, headers=H)
+    c.put("/api/plugins/groups", json={"enabled": True}, headers=H)                # a built-in feature that starts off
+    c.put("/api/plugins/trip/store/last", json={"value": {"km": 3.2}}, headers=H)  # what an account keeps in a plugin's page
     assert wait(lambda: c.get("/api/radios/dm1/nodes", headers=H).json())
     node = c.get("/api/radios/dm1/nodes", headers=H).json()[0]["node_id"]
     assert c.patch("/api/radios/dm1/nodes/%s" % node, json={"nickname": "Uncle Bob", "team": True}, headers=H).status_code == 200
@@ -56,6 +55,9 @@ def a(tmp_path):
 
 
 def test_export_with_passphrase_and_import_into_a_fresh_server(a, tmp_path):
+    # what a plugin was granted (an optional permission withheld) and an operator's own choice travel with it
+    a.app.state.store.set_grants("someplug", [("nodes:read", True, True), ("map:draw", False, False), ("positions:read", False, True)])
+    a.app.state.store.set_choice("someplug", "vic", "positions:read", False)
     r = a.post("/api/instance/export", json={"passphrase": PHRASE}, headers=H)
     assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
     text = r.text
@@ -63,7 +65,14 @@ def test_export_with_passphrase_and_import_into_a_fresh_server(a, tmp_path):
         assert secret not in text, secret                                           # nothing secret in the clear
     doc = yaml.safe_load(text)
     assert doc["format"] == "meshfu-instance" and doc["secrets"]["kdf"] == "scrypt"
-    assert [r["id"] for r in doc["tables"]["radios"]] == ["dm1"] and doc["files"]["plugins/hello.html"] == PLUGIN
+    assert [r["id"] for r in doc["tables"]["radios"]] == ["dm1"] and not [f for f in doc["files"] if f.startswith("plugins/")]
+    # a file exported by a version that still had single-file plugins: the plugin file in it is left out on import
+    doc["files"]["plugins/hello.html"] = OLD_PLUGIN
+    # only the settings files export writes are ever written by an import: not code on a plugin's import path, not
+    # anything else in the data folder
+    doc["files"].update({"plugin-data/radio-reticulum/components/sitecustomize.py": "import os\n", "./plugins/x/1.0/meshfu-plugin.json": "{}",
+                         "plugin-data/handhelds/lists/../../../secret.key": "x", "sticks.json": "{}"})
+    text = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=120)
 
     b = server(tmp_path, "b")
     try:
@@ -86,11 +95,16 @@ def test_export_with_passphrase_and_import_into_a_fresh_server(a, tmp_path):
         from meshfu.core.secrets import Vault
         v = Vault(os.path.join(str(tmp_path / "b"), "secret.key"))
         assert v.open(hook["secret"]) == HOOK_SECRET and v.open(lib["key_b64"]) == KEY     # sealed again with B's own key
-        assert st.store._one("SELECT enabled FROM plugins WHERE id='hello'")["enabled"]
-        assert os.path.isfile(os.path.join(str(tmp_path / "b"), "plugins", "hello.html"))
+        assert st.store._one("SELECT enabled FROM plugins WHERE id='groups'")["enabled"]
+        assert not os.path.exists(os.path.join(str(tmp_path / "b"), "plugins", "hello.html"))
+        assert st.store._one("SELECT value FROM plugin_store WHERE plugin='trip' AND key='last'")["value"] == '{"km": 3.2}'
         note = st.store._one("SELECT nickname, team, tags FROM nodes WHERE node_id=?", (a.node,))
         assert note == a.app.state.store._one("SELECT nickname, team, tags FROM nodes WHERE node_id=?", (a.node,)) and note["nickname"] == "Uncle Bob"
         assert os.path.isfile(os.path.join(str(tmp_path / "b"), "plugin-data", "handhelds", "lists", "index.json"))
+        assert os.path.isfile(os.path.join(str(tmp_path / "b"), "sticks.json"))
+        assert not os.path.exists(os.path.join(str(tmp_path / "b"), "plugin-data", "radio-reticulum", "components", "sitecustomize.py"))
+        assert not os.path.exists(os.path.join(str(tmp_path / "b"), "plugins", "x"))
+        assert st.store.grants("someplug") == a.app.state.store.grants("someplug") and st.store.choices("someplug", "vic") == {"positions:read": False}
         # the imported account signs in with its old password on the new server
         assert b.post("/api/login", json={"name": "vic", "password": "vic password 1"}).status_code == 200
     finally:

@@ -45,28 +45,45 @@
     return () => { ro.disconnect(); mo.disconnect() }
   })
   fetchPart(panesOf.MapView).catch(() => {})      // the map is on most first screens: its file is asked for while the page starts
-  onMount(async () => {
-    await attempt(start); ready = true
-    if (app.me && !simpleLevel()) {              // plugins' page parts: their map layers, node buttons, bars and settings (never for adult or kid accounts)
-      taps.add((e) => { emitToPlugins(e.kind, e.radio || '', e.data); if (e.kind === 'plugins') refreshPagePlugins() })
-      startPagePlugins()
-      // the other panes' files, fetched quietly once the page is up: each then opens at once, also without the server
-      const later = Object.entries(panesOf).filter(([name]) => name !== 'SimpleView' && name !== 'KidsView' && (app.me?.role === 'admin' || !['Admin', 'TakInstall', 'FirstStart'].includes(name))).map(([, load]) => load)
-      setTimeout(() => warm(later), 2500)
-    }
+  onMount(async () => { await attempt(start); ready = true })
+  // plugins' page parts: their map layers, node buttons, bars and settings (never for adult or kid accounts). Started for
+  // the account signed in, also one that signs in later on this page; when that account goes (signed out, or another
+  // signs in) the page reloads, as there is no way to stop them all and they must not run on for the next account
+  let pluginsFor = ''
+  $effect(() => {
+    if (!ready) return
+    const who = app.me && !simpleLevel() ? app.me.name + '\n' + app.me.role : ''
+    if (pluginsFor && who !== pluginsFor) { location.reload(); return }
+    if (!who || pluginsFor) return
+    pluginsFor = who
+    taps.add((e) => { emitToPlugins(e.kind, e.radio || '', e.data); if (e.kind === 'plugins') refreshPagePlugins() })
+    startPagePlugins()
+    // the other panes' files, fetched quietly once the page is up: each then opens at once, also without the server
+    const later = Object.entries(panesOf).filter(([name]) => name !== 'SimpleView' && name !== 'KidsView' && (app.me?.role === 'admin' || !['Admin', 'FirstStart'].includes(name))).map(([, load]) => load)
+    setTimeout(() => warm(later), 2500)
   })
 
   const openIncidents = $derived(app.incidents.filter((i) => i.state === 'open').length)
   const alarm = $derived(app.incidents.find((i) => i.state === 'open' && !i.seen && !i.drill && !i.mine && i.severity <= 1))
   const unread = $derived(app.threads.reduce((n, t) => n + (t.unread || 0), 0))
   $effect(() => { document.title = (unread ? `(${unread}) ` : '') + 'MeshFu' })
+  // plugins whose pane is about MeshFu itself, not something to do with it: listed in the bar's last box ("System")
+  const SYSTEM_PLUGINS = ['resources']
+  // a bundle's plugins (SifuTAK) have a box of their own in the bar, named after the bundle; the other plugins are "Utilities"
+  const bundleOf = (id?: string) => (id && id.startsWith('plugin:') && app.plugins.find((p) => p.id === id.slice(7))?.bundle) || ''
+  const bundleName = (b: string) => app.plugins.find((p) => p.bundle === b)?.bundle_name || b
+  const utility = (id?: string) => !!id && id.startsWith('plugin:') && !SYSTEM_PLUGINS.includes(id.slice(7)) && !bundleOf(id)
+  // which box a pane is in: a bundle's, the other plugins', or MeshFu's own (the first box and the last, "System")
+  const box = (id?: string) => (!id ? '' : bundleOf(id) ? 'bundle:' + bundleOf(id) : utility(id) ? 'utility' : 'own')
   // every pane there is: [name, title, icon]. Plugins that are switched on come after the built-in panes.
   const all = $derived([
     ['map', t('Map'), '🗺️'], ['inbox', t('Inbox'), '💬'], ['incident', t('Incidents'), '🚨'], ['links', t('Connections'), '🔗'], ['contacts', t('Contacts'), '👥'], ['monitor', t('Monitor'), '📡'], ['radios', t('Radios'), '📻'], ['layers', t('Map layers'), '🗺️'],
     ...(app.radios.some((r) => (r.about?.extras || []).includes('files')) ? [['reticulum', t('Reticulum files and pages'), '📚']] : []),
-    ...app.plugins.filter((p) => p.enabled && (p.api !== 2 || p.page)).map((p) => ['plugin:' + p.id, t(p.name), p.icon || '🧩']),
+    ...app.plugins.filter((p) => p.enabled && (p.source === 'built' || p.page) && p.bundle && !SYSTEM_PLUGINS.includes(p.id)).map((p) => ['plugin:' + p.id, t(p.name), p.icon || '🧩']),
+    ...app.plugins.filter((p) => p.enabled && (p.source === 'built' || p.page) && !p.bundle && !SYSTEM_PLUGINS.includes(p.id)).map((p) => ['plugin:' + p.id, t(p.name), p.icon || '🧩']),
     ['mymesh', t('My mesh'), '📶'], ['help', t('Help'), '❓'],
-    ['plugins', t('Plugin manager'), '🧩'], ['look', t('Settings'), '⚙️'], ...(app.me?.role === 'admin' ? [['takinstall', t('TAK installer'), '🧰'], ['admin', t('Admin'), '🛡️']] : []),
+    ...app.plugins.filter((p) => p.enabled && (p.source === 'built' || p.page) && SYSTEM_PLUGINS.includes(p.id)).map((p) => ['plugin:' + p.id, t(p.name), p.icon || '🧩']),
+    ['plugins', t('Plugin manager'), '🧩'], ['look', t('Settings'), '⚙️'], ...(app.me?.role === 'admin' ? [['admin', t('Admin'), '🛡️']] : []),
   ] as [string, string, string][])
   // the left bar: the user's own order first, anything new after it; hidden items are left out (Appearance always stays)
   const ordered = $derived(arrange(all, prefs.order))
@@ -94,9 +111,15 @@
   $effect(() => { const tick = setInterval(() => (now = new Date()), hasChips ? 1000 : 5000); return () => clearInterval(tick) })
   const span = (ms: number) => { const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600); return (h ? h + ':' + String(Math.floor(s / 60) % 60).padStart(2, '0') : Math.floor(s / 60)) + ':' + String(s % 60).padStart(2, '0') }
   $effect(() => {                              // a countdown that has run out sounds once, says so, and leaves the bar
-    for (const [cid, c] of Object.entries(app.chips)) if (c.until && now.getTime() >= c.until) { const [pl, key] = cid.split(':'); setChip(pl, key, null); if (c.ring) chime(); say(c.label + ' finished') }
+    for (const [cid, c] of Object.entries(app.chips)) if (c.until && now.getTime() >= c.until) { const i = cid.indexOf(':'); setChip(cid.slice(0, i), cid.slice(i + 1), null);      // split at the first colon only: a plugin's key may hold one
+      if (c.ring) chime(); say(c.label + ' finished') }
   })
   let drawer = $state(false)                 // on a narrow screen the left bar slides over the page
+  // the same width as the CSS below: there the closed drawer is off screen, so it is also kept out of the Tab order
+  const phone = window.matchMedia('(max-width: 800px)')
+  let narrow = $state(phone.matches), sideNav = $state<HTMLElement>()
+  onMount(() => { const f = () => (narrow = phone.matches); phone.addEventListener('change', f); return () => phone.removeEventListener('change', f) })
+  $effect(() => { if (drawer && narrow) requestAnimationFrame(() => sideNav?.querySelector<HTMLElement>('.items button')?.focus()) })
   const lightNow = $derived(look.theme === 'light' || look.theme === 'contrast')
   function flipTheme() { prefs.theme = lightNow ? 'dark' : 'light'; prefs.themeChosen = true }
   // one pane at a time, or with "Side by side" up to four across; any pane opens alone in a new browser tab through its #name
@@ -133,10 +156,15 @@
     bar.addEventListener('pointermove', move); bar.addEventListener('pointerup', up); bar.addEventListener('pointercancel', up)
   }
   function evenWidths() { const w = { ...widths }; for (const t of shownPanes) delete w[t]; widths = w }
-  $effect(() => { localStorage.setItem('meshfu-side', side ? '1' : '0'); localStorage.setItem('meshfu-panes', JSON.stringify(panes)) })
+  // a page opened at #pane (for example "Open in new tab") shows that pane alone, but that is not saved as this device's
+  // choice; choosing Side by side in that tab is
+  let sideByHash = false
+  $effect(() => { side; if (!sideByHash) localStorage.setItem('meshfu-side', side ? '1' : '0'); localStorage.setItem('meshfu-panes', JSON.stringify(panes)) })
   $effect(() => { if (side && !panes.includes(app.tab)) panes = [...panes, app.tab].slice(-4) })      // a jump made inside a pane (for example "Message" on the map) brings its pane in
-  const fromHash = () => { const h = decodeURIComponent(location.hash.slice(1)); if (h && /^[a-z]+(:[A-Za-z0-9_-]{1,24})?$/.test(h)) { side = false; app.tab = h === 'plan' ? 'plugin:plan' : h } }
+  const fromHash = () => { const h = decodeURIComponent(location.hash.slice(1)); if (h && /^[a-z]+(:[A-Za-z0-9_-]{1,24})?$/.test(h)) { if (side) sideByHash = true; side = false; app.tab = h === 'plan' ? 'plugin:plan' : h } }
   onMount(() => { fromHash(); window.addEventListener('hashchange', fromHash) })
+  // the address follows the open pane (one pane at a time), so a reload reopens it and the logo's #map link always works
+  $effect(() => { const h = side ? '' : '#' + app.tab; if (location.hash !== h) history.replaceState(history.state, '', location.pathname + location.search + h) })
   const left = $derived(app.me?.expires ? Math.max(0, Math.round((app.me.expires - Date.now() / 1000) / 60)) : 0)
 </script>
 
@@ -157,8 +185,8 @@
 {:else}
   <div class="shell">
     <header bind:this={head} class:tight={squeeze >= 1} class:tighter={squeeze >= 2}>
-      <button class="plain burger" onclick={() => { if (window.matchMedia('(max-width: 800px)').matches) drawer = !drawer; else prefs.navOpen = !prefs.navOpen }}
-        aria-label={prefs.navOpen ? 'Collapse sidebar' : 'Expand sidebar'} aria-expanded={prefs.navOpen} title="Expand or collapse the sidebar">☰</button>
+      <button class="plain burger" onclick={() => { if (narrow) drawer = !drawer; else prefs.navOpen = !prefs.navOpen }}
+        aria-label={narrow ? (drawer ? 'Close menu' : 'Open menu') : prefs.navOpen ? 'Collapse sidebar' : 'Expand sidebar'} aria-expanded={narrow ? drawer : prefs.navOpen} title="Expand or collapse the sidebar">☰</button>
       <a class="brand" href="#map" aria-label="MeshFu"><img src="/logo.svg" alt="" width="30" height="30" /><span class="wordmark" translate="no"><span class="w1">Mesh</span><span class="w2">Fu</span></span></a>
       <nav class="top" aria-label="Pinned">
         {#each pinned as [id, title, icon]}
@@ -208,14 +236,9 @@
     {#if app.me.kind === 'breakglass'}
       <div class="banner">Emergency access. This session ends in {left} min and its use is recorded in the audit log.</div>
     {/if}
-    {#if app.me.tak_offer}
-      <div class="banner"><span class="grow">Do your users use TAK (ATAK, iTAK or WinTAK)? MeshFu can install a TAK server on this machine, or connect to one you already have. This is optional.</span>
-        <button class="primary" onclick={() => { app.me.tak_offer = false; app.tab = 'takinstall'; api('/api/installer/offered', 'POST').catch(() => {}) }}>Open the TAK installer</button>
-        <button onclick={() => { app.me.tak_offer = false; api('/api/installer/offered', 'POST').catch(() => {}) }}>Not now</button></div>
-    {/if}
     {#if app.me.glass_unreviewed}
       <div class="banner">
-        Emergency access was used {app.me.glass_unreviewed} time{app.me.glass_unreviewed > 1 ? 's' : ''} since the last review. See the audit log under Admin.
+        <span>{app.me.glass_unreviewed === 1 ? t('Emergency access was used once since the last review.') : t('Emergency access was used {n} times since the last review.', { n: app.me.glass_unreviewed })}</span> <span>See the audit log under Admin.</span>
         <button onclick={async () => { await attempt(() => api('/api/audit/glass-reviewed', 'POST')); app.me.glass_unreviewed = 0 }}>Mark reviewed</button>
       </div>
     {/if}
@@ -225,18 +248,24 @@
     {/if}
     <div class="body">
       {#if drawer}<button class="shade" aria-label="Close menu" onclick={() => (drawer = false)}></button>{/if}
-      <nav class="side" class:narrow={!prefs.navOpen} class:drawer aria-label="Main">
+      <nav class="side" class:narrow={!prefs.navOpen} class:drawer aria-label="Main" bind:this={sideNav} inert={narrow && !drawer}>
         <div class="items">
           {#each tabs as [id, title, icon], i (id)}
-            {#if id.startsWith('plugin:') && !tabs[i - 1]?.[0].startsWith('plugin:')}<div class="sep"></div>{/if}
-            {#if !id.startsWith('plugin:') && tabs[i - 1]?.[0].startsWith('plugin:')}<div class="sep"></div>{/if}
+            <!-- the bar's boxes: MeshFu's own panes, a box for each bundle (SifuTAK), the other plugins ("Utilities"), then
+                 what runs MeshFu itself ("System": the last box, when nothing but its own panes follows). A box is named
+                 where it first begins; the bundle's name is a name, so it is not translated -->
+            {#if i && box(id) !== box(tabs[i - 1][0])}
+              <div class="sep">{#if box(id) === 'utility'}{#if !tabs.slice(0, i).some((x) => utility(x[0]))}<span class="word boxname">{t('Utilities')}</span>{/if}
+                {:else if box(id) === 'own'}{#if !tabs.slice(i).some((x) => box(x[0]) !== 'own')}<span class="word boxname">{t('System')}</span>{/if}
+                {:else if !tabs.slice(0, i).some((x) => box(x[0]) === box(id))}<span class="word boxname" translate="no">{bundleName(bundleOf(id))}</span>{/if}</div>
+            {/if}
             <button class:on={side ? panes.includes(id) : app.tab === id} onclick={() => pick(id)} title={title} aria-current={app.tab === id ? 'page' : undefined}>
               <span class="icon" aria-hidden="true">{icon}</span><span class="word grow ellipsis">{title}</span>
               {#if id === 'inbox' && unread}<span class="badge">{unread}</span>{/if}{#if id === 'incident' && openIncidents}<span class="badge" style="background:var(--bad)">{openIncidents}</span>{/if}
             </button>
           {/each}
         </div>
-        <label class="sidebox small" title="Show up to four panes side by side"><input type="checkbox" bind:checked={side} style="width:auto" /> <span class="word">{t('Side by side')}</span></label>
+        <label class="sidebox small" title="Show up to four panes side by side"><input type="checkbox" bind:checked={side} onchange={() => (sideByHash = false)} style="width:auto" /> <span class="word">{t('Side by side')}</span></label>
         <!-- the account part of the menu, on a phone only: on a wider screen these are in the top bar -->
         <div class="account">
           <div class="small soft ellipsis">{app.me.name} · {app.me.role}</div>
@@ -245,7 +274,7 @@
           <button onclick={() => { app.showBug = true; drawer = false }}><span class="icon" aria-hidden="true">🐞</span><span class="word">{t('Report a bug')}</span></button>
         </div>
         <!-- the simple view: four big buttons (lib/view.svelte.ts); back here with its "Full view" button -->
-        <button class="simplebtn" onclick={async () => { drawer = false; plainError(await chooseView('simple')) }} title={t('Four big buttons: messages, where everyone is, I\'m OK, find')}><span class="icon" aria-hidden="true">🔲</span><span class="word">{t('Simple view')}</span></button>
+        <button class="simplebtn" onclick={async () => { drawer = false; plainError(await chooseView('simple')) }} title={t('Four big buttons: messages, where everyone is, I\'m OK, get directions')}><span class="icon" aria-hidden="true">🔲</span><span class="word">{t('Simple view')}</span></button>
         <!-- MeshFu is free; this opens the project's Ko-fi page in a new tab (nothing is fetched until it is clicked) -->
         <a class="support small" href="https://ko-fi.com/X3U521F6CP" target="_blank" rel="noopener noreferrer" title={t('Support MeshFu on Ko-fi')}><span class="icon" aria-hidden="true">☕</span><span class="word">{t('Support MeshFu')}</span></a>
         <!-- signing out, at the very bottom of the menu on every screen -->
@@ -268,7 +297,7 @@
                 <a href={'#' + t} target="_blank" rel="noopener">Open in new tab</a><button onclick={() => closePane(t)} aria-label="Close pane" title="Close this pane">×</button></div>
             {/if}
             <div class="panebody">
-              {#if t === 'map'}<Lazy load={panesOf.MapView} />{:else if t === 'inbox'}<Inbox />{:else if t === 'incident'}<Lazy load={panesOf.Incident} />{:else if t === 'links'}<Lazy load={panesOf.Links} />{:else if t === 'contacts'}<Lazy load={panesOf.Contacts} />{:else if t === 'monitor'}<Lazy load={panesOf.Monitor} />{:else if t === 'radios'}{#if app.manage}<Lazy load={panesOf.RadioDetail} />{:else}<Lazy load={panesOf.Radios} />{/if}{:else if t === 'look'}<Lazy load={panesOf.Settings} items={all} />{:else if t === 'plugins'}<Lazy load={panesOf.Plugins} />{:else if t === 'reticulum'}<Lazy load={panesOf.Reticulum} />{:else if t === 'layers'}<Lazy load={panesOf.Layers} />{:else if t === 'plugin:takserver'}<Lazy load={panesOf.TakServer} />{:else if t === 'plugin:takadmin'}<Lazy load={panesOf.TakAdmin} base="/api/takadmin" title="TAK Server management" />{:else if t === 'plugin:otsadmin'}<Lazy load={panesOf.TakAdmin} base="/api/otsadmin" title="OpenTAKServer management" />{:else if t === 'plugin:ftsadmin'}<Lazy load={panesOf.TakAdmin} base="/api/ftsadmin" title="FreeTAKServer management" />{:else if t === 'plugin:voice'}<Lazy load={panesOf.TakAdmin} base="/api/voice" title="Voice (Mumble)" />{:else if t === 'plugin:video'}<Lazy load={panesOf.TakAdmin} base="/api/video" title="Video relay (MediaMTX)" />{:else if t === 'plugin:provision'}<Lazy load={panesOf.Provision} />{:else if t === 'plugin:groups'}<Lazy load={panesOf.NodeGroups} />{:else if t === 'takinstall'}<Lazy load={panesOf.TakInstall} />{:else if t === 'plugin:takstress'}<Lazy load={panesOf.TakStress} />{:else if t.startsWith('plugin:') && app.plugins.some((p) => p.id === t.slice(7) && p.api === 2 && !p.frame)}<Lazy load={panesOf.PluginPane2} id={t.slice(7)} />{:else if t.startsWith('plugin:')}<Lazy load={panesOf.PluginPane} id={t.slice(7)} />{:else if t === 'admin'}<Lazy load={panesOf.Admin} />{:else if t === 'help'}<Lazy load={panesOf.Help} />{:else if t === 'mymesh'}<Lazy load={panesOf.MyMesh} />{/if}
+              {#if t === 'map'}<Lazy load={panesOf.MapView} />{:else if t === 'inbox'}<Inbox />{:else if t === 'incident'}<Lazy load={panesOf.Incident} />{:else if t === 'links'}<Lazy load={panesOf.Links} />{:else if t === 'contacts'}<Lazy load={panesOf.Contacts} />{:else if t === 'monitor'}<Lazy load={panesOf.Monitor} />{:else if t === 'radios'}{#if app.manage}<Lazy load={panesOf.RadioDetail} />{:else}<Lazy load={panesOf.Radios} />{/if}{:else if t === 'look'}<Lazy load={panesOf.Settings} items={all} />{:else if t === 'plugins'}<Lazy load={panesOf.Plugins} />{:else if t === 'reticulum'}<Lazy load={panesOf.Reticulum} />{:else if t === 'layers'}<Lazy load={panesOf.Layers} />{:else if t === 'plugin:takserver'}<Lazy load={panesOf.TakServer} />{:else if t === 'plugin:takdevices'}<Lazy load={panesOf.TakDevices} />{:else if t === 'plugin:takadmin'}<Lazy load={panesOf.TakAdmin} base="/api/takadmin" title="TAK Server management" />{:else if t === 'plugin:otsadmin'}<Lazy load={panesOf.TakAdmin} base="/api/otsadmin" title="OpenTAKServer management" />{:else if t === 'plugin:ftsadmin'}<Lazy load={panesOf.TakAdmin} base="/api/ftsadmin" title="FreeTAKServer management" />{:else if t === 'plugin:voice'}<Lazy load={panesOf.TakAdmin} base="/api/voice" title="Voice (Mumble)" />{:else if t === 'plugin:video'}<Lazy load={panesOf.TakAdmin} base="/api/video" title="Video relay (MediaMTX)" />{:else if t === 'plugin:provision'}<Lazy load={panesOf.Provision} />{:else if t === 'plugin:groups'}<Lazy load={panesOf.NodeGroups} />{:else if t === 'plugin:takstress'}<Lazy load={panesOf.TakStress} />{:else if t.startsWith('plugin:') && app.plugins.some((p) => p.id === t.slice(7) && p.source !== 'built' && !p.frame)}<Lazy load={panesOf.PluginPane2} id={t.slice(7)} />{:else if t.startsWith('plugin:')}<Lazy load={panesOf.PluginPane} id={t.slice(7)} />{:else if t === 'admin'}<Lazy load={panesOf.Admin} />{:else if t === 'help'}<Lazy load={panesOf.Help} />{:else if t === 'mymesh'}<Lazy load={panesOf.MyMesh} />{/if}
             </div>
           </section>
         {/each}
@@ -293,6 +322,7 @@
 {/if}
 
 <NeedPlugin />
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && drawer) drawer = false }} />
 
 <style>
   .shell { display: flex; flex-direction: column; height: 100%; }
@@ -326,6 +356,8 @@
   nav.side button.on { background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); font-weight: 600; }
   .icon { width: 1.5em; text-align: center; flex: none; }
   .sep { border-top: 1px solid var(--line); margin: 0.4em 0.2em 0.1em; padding: 0.3em 0.4em 0; min-height: 0.3em; }
+  .sep { flex-shrink: 0; }                       /* the bar scrolls: a box's name keeps its own line (it was squeezed onto the item below) */
+  .sep .boxname { display: block; font-size: 0.72em; line-height: 1.3; text-transform: uppercase; letter-spacing: 0.08em; color: var(--soft); padding: 0.1em 0 0.15em; }
   nav.side.narrow { width: 3.4em; }
   nav.side.narrow .word { display: none; }
   nav.side.narrow button { justify-content: center; padding: 0.5em 0; position: relative; }
@@ -348,7 +380,7 @@
   .panehead { display: flex; gap: 0.6em; align-items: center; padding: 0.2em 0.6em; background: var(--panel); border-bottom: 1px solid var(--line); } .panehead button { padding: 0 0.4em; }
   .panebody { flex: 1; min-height: 0; display: flex; }
   @media (max-width: 1100px) { nav.top .word { display: none; } }
-  header.tight .word, header.tight .dword { display: none; } header.tight .ico { display: inline; } header.tight nav.top button, header.tight .plain { padding-left: 0.45em; padding-right: 0.45em; }
+  header.tight .word, header.tight .dword { display: none; } header.tight nav.top button, header.tight .plain { padding-left: 0.45em; padding-right: 0.45em; }
   header.tight .alerts { width: 2.8em; padding-left: 0.2em; padding-right: 0; } header.tight { gap: 0.25em; }
   header.tighter .who { display: none; }
   @media (max-width: 800px) {
@@ -357,13 +389,13 @@
     nav.side.narrow .word { display: inline; } nav.side.narrow button { justify-content: flex-start; padding: 0.5em 0.6em; }
     .shade { display: block; position: absolute; inset: 0; z-index: 39; background: rgba(0, 0, 0, 0.35); border: 0; border-radius: 0; }
     .sidebox, .who, header .word { display: none; }
-    header .ico { display: inline; } .alerts { width: 2.8em; padding-left: 0.2em; padding-right: 0; } header { gap: 0.2em; } nav.top { margin-left: 0.2em; flex: 1; }
+    .alerts { width: 2.8em; padding-left: 0.2em; padding-right: 0; } header { gap: 0.2em; } nav.top { margin-left: 0.2em; flex: 1; }
     nav.top button, .plain { padding: 0.4em 0.45em; }
     header .acct { display: none; }
     .account { display: flex; flex-direction: column; gap: 0.1em; padding: 0.4em; border-top: 1px solid var(--line); }
     .account > div { padding: 0.2em 0.6em; }
   }
-  .ringing { position: fixed; top: 0.6em; left: 50%; transform: translateX(-50%); background: var(--card, #fff); color: var(--ink); border: 2px solid #b45309; padding: 0.6em 1em; border-radius: 8px; width: min(36em, 94vw); z-index: 60; box-shadow: 0 4px 18px rgba(0,0,0,.25); display: flex; flex-direction: column; gap: 0.4em; }
+  .ringing { position: fixed; top: 0.6em; left: 50%; transform: translateX(-50%); background: var(--panel); color: var(--ink); border: 2px solid #b45309; padding: 0.6em 1em; border-radius: 8px; width: min(36em, 94vw); z-index: 60; box-shadow: 0 4px 18px rgba(0,0,0,.25); display: flex; flex-direction: column; gap: 0.4em; }
   .toast { position: fixed; bottom: 1em; left: 50%; transform: translateX(-50%); background: var(--head); color: var(--head-ink); padding: 0.6em 1em; border-radius: 8px; max-width: 90vw; z-index: 50; }
   .plugbar { display: flex; flex-wrap: wrap; gap: 0.5em; align-items: center; padding: 0.35em 0.7em; border-bottom: 1px solid var(--line); background: var(--panel); flex: none; }
   .plugbar .grow { min-width: 12em; overflow-wrap: anywhere; }

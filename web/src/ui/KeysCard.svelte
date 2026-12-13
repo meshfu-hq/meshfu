@@ -19,7 +19,7 @@
     busy = true
     const out: any = await attempt(() => api(`/api/radios/${radio}/keys`, 'PUT', { mode }))
     busy = false
-    if (out) say(out.mode === 'off' ? 'Keys are fetched when a conversation is opened.' : 'Keys are also fetched ahead of time.')
+    if (out) say(out.mode === 'off' ? 'Keys are requested when a conversation is opened.' : 'Keys are also requested ahead of time.')
   }
   async function saveMqtt() {
     busy = true
@@ -65,17 +65,17 @@
       {/if}
     {/if}
     {#if applies}
-      <h4>Fetch keys ahead of time</h4>
+      <h4>Request keys ahead of time</h4>
       <p class="small soft">Quietly: one node at most every 5 minutes, each node once a day.</p>
       <div class="row" style="flex-wrap:wrap">
-        <select id="keys-ahead" aria-label="Fetch keys ahead of time" bind:value={mode} disabled={!admin || busy} style="width:auto;max-width:100%;min-width:0">
+        <select id="keys-ahead" aria-label="Request keys ahead of time" bind:value={mode} disabled={!admin || busy} style="width:auto;max-width:100%;min-width:0">
           <option value="off">No, only when a conversation is opened</option>
           <option value="contacts">For the radios of people in Contacts</option>
           <option value="direct">For every node heard directly</option>
         </select>
         {#if admin}<button onclick={save} disabled={busy}>Save</button>{/if}
       </div>
-      <p class="small soft">Each key fetched ahead of time costs two short transmissions. Leave it off on a busy channel.</p>
+      <p class="small soft">Each key requested ahead of time costs two short transmissions. Leave it off on a busy channel.</p>
       <h4>Keys that came over MQTT</h4>
       <label class="tick"><input type="checkbox" bind:checked={mqtt} onchange={saveMqtt} disabled={!admin || busy} /> <span>Also use keys that came over MQTT</span></label>
       <p class="small soft">Nodes' details pass through MQTT servers too, with their keys. Using them costs no transmission. They are less sure: anyone who can send to the MQTT server can send a false key for a node, and a message sent with a false key cannot be read by the real node. A key heard over the air takes the place of one from MQTT.</p>
@@ -85,7 +85,7 @@
       <h4>Keep contacts in the radio's list</h4>
       <label class="tick"><input type="checkbox" bind:checked={keep} onchange={saveKeep} disabled={!admin || busy} /> <span>Mark the nodes of people in Contacts as favorites in this radio</span></label>
       <p class="small soft">The radio's own list of nodes is short. When it is full, the radio drops the node it has not heard for longest, and that node's key with it. It never drops a favorite. This writes to the radio and sends nothing on the air.</p>
-      <p class="small soft">Switching it off sets no more marks and takes none away. Favorites show as such in the Meshtastic apps too.</p>
+      <p class="small soft">Disabling it sets no more marks and takes none away. Favorites show as such in the Meshtastic apps too.</p>
       {#if keepNote}<p class="small bad">{keepNote}</p>{/if}
     {/if}
   </div>

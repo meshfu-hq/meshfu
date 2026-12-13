@@ -7,6 +7,7 @@
   import { prefs } from '../lib/prefs.svelte'
   import { car } from '../lib/car.svelte'
   import type { Target } from '../lib/friends.svelte'
+  import { t } from '../lib/i18n.svelte'
 
   let { people = [], onpick = null }: { people?: Target[]; onpick?: null | ((t: Target) => void) } = $props()
   let el = $state<HTMLDivElement>(), map: maplibregl.Map | undefined, ready = false, fitted = false
@@ -20,7 +21,7 @@
   const COLOR: Record<string, string> = { help: '#c62828', pickup: '#b45309', ok: '#2e7d32' }
   function data(): any {
     const f: any[] = people.map((p) => ({ type: 'Feature', properties: { key: p.key, name: p.name, color: COLOR[p.state || ''] || p.color || '#1565c0' }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } }))
-    if (car.here) f.push({ type: 'Feature', properties: { key: '', name: 'You', color: '#111' }, geometry: { type: 'Point', coordinates: [car.here.lon, car.here.lat] } })
+    if (car.here) f.push({ type: 'Feature', properties: { key: '', name: t('You'), color: '#111' }, geometry: { type: 'Point', coordinates: [car.here.lon, car.here.lat] } })
     return { type: 'FeatureCollection', features: f }
   }
   function draw() {
@@ -58,7 +59,7 @@
 </script>
 
 <div class="smap" bind:this={el} role="img" aria-label="Map of where everyone is"></div>
-{#if !base()}<p class="small soft">No map pictures are set up here, so only the dots are shown.</p>{/if}
+{#if !base()}<p class="small soft">No base map is set up here, so only the dots are shown.</p>{/if}
 
 <style>
   .smap { width: 100%; height: min(55vh, 28em); border-radius: 10px; overflow: hidden; border: 1px solid var(--line); }

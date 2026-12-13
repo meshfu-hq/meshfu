@@ -67,3 +67,41 @@ def test_pack_unpack_and_unsafe_paths(tmp_path):
         P.unpack(bad.read_bytes(), str(tmp_path / "installed"), keys={})
     with pytest.raises(P.PackageError):
         P.unpack(b"not a zip", str(tmp_path / "installed"), keys={})
+
+
+def test_a_signature_list_in_the_wrong_form_is_a_package_error(tmp_path):
+    root = folder(tmp_path)
+    for text in ("[]", "{not json", '{"files": {}, "signatures": ["x"]}'):
+        (root / "SIGNATURES").write_text(text)
+        with pytest.raises(P.PackageError):
+            P.verify_folder(str(root), keys={})
+
+
+def test_unpack_official_only_never_replaces_an_installed_copy(tmp_path):
+    root = folder(tmp_path)
+    out = P.pack(str(root), str(tmp_path / "hello-1.0.0-any.mfp"))
+    installed = tmp_path / "installed" / "hello" / "1.0.0"
+    installed.mkdir(parents=True)
+    (installed / "kept.txt").write_text("the copy that was here")
+    with pytest.raises(P.PackageError, match="not signed"):
+        P.unpack(open(out, "rb").read(), str(tmp_path / "installed"), keys={}, official_only=True)
+    assert (installed / "kept.txt").is_file() and not (tmp_path / "installed" / "hello" / "1.0.0.new").exists()
+
+
+def test_components_need_a_checksum_and_an_https_address():
+    base = {"id": "part", "name": "Part", "site": "https://example.org", "version": "1", "license": "MIT", "install": "file", "url": "https://example.org/p"}
+    with pytest.raises(M.ManifestError):
+        M.check(man(components=[base]))                                     # no sha256
+    with pytest.raises(M.ManifestError):
+        M.check(man(components=[dict(base, sha256="a" * 64, url="file:///data/meshfu.db")]))
+    M.check(man(components=[dict(base, sha256="a" * 64)]))
+    from meshfu.plugin_host import components as C
+    with pytest.raises(C.ComponentError):
+        C.fetch(dict(base, sha256="a" * 64, url="file:///etc/passwd"))      # checked again where it is fetched
+    with pytest.raises(C.ComponentError):
+        C.install(str(tmp_path_factory_dir()), "x", dict(base), b"data")    # nothing installed without a checksum
+
+
+def tmp_path_factory_dir():
+    import tempfile
+    return tempfile.mkdtemp()

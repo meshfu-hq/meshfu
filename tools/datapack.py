@@ -3,8 +3,8 @@
     python3 tools/datapack.py --key KEYFILE --out dist translation --id translation-es --name "Spanish and English" --langs es
     python3 tools/datapack.py --key KEYFILE --out dist images --id images-voice-video --name "Voice and video servers" \
         --image mumblevoip/mumble-server:latest --image bluenviron/mediamtx:latest-ffmpeg [--machine arm64]
-    python3 tools/datapack.py --key KEYFILE --out dist images --id images-opentakserver --name OpenTAKServer \
-        --image meshfu/opentakserver:1.8.3 --image docker:cli --file opentakserver-project.tar.gz=PATH
+
+An images pack holds images exactly as their makers publish them. No TAK server goes into a pack.
 
 Each pack is a folder with pack.json, the files and SIGNATURES (every file's SHA-256, signed with the project's key,
 the same form as a plugin's), packed as a tar. The tool also writes data-packs.json beside it, the list MeshFu reads
@@ -55,12 +55,8 @@ def images(a, stage):
             subprocess.run(a.docker + ["pull", "--platform", plat, image], check=True, stdout=subprocess.DEVNULL)
         subprocess.run(a.docker + ["save", "-o", os.path.join(stage, name), image], check=True)
         files.append(name)
-    for spec in a.file or []:
-        name, _, path = spec.partition("=")
-        if not path or "/" in name:
-            raise SystemExit("--file takes NAME=PATH")
-        shutil.copyfile(path, os.path.join(stage, name))
-        files.append(name)
+    if not files:
+        raise SystemExit("Give at least one --image.")
     return files, a.machine
 
 
@@ -79,7 +75,6 @@ def main():
     sub.choices["translation"].add_argument("--langs", required=True, help="languages paired with English, comma-separated (es,fr)")
     im = sub.choices["images"]
     im.add_argument("--image", action="append")
-    im.add_argument("--file", action="append", help="NAME=PATH: a file kept for the installer (the OpenTAKServer project archive)")
     im.add_argument("--machine", default="x86_64", choices=("x86_64", "arm64"))
     im.add_argument("--pull", action="store_true", help="pull each image for the machine first")
     im.add_argument("--docker", default="docker", help="the container command (for example 'sudo -n docker')")

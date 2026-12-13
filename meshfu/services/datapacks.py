@@ -8,8 +8,9 @@ A data pack is a tar file (.mfdata) of a folder with
 Kinds:
   translation  translation models (.argosmodel), handed to the Translate plugin (which must be on: if it is not, the
                page offers to install it)
-  images       container images (docker save .tar files) for the TAK, voice and video servers, loaded with the container
-               tool, and the OpenTAKServer project archive the TAK installer uses instead of downloading it
+  images       container images (docker save .tar files, as their makers publish them) for the voice and video
+               servers, loaded with the container tool. No TAK server is ever in a pack: MeshFu installs
+               none, it connects to the one a person has
 Only packs signed with the project's key are installed.
 
 Where packs come from: a file given to MeshFu (Install from file, or `meshfu packs install`), a folder on this machine
@@ -23,7 +24,7 @@ from cryptography.exceptions import InvalidSignature
 from ..plugin_host import package as P
 
 RELEASE = "https://github.com/meshfu-hq/meshfu/releases/download/data-packs/"
-KINDS = {"translation": "Translation models", "images": "Server images (TAK, voice, video)"}
+KINDS = {"translation": "Translation models", "images": "Server images (voice, video)"}
 MAX_BYTES = 8 * 1024 ** 3
 
 
@@ -134,12 +135,12 @@ class DataPacks:
             self.job = {"id": pid, "state": "downloading", "error": ""}
             if row["where"].startswith("http"):
                 if self.is_dark():
-                    raise PackError("MeshFu is dark, so nothing is downloaded.")
+                    raise PackError("MeshFu is dark, so nothing is fetched from the internet.")
                 self._fetch(row["where"], to=path)
             else:
                 shutil.copyfile(row["where"], path)
             if row.get("sha256") and _sha(path) != row["sha256"]:
-                raise PackError("The downloaded pack doesn't match its list (SHA-256).")
+                raise PackError("The fetched pack doesn't match its list (SHA-256).")
             return self.install_file(path)
         except Exception as e:                            # the page shows why, and another pack can be tried
             if (self.job or {}).get("state") != "failed":
@@ -175,14 +176,9 @@ class DataPacks:
             elif meta["kind"] == "images":
                 if self.containers is None:
                     raise PackError("Images need the container tool (the Full setup).")
-                keep = os.path.join(self.dir, "data-packs", meta["id"])
-                os.makedirs(keep, exist_ok=True)
                 for f in meta["files"]:
-                    src = os.path.join(work, f["name"])
                     if f["name"].endswith(".tar"):
-                        self.containers("load", "-i", src, timeout=3600)
-                    else:                                  # the OpenTAKServer project archive and the like: kept for the installer
-                        shutil.copyfile(src, os.path.join(keep, f["name"]))
+                        self.containers("load", "-i", os.path.join(work, f["name"]), timeout=3600)
             row = {"id": meta["id"], "name": meta.get("name") or meta["id"], "kind": meta["kind"], "version": meta.get("version", ""), "t": time.time()}
             self.store.set_pref("data_packs", [p for p in self.installed() if p["id"] != meta["id"]] + [row])
             self.job = dict(self.job, state="done")
@@ -192,14 +188,6 @@ class DataPacks:
             raise
         finally:
             shutil.rmtree(work, ignore_errors=True)
-
-    def kept(self, name):
-        """A file an images pack kept for the installer (the OpenTAKServer project archive), or None."""
-        for p in self.installed():
-            path = os.path.join(self.dir, "data-packs", p["id"], name)
-            if p["kind"] == "images" and os.path.isfile(path):
-                return path
-        return None
 
 
 def _sha(path):

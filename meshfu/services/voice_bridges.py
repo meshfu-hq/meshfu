@@ -34,7 +34,7 @@ ECHO = 1.5                 # seconds after MeshFu stops sending into a radio dur
 ENDS = ("a", "b")
 VOICE = ("ptt", "room", "analog")
 COLS = ("radio", "channel", "kind", "ref", "name", "send")
-LICENSE = ("%s transmits under a license. Switch on station identification for it, with your call sign (the radio's "
+LICENSE = ("%s transmits under a license. Enable station identification for it, with your call sign (the radio's "
            "Radio tab), before it can be used.")
 
 
@@ -197,9 +197,9 @@ class VoiceBridges:
         except (TypeError, ValueError):
             raise RadioError("The limits are whole numbers of seconds.")
         if not 5 <= max_s <= 120:
-            raise RadioError("The longest transmission is 5 to 120 seconds.")
+            raise RadioError("The longest transmission must be 5 to 120 seconds.")
         if not 10 <= per_minute_s <= 60:
-            raise RadioError("Seconds of voice a minute is 10 to 60.")
+            raise RadioError("Seconds of voice per minute must be 10 to 60.")
         return max_s, per_minute_s
 
     async def add(self, a, b, name="", max_s=30, per_minute_s=40, speak=False):
@@ -245,7 +245,7 @@ class VoiceBridges:
                     raise RadioError("Voice cannot be carried to a text-only channel: MeshFu has no speech-to-text.")
                 sets[side + "_send"] = 1 if body[side + "_send"] else 0
         if not (sets.get("a_send", row["a_send"]) or sets.get("b_send", row["b_send"])):
-            raise RadioError("A bridge must carry in at least one direction. Switch it off instead.")
+            raise RadioError("A bridge must carry in at least one direction. Disable it instead.")
         if "enabled" in body:
             if body["enabled"]:
                 for side in ENDS:                        # switched on: each end is checked as it is now

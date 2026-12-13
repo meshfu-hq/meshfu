@@ -11,8 +11,8 @@ export const levelName = (l: string | null | undefined) => LEVELS.find(([k]) => 
 
 /** One sentence on what a level keeps, with the window in hours. */
 export function levelMeans(level: string, hours: number): string {
-  if (level === 'full') return t('Full history: every message is kept.')
-  if (level === 'dates') return t('Contact dates only: each message is removed {0} hours after it arrives; the day you were in touch and the network stay.', { 0: hours })
+  if (level === 'full') return t('Full history: every message is saved.')
+  if (level === 'dates') return t('Contact dates only: each message is removed {0} hours after it arrives; the dates you were in touch, and the network used, are kept.', { 0: hours })
   return t('No history: each message is removed {0} hours after it arrives.', { 0: hours })
 }
 

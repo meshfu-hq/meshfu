@@ -2,7 +2,7 @@
 import { api, live, type LiveEvent } from './api'
 import { loadLanguages, t as say_ } from './i18n.svelte'
 import { play } from './sounds.svelte'
-import { dateText, timeText, prefs } from './prefs.svelte'
+import { dateText, timeText, prefs, regionName } from './prefs.svelte'
 import { cleanTheme, offered } from './themes.svelte'
 
 /** The themes the server offers, and its default theme for a device that has not picked one. */
@@ -57,6 +57,7 @@ export const app = $state({
   macros: [] as string[],
   myMacros: [] as string[],
   settingsTab: 'general' as string,          // the section of Settings to open                  // this account's own quick responses
+  helpTopic: '' as string,                   // a page of Help to open (its id in lib/helpbook.ts), asked for from another screen
   answers: [] as any[],
   bridges: [] as any[],
   voiceBridges: [] as any[],          // voice bridges (services/voice_bridges.py)
@@ -106,7 +107,7 @@ export function nodeColor(n: { radio_id: string; color?: string | null; owned?: 
 export const batteryKnown = (b: number | null | undefined) => b != null && b > 0
 export const batteryLow = (b: number | null | undefined, limit = 15) => b != null && b > 0 && b <= limit
 export function batteryText(b: number | null | undefined): string {
-  return b == null || b <= 0 ? '' : b > 100 ? 'on power' : Math.round(b) + ' %'
+  return b == null || b <= 0 ? '' : b > 100 ? 'on power' : Math.round(b) + '%'
 }
 
 /** Tags people can put on a node besides the personal and team groups; any other word can be added as a custom tag. */
@@ -291,16 +292,29 @@ export async function loadAll() {
   if (app.conv) await openConv(app.conv)
 }
 
+let convAsk = 0                                    // counts conversation loads: only the latest one may fill the list
 export async function openConv(c: Conv) {
+  const mine = ++convAsk
+  if (!app.conv || !sameConv(app.conv, { radio_id: c.radio, channel: c.channel, peer: c.peer })) app.messages = []      // not the last one's messages under this title
   app.conv = c
+  const before = new Set(app.messages.map((m) => m.id))
+  // a slower, older load must not replace a newer one's list; a message that came live while this one was asked
+  // for (onEvent pushes it into app.messages) is kept when the answer was read before it was stored
+  const take = (got: any[] | undefined) => {
+    if (mine !== convAsk) return false
+    const list = got || [], have = new Set(list.map((m) => m.id))
+    list.forEach(noteSent)
+    app.messages = [...list, ...app.messages.filter((m) => !before.has(m.id) && !have.has(m.id))]
+    return true
+  }
   const q = c.peer ? 'peer=' + encodeURIComponent(c.peer) : 'channel=' + c.channel
   if (simpleLevel()) {                              // an adult account: its own conversations only, through /api/simple
-    app.messages = (await attempt(() => api(`/api/simple/messages?radio=${encodeURIComponent(c.radio)}&${q}`))) || []
+    if (!take(await attempt(() => api(`/api/simple/messages?radio=${encodeURIComponent(c.radio)}&${q}`)))) return
     await attempt(() => api('/api/simple/seen', 'POST', { radio: c.radio, ...(c.peer ? { peer: c.peer } : { channel: c.channel }) }))
     threadsSoon()
     return
   }
-  app.messages = (await attempt(() => api(`/api/radios/${c.radio}/messages?${q}`))) || []
+  if (!take(await attempt(() => api(`/api/radios/${c.radio}/messages?${q}`)))) return
   await attempt(() => api(`/api/radios/${c.radio}/seen`, 'POST', c.peer ? { peer: c.peer } : { channel: c.channel }))
   threadsSoon()
 }
@@ -324,7 +338,7 @@ function onEvent(e: LiveEvent) {
   } else if (e.kind === 'layers') {
     attempt(async () => { app.layers = (await api('/api/layers')).layers })
   } else if (e.kind === 'voicemail' && e.radio) {
-    say(`New voicemail from ${e.data.name || nodeName(e.radio, e.data.from)} (${e.data.seconds} s), under Reticulum, Voice rooms.`)
+    say(`New voicemail from ${e.data.name || nodeName(e.radio, e.data.from)} (${e.data.seconds} s), under Reticulum files and pages, Voice rooms.`)
   } else if (e.kind === 'ptt' && e.radio && e.data) {   // push-to-talk voice heard on a Meshtastic radio (lib/mtvoice.svelte.ts)
     heardVoice(e.radio, e.data)
   } else if (e.kind === 'voice' && e.radio) {          // a call on a Reticulum radio: ringing, calling, in call, ended
@@ -368,7 +382,7 @@ function onEvent(e: LiveEvent) {
     app.packets.unshift(e.data)
     if (app.packets.length > 600) app.packets.length = 500
   } else if (e.kind === 'message') {
-    alertFor(e.data)
+    noteSent(e.data); alertFor(e.data)
     if (sameConv(app.conv, e.data)) {
       const i = app.messages.findIndex((m) => m.id === e.data.id)
       if (i >= 0) app.messages[i] = e.data
@@ -382,7 +396,9 @@ function onEvent(e: LiveEvent) {
     threadsSoon()
     if (e.kind === 'cleared' && app.conv && app.conv.radio === rid) openConv(app.conv)
   } else if (e.kind === 'tool' && rid) {
-    app.answers.unshift({ ...e.data, radio_id: rid })
+    // (one already in the list, read by the first load while the event waited, is not added twice)
+    if (!app.answers.slice(0, 20).some((a) => a.t === e.data.t && a.node_id === e.data.node_id && a.tool === e.data.tool && a.radio_id === rid)) app.answers.unshift({ ...e.data, radio_id: rid })
+    if (app.answers.length > 240) app.answers.length = 200        // the server keeps the latest 200 too
     say(nodeName(rid, e.data.node_id) + ': ' + (e.data.text || (e.data.ok ? 'responded' : 'no response')))
   } else if (e.kind === 'answers') {
     app.answers = []
@@ -411,7 +427,7 @@ function onSimpleEvent(e: LiveEvent) {
   else if (e.kind === 'node_gone' && rid) nodeSoon(rid, e.data, true)
   else if (e.kind === 'views') { window.dispatchEvent(new Event('meshfu-views')); attempt(loadSimple) }      // its view, or what it may see, changed
   else if (e.kind === 'message') {
-    alertFor(e.data)
+    noteSent(e.data); alertFor(e.data)
     if (sameConv(app.conv, e.data)) {
       const i = app.messages.findIndex((m) => m.id === e.data.id)
       if (i >= 0) app.messages[i] = e.data
@@ -430,9 +446,15 @@ export async function start() {
   await loadLanguages()
   try { app.me = await api('/api/me') } catch { app.me = null; return }
   const load = simpleLevel() ? loadSimple : loadAll
-  await load()
+  // the live feed is opened before the first load and its events are kept until the load is done, so nothing that
+  // happens during the load (a message, a node, an unread count) is lost until the next reconnect
+  let ready = false
+  const early: LiveEvent[] = []
   stop?.()
-  stop = live(onEvent, () => attempt(load), (up) => { app.online = up })
+  stop = live((e) => { if (ready) onEvent(e); else if (early.length < 5000) early.push(e) }, () => attempt(load), (up) => { app.online = up })
+  try { await load() } catch (err) { stop?.(); stop = null; throw err }
+  ready = true
+  for (const e of early.splice(0)) onEvent(e)
 }
 
 export async function signOut() {
@@ -450,6 +472,57 @@ export function ago(t: number | null | undefined): string {
   if (s < 5400) return say_('{0} min ago', { 0: Math.round(s / 60) })
   if (s < 129600) return say_('{0} h ago', { 0: Math.round(s / 3600) })
   return say_('{0} d ago', { 0: Math.round(s / 86400) })
+}
+
+/** Which way a node is going and how fast, in words, when its last position told it (aircraft and ships: reported by
+ *  the source, or worked out from where it was last seen). '' when nothing is known. Speeds in knots, as those sources
+ *  give them. */
+const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
+export function motionText(n: any): string {
+  const course = typeof n?.course === 'number' ? ((n.course % 360) + 360) % 360 : null, speed = typeof n?.speed === 'number' ? n.speed : null
+  if (course === null && speed === null) return ''
+  const kn = speed === null ? null : speed / 0.514444
+  if (kn !== null && kn < 0.3) return say_('Not moving')
+  const fill = { dir: course === null ? '' : say_(COMPASS[Math.round(course / 45) % 8]), deg: course === null ? '' : Math.round(course) % 360,
+    speed: kn === null ? '' : kn >= 100 ? Math.round(kn) : Math.round(kn * 10) / 10 }
+  const out = n.motion === 'worked out'
+  if (course !== null && kn !== null) return say_(out ? 'Heading {dir} ({deg}°) at {speed} kn, worked out from where it was last seen' : 'Heading {dir} ({deg}°) at {speed} kn', fill)
+  if (course !== null) return say_(out ? 'Heading {dir} ({deg}°), worked out from where it was last seen' : 'Heading {dir} ({deg}°)', fill)
+  return say_(out ? 'Speed {speed} kn, worked out from where it was last seen' : 'Speed {speed} kn', fill)
+}
+
+/** Where a craft comes from and is going, in words: [the route, how it is known], or [] when nothing is known. A ship
+ *  says its own destination; a flight's route is looked up from its call sign (when its source is set to). */
+/** What is known of where a craft comes from and is going (the node's "voyage"), or null. */
+export function voyageOf(n: any): any {
+  let v: any = n?.voyage
+  if (typeof v === 'string') { try { v = JSON.parse(v) } catch { v = null } }
+  return v && typeof v === 'object' && (v.to || v.from) ? v : null
+}
+/** Where a craft comes from and is going, in plain words: a line for each end (an airport by its name, city and
+ *  country, not its code; the code only where no name is known), and last a line that says how it is known. */
+export function voyageText(n: any): string[] {
+  const v = voyageOf(n)
+  if (!v) return []
+  if (v.source === 'reported') {
+    return [v.eta ? say_('Going to {to}, expected {eta} UTC', { to: v.to, eta: v.eta }) : say_('Going to {to}', { to: v.to }), say_('As the ship itself reports it.')]
+  }
+  const flat = (x: string) => x.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const end = (k: 'from' | 'to') => {
+    const name = String(v[k + '_name'] || ''), city = String(v[k + '_place'] || ''), country = v[k + '_country'] ? regionName(String(v[k + '_country'])) : ''
+    if (!name && !city) return String(v[k] || '')            // an airport the files do not have: its code is all there is
+    const parts = [name || city]
+    if (name && city && !flat(name).includes(flat(city))) parts.push(city)
+    if (country) parts.push(country)
+    return parts.join(', ')
+  }
+  const out: string[] = []
+  if (v.from) out.push(say_('From {place}', { place: end('from') }))
+  if (v.to) out.push(say_('To {place}', { place: end('to') }))
+  const via = Array.isArray(v.via_names) && v.via_names.length ? v.via_names : Array.isArray(v.via) ? v.via : []
+  if (via.length) out.push(say_('By way of {places}', { places: via.join(', ') }))
+  out.push(say_('Looked up from its call sign. It can be out of date.'))
+  return out
 }
 
 export function clock(t: number): string {
@@ -471,6 +544,14 @@ function beep() {
 }
 
 const alerted = new Set<number>()
+// our own messages this page has seen, in any conversation ("radio|packet id"): a reply to one of them is a mention
+// even when its conversation is not the open one (app.messages holds only that one)
+const sent = new Set<string>()
+function noteSent(m: any) {
+  if (m?.direction !== 'tx' || m.packet_id == null || m.packet_id === '') return
+  if (sent.size > 5000) sent.clear()
+  sent.add(m.radio_id + '|' + m.packet_id)
+}
 function alertFor(m: any) {
   if (m.direction !== 'rx' || app.alerts === 'off' || alerted.has(m.id)) return
   if (alerted.size > 5000) { let k = 0; for (const id of alerted) { alerted.delete(id); if (++k >= 1000) break } }    // the oldest go first
@@ -480,7 +561,7 @@ function alertFor(m: any) {
   if (sameConv(app.conv, m) && app.tab === 'inbox' && document.visibilityState === 'visible') return
   // a reply to something we sent, or our name in the text, counts as a mention
   const mine = app.my[m.radio_id]?.name || '', words = String(m.text || '').toLowerCase()
-  const mention = (!!m.reply_to && app.messages.some((x) => x.packet_id === m.reply_to && x.direction === 'tx')) || (mine.length > 1 && words.includes('@' + mine.toLowerCase())) || (app.me.name.length > 1 && words.includes('@' + app.me.name.toLowerCase()))
+  const mention = (!!m.reply_to && (!!m.reply_to_mine || sent.has(m.radio_id + '|' + m.reply_to) || app.messages.some((x) => x.packet_id === m.reply_to && x.direction === 'tx'))) || (mine.length > 1 && words.includes('@' + mine.toLowerCase())) || (app.me.name.length > 1 && words.includes('@' + app.me.name.toLowerCase()))
   if (m.peer == null && !mention && prefs.chatNotify === 'mentions') return
   play(m.peer != null ? 'direct' : mention ? 'mention' : 'channel', false, `${nodeName(m.radio_id, m.from_id)}: ${String(m.text || '').slice(0, 80)}`)
   if ('Notification' in window && Notification.permission === 'granted') {

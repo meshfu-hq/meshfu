@@ -75,3 +75,85 @@ def test_a_modem_that_refuses_is_not_no_modem():
                          "PolicyKit authorization failed: not authorized for 'org.freedesktop.ModemManager1.Location''")
     assert not L.not_allowed("error: couldn't find modem") and not L.not_allowed("")
     assert "root" in L.MODEM_NOT_ALLOWED
+
+
+def test_a_source_that_waits_for_a_position_can_be_given_one_and_gets_it_when_ready(client):
+    """Seen on a real install: an online aircraft source said it was waiting for a position and to set it to follow the
+    server, but the page offered that only for a connected radio, and it could not connect without the position. The
+    server takes "follow" for a radio in any state; one that cannot take the position at that moment is given it when
+    it next says it is there (after a restart, too: a server that does not move used to send it once and never again)."""
+    from meshfu.drivers.base import RadioError
+    loc, radios, hub = client.app.state.location, client.app.state.radios, client.app.state.hub
+    state = lambda rid: next(r for r in client.get("/api/radios", headers=H).json() if r["id"] == rid)["status"]
+    client.put("/api/location", json={"lat": 47.0, "lon": 8.0}, headers=H)
+    rid = client.post("/api/radios", json={"protocol": "demo", "conn": "wp1", "options": {"period": 3600, "needs_position": True}}, headers=H).json()["id"]
+    end = time.time() + 5
+    while "Waiting" not in (state(rid).get("error") or "") and time.time() < end:
+        time.sleep(0.05)
+    assert state(rid)["state"] == "connecting" and "Waiting for a position" in state(rid)["error"]
+    v = client.post("/api/radios/%s/position" % rid, json={"mode": "follow"}, headers=H)
+    assert v.status_code == 200 and v.json()["follow"] == {rid: True}
+    end = time.time() + 5
+    while state(rid).get("state") != "connected" and time.time() < end:
+        time.sleep(0.05)
+    assert state(rid)["state"] == "connected"                                  # it had its position and went on
+    # a radio that cannot take the position now: following is still set, and the position comes when it is ready
+    other = client.post("/api/radios", json={"protocol": "demo", "conn": "wp2", "options": {"period": 3600}}, headers=H).json()["id"]
+    end = time.time() + 5
+    while state(other).get("state") != "connected" and time.time() < end:
+        time.sleep(0.05)
+    p, calls, deaf = radios.host.get(other), [], [True]
+    real = p.call
+
+    async def call(method, **kw):
+        if method == "set_position":
+            if deaf[0]:
+                raise RadioError("The radio is not connected.")
+            calls.append(kw)
+        return await real(method, **kw)
+    p.call = call
+    assert client.post("/api/radios/%s/position" % other, json={"mode": "once"}, headers=H).status_code == 409     # once: said plainly
+    v = client.post("/api/radios/%s/position" % other, json={"mode": "follow"}, headers=H)
+    assert v.status_code == 200 and v.json()["follow"] == {rid: True, other: True} and calls == []
+    deaf[0] = False
+    client.portal.call(lambda: hub.publish(other, "status", {"state": "connected", "error": "", "me": {}}))
+    end = time.time() + 5
+    while not calls and time.time() < end:
+        time.sleep(0.05)
+    assert len(calls) == 1 and abs(calls[0]["lat"] - 47.0) < 0.01
+    client.portal.call(lambda: hub.publish(other, "status", {"state": "connected", "error": "", "me": {}}))
+    time.sleep(0.3)
+    assert len(calls) == 1                                                     # given once, not at every word from the radio
+
+
+def test_an_mmcli_that_hangs_is_stopped(tmp_path):
+    """ModemManager stuck: the mmcli call that does not answer is stopped, not left running beside the next one."""
+    import asyncio, os, types
+    from meshfu.core.store import Store
+    from meshfu.services.location import Location
+    pidfile = tmp_path / "pid"
+    script = tmp_path / "mmcli"
+    script.write_text("#!/bin/sh\necho $$ > %s\nexec sleep 60\n" % pidfile)
+    script.chmod(0o755)
+    loc = Location(Store(":memory:"), types.SimpleNamespace(hub=types.SimpleNamespace(listeners=[])), mmcli=str(script))
+    loc.modem_timeout = 0.5
+
+    async def go():
+        t = asyncio.get_running_loop().create_task(loc._modem())
+        await asyncio.sleep(1.5)
+        t.cancel()
+    asyncio.run(go())
+    pid = int(pidfile.read_text())
+    gone = False
+    for _ in range(20):
+        try:
+            os.kill(pid, 0)
+            with open("/proc/%d/stat" % pid) as f:
+                gone = f.read().split()[2] == "Z"          # stopped, not yet reaped by its parent
+        except (ProcessLookupError, FileNotFoundError):
+            gone = True
+        if gone:
+            break
+        import time
+        time.sleep(0.1)
+    assert gone and "Could not query the modem" in loc.notes["modem"]

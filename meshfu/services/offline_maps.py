@@ -10,15 +10,18 @@ store as tiles that were looked at, so the map shows them with no internet at al
 - where it got to is written down as it goes, so a download stopped by a restart, by going dark or by the stop button
   continues from there;
 - nothing is fetched while MeshFu is dark;
+- tiles that keep failing slow the download down, and it stops with a note when the disk is full, the map layer is
+  gone or many tiles in a row could not be fetched (Resume tries those again);
 - forgetting a region can also remove its tiles, except those another region still needs.
 """
-import asyncio, json, math, os, shutil, time, uuid
+import asyncio, errno, json, math, os, shutil, tempfile, threading, time, uuid
 
 from .layers import LayerError
 
 MAX_TILES = 500000                     # tiles in one region (about 5 to 15 GB of typical map tiles)
 TYPICAL_TILE = 25 * 1024               # bytes, when too few tiles of a layer are stored to tell
 SAVE_EVERY = 50                        # tiles between two notes of where a download got to
+GIVE_UP = 50                           # tiles in a row that could not be fetched before a download stops
 DETAIL = [(10, "Overview: towns and main roads"), (13, "Roads and villages"), (15, "Trails and buildings"), (17, "Most detail")]
 
 
@@ -72,6 +75,7 @@ class OfflineMaps:
     def __init__(self, layers, data_dir, is_dark=lambda: False, pause=0.15):
         self.layers, self.path, self.is_dark, self.pause = layers, os.path.join(data_dir, "offline-maps.json"), is_dark, pause
         self.regions = []
+        self.lock = threading.Lock()           # stop and forget run in worker threads while the downloader saves on the loop
         self.task = None
         self.wake = None
         try:
@@ -85,10 +89,19 @@ class OfflineMaps:
 
     # ---- the list
     def _save(self):
-        tmp = self.path + ".new"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump({"regions": self.regions}, fh)
-        os.replace(tmp, self.path)
+        with self.lock:
+            text = json.dumps({"regions": self.regions})
+            fd, tmp = tempfile.mkstemp(prefix=".offline-maps-", dir=os.path.dirname(self.path))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                os.replace(tmp, self.path)
+            except BaseException:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                raise
 
     def _get(self, rid):
         r = next((r for r in self.regions if r["id"] == rid), None)
@@ -110,9 +123,9 @@ class OfflineMaps:
     def _layer(self, lid):
         r = self.layers.get(lid)
         if r["type"] not in ("xyz", "wms"):
-            raise LayerError("Only map layers fetched from a server are downloaded; a map file is already on this server.")
+            raise LayerError("Only map layers fetched from a server can be fetched ahead; a map file is already on this server.")
         if not r.get("ahead") and not r.get("local"):
-            raise LayerError("This map's source does not allow downloading whole areas. Tiles you view are still kept for offline use.")
+            raise LayerError("This map's source does not allow fetching whole areas. Tiles you view are still kept for offline use.")
         return r
 
     @staticmethod
@@ -236,10 +249,16 @@ class OfflineMaps:
                 continue
             await self._one(r)
 
+    def _halt(self, r, note, failed):
+        """Stop a download with a note. The last `failed` tiles, the one being fetched included, are tried again when it is
+        resumed (the one being fetched is not yet counted as done)."""
+        r["done"], r["failed"] = max(0, r["done"] - (failed - 1)), max(0, r["failed"] - failed)
+        r["state"], r["note"] = "stopped", note
+
     async def _one(self, r):
         r["state"], r["note"] = "working", ""
         self._save()
-        n = 0
+        n = streak = 0
         for t in tiles(r["bounds"], r["maxzoom"], r["done"]):
             if r["state"] != "working" or r not in self.regions:
                 r["state"] = "stopped"
@@ -249,13 +268,25 @@ class OfflineMaps:
                 break
             try:
                 data, _ = await self.layers.tile(r["layer"], *t, fetch_only=True)
+                streak = 0
                 if data:
                     r["fetched"] += 1
                     await asyncio.sleep(self.pause)       # gentle on the source
-            except LayerError:
+            except Exception as e:
                 r["failed"] += 1
-            except Exception:
-                r["failed"] += 1
+                streak += 1
+                if isinstance(e, OSError) and e.errno == errno.ENOSPC:
+                    self._halt(r, "Stopped: less than 1 GB is free on this server.", 1)
+                    break
+                try:
+                    self.layers.get(r["layer"])
+                except LayerError:
+                    self._halt(r, "Stopped: its map layer was removed.", 1)
+                    break
+                if streak >= GIVE_UP:
+                    self._halt(r, "Stopped: %d tiles in a row could not be fetched. Resume to try again later." % GIVE_UP, streak)
+                    break
+                await asyncio.sleep(min(30, self.pause * 2 ** min(streak, 8)))      # back off: the source may be down
             r["done"] += 1
             n += 1
             if n % SAVE_EVERY == 0:

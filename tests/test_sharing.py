@@ -128,6 +128,9 @@ class Proc:
         self.status, self.about = {"state": state}, {"max_text": max_text}
 
 
+from meshfu.core.radios import Radios as RealRadios  # noqa: E402
+
+
 class Radios:
     def __init__(self):
         self.hub = types.SimpleNamespace(listeners=[])
@@ -142,11 +145,22 @@ class Radios:
     def channels(self, rid):
         return self.chans.get(rid, [])
 
+    call = {}                                    # radio -> call sign added to each message (station identification)
+
+    def identify(self, rid, text):
+        c = self.call.get(rid)
+        return ((text + " de " + c) if text else "de " + c) if c else text
+
+    text_room = RealRadios.text_room
+
     async def send_text(self, rid, text, channel=0, peer=None, relay=None, automatic=False, **_):
         if self.dark:
             raise RadioError("MeshFu is dark. Go live to send.")
         if self.procs[rid].about.get("refuse"):
             raise RadioError(self.procs[rid].about["refuse"])
+        text = self.identify(rid, text)
+        if len(text.encode()) > (self.procs[rid].about.get("max_text") or 200):
+            raise RadioError("That message is too long for one packet.")
         self.sent.append({"radio": rid, "text": text, "channel": channel, "peer": peer, "relay": relay, "automatic": automatic})
         return self.sent[-1]
 
@@ -287,3 +301,19 @@ def test_off_dark_and_its_own_messages_are_left_alone(gw):
     gw.radios.procs[gw.sms].about["refuse"] = "The modem is not connected."
     run(gw.g.handle(gw.mesh, dm(gw, "@Mom hi")))
     assert [s["text"] for s in gw.radios.sent] == ["Not sent to Mom: The modem is not connected."]
+
+
+def test_a_clipped_answer_leaves_room_for_the_call_sign(gw):
+    """On a radio that adds " de CALL" to each message, text cut to the radio's limit would then be refused as too long."""
+    gw.radios.call = {gw.mesh: "W1AW"}
+    run(gw.g._answer(gw.mesh, "!a1", "x" * 400))
+    (out,) = gw.radios.sent
+    assert out["text"].endswith(" de W1AW") and len(out["text"].encode()) <= 200
+
+
+def test_the_preferred_phone_counts_for_a_contact_from_the_list(gw):
+    phones = [{"number": "+15550100", "label": "mobile"}, {"number": "+15550102", "label": "home"}]
+    gw.store.edit_person(gw.mom, phones=phones, prefer=json.dumps({"phone": "+15550102"}))
+    allow(gw, gw.mom, sms=True)
+    person = next(p for p in gw.store.people() if p["name"] == "Mom")
+    assert gw.g._way(person)[2] == "+15550102"

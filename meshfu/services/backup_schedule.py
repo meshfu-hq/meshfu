@@ -5,13 +5,14 @@ restored (the database opens, passes SQLite's own integrity check and holds the 
 - written to a folder, such as a USB disk mounted on this computer, keeping the newest few; or
 - sent to another MeshFu server, which keeps the newest few under received-backups/ (receiving is off there until an
   administrator switches it on). Its certificate is checked as usual, or against a fingerprint given here for a
-  server with a certificate of its own making. The other server gives a receiving key, which lets its holder leave
+  server with a certificate of its own making, on the same connection that then carries the backup. Only an https
+  address is used, except for this machine itself. The other server gives a receiving key, which lets its holder leave
   backups there and do nothing else.
 
 Nothing is sent to another server while MeshFu is dark; a folder on this computer is still written.
 The file holds keys and password hashes: the folder or the other server must be kept like a key.
 """
-import asyncio, datetime, hashlib, os, re, shutil, sqlite3, ssl, tarfile, tempfile, time, types, urllib.parse, urllib.request
+import asyncio, datetime, hashlib, http.client, ipaddress, json, os, re, shutil, sqlite3, ssl, tarfile, tempfile, time, types, urllib.parse
 
 from ..core import backup as install_backup
 
@@ -20,6 +21,7 @@ NAME = re.compile(r"meshfu-backup-\d{8}-\d{6}\.tar\.gz")
 DEFAULTS = {"on": False, "every_h": 24, "at": "03:00", "target": "folder", "folder": "", "server_url": "", "server_token": "", "pin": "",
             "keep": 7, "from": "", "receive": False, "receive_keep": 7}
 MAX_RECEIVED = 8 * 1024 ** 3                   # one received backup at most
+NO_HTTP = "Use an https address: a backup holds keys and password hashes, and over http anyone on the network could read them."
 
 
 class BackupError(Exception):
@@ -87,6 +89,53 @@ def prune(folder, keep):
     return len(gone)
 
 
+def this_machine(url):
+    """True when the address is this machine itself (localhost or a loopback address), where http crosses no network."""
+    host = urllib.parse.urlsplit(url).hostname or ""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _sha(der):
+    return ":".join("%02X" % b for b in hashlib.sha256(der).digest())
+
+
+def connect(url, pin, timeout=600):
+    """An open connection to the other server, ready to carry the upload. With a fingerprint, the certificate is compared
+    on this very connection, before anything is sent: checking it on a separate connection would let a man in the middle
+    pass that one through and take the backup on the next."""
+    u = urllib.parse.urlsplit(url)
+    if u.scheme != "https":
+        if not this_machine(url):
+            raise BackupError(NO_HTTP)
+        conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=timeout)
+        conn.connect()
+        return conn
+    conn = http.client.HTTPSConnection(u.hostname, u.port or 443, timeout=timeout, context=_context(url, pin))
+    conn.connect()
+    if pin and _sha(conn.sock.getpeercert(binary_form=True) or b"") != pin:
+        conn.close()
+        raise BackupError("The other server's certificate does not match the fingerprint given here. Nothing was sent.")
+    return conn
+
+
+def _is_backup(path):
+    """True when the file is a tar.gz holding meshfu.db. Read in order, in pieces, stopping at the database: a whole
+    backup is never held in memory. Slow for a large file, so it runs in a worker thread."""
+    try:
+        with tarfile.open(path, "r|gz") as tar:
+            for m in tar:
+                if m.name == "meshfu.db":
+                    return True
+    except (tarfile.TarError, OSError, EOFError):
+        return False
+    return False
+
+
 def _context(url, pin):
     if not url.startswith("https://"):
         return None
@@ -101,8 +150,7 @@ def fingerprint(url, timeout=10):
     """The SHA-256 fingerprint of the certificate a server shows, as hex pairs."""
     u = urllib.parse.urlsplit(url)
     pem = ssl.get_server_certificate((u.hostname, u.port or 443), timeout=timeout)
-    der = ssl.PEM_cert_to_DER_cert(pem)
-    return ":".join("%02X" % b for b in hashlib.sha256(der).digest())
+    return _sha(ssl.PEM_cert_to_DER_cert(pem))
 
 
 def norm_pin(pin):
@@ -188,6 +236,8 @@ class BackupSchedule:
             url = str(body["server_url"] or "").strip().rstrip("/")
             if url and not re.fullmatch(r"https?://[A-Za-z0-9.\-\[\]:]+(:\d+)?", url):
                 raise BackupError("Give the other server's address, such as https://192.168.1.20:8443.")
+            if url.startswith("http://") and not this_machine(url):
+                raise BackupError(NO_HTTP)
             c["server_url"] = url
         if body.get("server_token"):
             c["server_token"] = self.vault.seal(str(body["server_token"]).strip())
@@ -213,7 +263,7 @@ class BackupSchedule:
     # ---- making one
     async def run_now(self, who="schedule"):
         if self.running:
-            raise BackupError("A backup is being made now.")
+            raise BackupError("Backup in progress.")
         self.running = True
         try:
             return await asyncio.get_running_loop().run_in_executor(None, self._run, who)
@@ -236,9 +286,19 @@ class BackupSchedule:
             if c["target"] == "folder":
                 folder = self.check_folder(c["folder"])
                 dest = os.path.join(folder, name)
-                shutil.copyfile(tmp, dest + ".part")
-                os.chmod(dest + ".part", 0o600)
-                os.replace(dest + ".part", dest)
+                part = dest + ".part"
+                try:                                       # readable by the owner only from the start; no part left on a full disk
+                    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                    os.fchmod(fd, 0o600)
+                    with open(tmp, "rb") as src, os.fdopen(fd, "wb") as out:
+                        shutil.copyfileobj(src, out, 1 << 20)
+                    os.replace(part, dest)
+                except BaseException:
+                    try:
+                        os.remove(part)
+                    except OSError:
+                        pass
+                    raise
                 st["where"] = folder
                 st["pruned"] = prune(folder, int(c["keep"]))
                 if self.same_disk(folder):
@@ -266,28 +326,33 @@ class BackupSchedule:
         return self.status()
 
     def send(self, path, name, c):
-        url = c["server_url"] + "/api/backups/receive?" + urllib.parse.urlencode({"name": name, "from": c.get("from") or "server", "keep": c["keep"]})
+        query = "/api/backups/receive?" + urllib.parse.urlencode({"name": name, "from": c.get("from") or "server", "keep": c["keep"]})
         size = os.path.getsize(path)
         digest = hashlib.sha256()
         with open(path, "rb") as fh:
             for chunk in iter(lambda: fh.read(1 << 20), b""):
                 digest.update(chunk)
-        if c.get("pin") and c["server_url"].startswith("https://") and fingerprint(c["server_url"]) != c["pin"]:
-            raise BackupError("The other server's certificate does not match the fingerprint given here. Nothing was sent.")
-        with open(path, "rb") as fh:
-            req = urllib.request.Request(url, data=fh, method="POST", headers={"Authorization": "Bearer " + c["server_token"], "Content-Type": "application/gzip",
-                                                                              "Content-Length": str(size), "X-Backup-SHA256": digest.hexdigest()})
-            try:
-                with urllib.request.urlopen(req, timeout=600, context=_context(c["server_url"], c.get("pin"))) as r:
-                    import json
-                    out = json.loads(r.read() or b"{}")
-            except urllib.error.HTTPError as e:
-                detail = e.read()[:300].decode("utf-8", "replace")
-                raise BackupError("The other server refused the backup (%d): %s" % (e.code, detail))
-            except (urllib.error.URLError, OSError) as e:
-                raise BackupError("The other server could not be reached: %s" % (str(getattr(e, "reason", e))[:160]))
+        headers = {"Authorization": "Bearer " + c["server_token"], "Content-Type": "application/gzip", "Content-Length": str(size), "X-Backup-SHA256": digest.hexdigest()}
+        conn = None
+        try:
+            conn = connect(c["server_url"], c.get("pin"))
+            with open(path, "rb") as fh:
+                conn.request("POST", query, body=fh, headers=headers)
+                r = conn.getresponse()
+                raw = r.read()
+        except (OSError, http.client.HTTPException) as e:
+            raise BackupError("The other server could not be reached: %s" % (str(getattr(e, "reason", e))[:160] or e.__class__.__name__))
+        finally:
+            if conn is not None:
+                conn.close()
+        if r.status >= 400:
+            raise BackupError("The other server refused the backup (%d): %s" % (r.status, raw[:300].decode("utf-8", "replace")))
+        try:
+            out = json.loads(raw or b"{}")
+        except ValueError:
+            out = {}
         if out.get("sha256") != digest.hexdigest():
-            raise BackupError("The other server did not receive the backup whole.")
+            raise BackupError("The other server received an incomplete or damaged copy of the backup.")
         return {"bytes": size, "kept": out.get("kept")}
 
     # ---- receiving one from another server
@@ -322,7 +387,7 @@ class BackupSchedule:
     async def receive(self, stream, name, sender, keep, sha):
         c = self.conf()
         if not c["receive"]:
-            raise BackupError("This server does not take backups from other servers. An administrator can switch that on under Settings, Server.")
+            raise BackupError("This server does not accept backups from other servers. An administrator can enable that under Settings, Server.")
         if not NAME.fullmatch(name or ""):
             raise BackupError("That is not a MeshFu backup's name.")
         sender = re.sub(r"[^A-Za-z0-9._-]", "-", sender or "server")[:40].strip(".") or "server"
@@ -332,19 +397,21 @@ class BackupSchedule:
         fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
             with os.fdopen(fd, "wb") as fh:
+                buf = bytearray()
                 async for chunk in stream:
                     n += len(chunk)
                     if n > MAX_RECEIVED:
                         raise BackupError("That backup is too big.")
                     digest.update(chunk)
-                    fh.write(chunk)
+                    buf += chunk
+                    if len(buf) >= 1 << 20:              # about 1 MB at a time, written off the event loop (a slow disk would stall every page)
+                        await asyncio.to_thread(fh.write, bytes(buf))
+                        buf.clear()
+                if buf:
+                    await asyncio.to_thread(fh.write, bytes(buf))
             if sha and sha != digest.hexdigest():
-                raise BackupError("The backup did not arrive whole.")
-            try:
-                with tarfile.open(part, "r:gz") as tar:
-                    if "meshfu.db" not in tar.getnames():
-                        raise BackupError("That is not a MeshFu backup.")
-            except tarfile.TarError:
+                raise BackupError("The backup arrived incomplete or damaged.")
+            if not await asyncio.to_thread(_is_backup, part):      # off the event loop: a large backup takes minutes to read
                 raise BackupError("That is not a MeshFu backup.")
             os.replace(part, os.path.join(folder, name))
         except BaseException:
@@ -353,7 +420,8 @@ class BackupSchedule:
             except OSError:
                 pass
             raise
-        prune(folder, max(1, min(int(c["receive_keep"]), int(keep or c["receive_keep"]))))
+        # the number kept is this server's own: with one shared receiving key, a sender's number could prune another sender's backups
+        prune(folder, max(1, int(c["receive_keep"])))
         return {"sha256": digest.hexdigest(), "bytes": n, "kept": len([f for f in os.listdir(folder) if NAME.fullmatch(f)])}
 
     # ---- the schedule

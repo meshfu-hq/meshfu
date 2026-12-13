@@ -1,6 +1,6 @@
 <script lang="ts">
   // Colors and where things sit. All of it is kept in this browser, so each device can be set its own way.
-  import { prefs, look, ACCENTS, resetLook, arrange, useUnits } from '../lib/prefs.svelte'
+  import { prefs, look, ACCENTS, resetLook, arrange, useUnits, useRegion, REGIONS, regionName, locale } from '../lib/prefs.svelte'
   import Themes from './Themes.svelte'
   import { app, radioColor, attempt, say, unlistedCount } from '../lib/state.svelte'
   import { api } from '../lib/api'
@@ -27,6 +27,10 @@
     if (v === 'location') { const z = await attempt(() => api('/api/timezone')); if (z?.zone) prefs.tzLocation = z.zone; else say(z?.why || 'The time zone could not be determined.') }
   }
   const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  // the regions offered for formats, by their names in the page's language; and today's date in each form, to choose by
+  const regions = $derived(REGIONS.map(([country, loc]) => [loc, regionName(country)] as [string, string]).sort((a, b) => a[1].localeCompare(b[1], prefs.lang)))
+  const isoToday = $derived.by(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })
+  const regionToday = $derived.by(() => { void prefs.region; void prefs.lang; try { return new Intl.DateTimeFormat(locale(), { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()) } catch { return isoToday } })
   const zoneMode = $derived(['device', 'location', 'UTC'].includes(prefs.tz) ? prefs.tz : 'chosen')
   const admin = $derived(app.me.role === 'admin')
   const minePaint = (color: string | null) => attempt(async () => { app.prefs = await api('/api/prefs', 'PUT', { mine_color: color }) })
@@ -35,7 +39,7 @@
   // a color's place around the color wheel, so colors sort as a rainbow (grays first)
   const hue = (c: string) => { const x = /^#?([0-9a-f]{6})$/i.exec(c || ''); if (!x) return null; const n = parseInt(x[1], 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255, hi = Math.max(r, g, b), d = hi - Math.min(r, g, b); return !d ? -1 : (((hi === r ? (g - b) / d : hi === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60) + 360) % 360 }
   const radioSort = sorter<any>('look-radio-colors', {
-    order: { label: 'Usual order', get: (r) => app.radios.indexOf(r), kind: 'order' },
+    order: { label: 'Default order', get: (r) => app.radios.indexOf(r), kind: 'order' },
     name: { label: 'Radio', get: (r) => r.label },
     color: { label: 'Color', get: (r) => hue(radioColor(r.id)), kind: 'number' },
   }, 'order')
@@ -55,7 +59,13 @@
     <h3>{t('Language and units')}</h3>
     <label for="lg">{t('Language')}</label>
     <select id="lg" value={prefs.lang} onchange={(e) => useLanguage(e.currentTarget.value)}>{#each lang.list as l}<option value={l.code}>{l.name}</option>{/each}</select>
-    <p class="small soft">{t('MeshFu is written in US English. Any text missing from a language file stays in US English. Dates stay in the form YYYY-MM-DD in every language.')}</p>
+    <p class="small soft">{t('MeshFu is written in US English. Any text missing from a language file stays in US English.')}</p>
+    <label for="lr">{t('Region, for formats')}<Hint text="How numbers and, if you choose, dates are written, and with it the clock and the units, as people in that region use them. The words stay in the language chosen above." /></label>
+    <select id="lr" value={prefs.region} onchange={(e) => { useRegion(e.currentTarget.value); if (prefs.region) say(t('The clock and the units are set as in that region. Each can still be changed below.')) }}>
+      <option value="">{t('As the language')}</option>{#each regions as [code, name] (code)}<option value={code}>{name}</option>{/each}
+    </select>
+    <label for="ld">{t('Dates')}</label>
+    <select id="ld" bind:value={prefs.dateForm}><option value="iso">{t('{date} (year, month, day: the same everywhere)', { date: isoToday })}</option><option value="region">{t('{date} (as the region writes it)', { date: regionToday })}</option></select>
     <label for="lh">{t('Time')}</label>
     <select id="lh" value={prefs.hour12 ? '12' : '24'} onchange={(e) => (prefs.hour12 = e.currentTarget.value === '12')}><option value="12">{t('12 hour (3:05 PM)')}</option><option value="24">{t('24 hour (1505h)')}</option></select>
     <label for="lz">{t('Time zone')}<Hint text="Which clock times are shown in. The device's own time zone suits most people; UTC is the same everywhere, for working with people far away." /></label>
@@ -70,7 +80,6 @@
       <datalist id="lz-all">{#each zones as z}<option value={z}></option>{/each}</datalist>
       <p class="small soft">{t('Type part of a city or region name and pick from the list.')}</p>
     {/if}
-    <p class="small soft">{t('Dates always use the YYYY-MM-DD format, for example 2026-01-31.')}</p>
     <label class="row check"><input type="checkbox" bind:checked={prefs.topClock} /> {t('Show the day, date and time in the top bar')}</label>
     <label for="lu">{t('Units')}<Hint text="Miles or kilometers for distances, and the units below for the weather. Only how they are shown changes; nothing sent over the radio changes." /></label>
     <select id="lu" value={prefs.units} onchange={(e) => useUnits(e.currentTarget.value as 'imperial' | 'metric')}><option value="imperial">{t('Imperial (miles, °F, mph, inches)')}</option><option value="metric">{t('Metric (kilometers, °C, km/h, millimeters)')}</option></select>
@@ -111,19 +120,21 @@
   <div class="card">
     <h3>Map and node filtering</h3>
     <p class="small soft">Hides nodes on this device only. Nothing is deleted, and other users' views are not changed.</p>
-    <label class="row check"><input type="checkbox" bind:checked={prefs.farFilter} /> Hide nodes farther than
-      <input type="number" min="1" max="20000" bind:value={prefs.farMax} style="width:6em" aria-label="Distance" /> <select bind:value={prefs.farUnit} style="width:auto" aria-label="Unit"><option value="mi">miles</option><option value="km">km</option></select> from the home base</label>
+    <label class="row check"><input type="checkbox" bind:checked={prefs.farFilter} /> Hide nodes far from the home base</label>
+    <!-- an empty or zero box would hide every node with a position: keep the last good distance until a positive one is typed -->
+    <div class="row"><label for="lfar" style="margin:0">Farther than</label>
+      <input id="lfar" type="number" min="1" max="20000" value={prefs.farMax} oninput={(e) => { const v = Number(e.currentTarget.value); if (e.currentTarget.value !== '' && v > 0) prefs.farMax = v }} style="width:6em" /> <select bind:value={prefs.farUnit} style="width:auto" aria-label="Unit"><option value="mi">miles</option><option value="km">km</option></select></div>
     {#if prefs.farFilter && !app.location?.fix}<p class="small bad">The home base has no position yet, so no node is hidden by distance.</p>{/if}
     <label class="row check"><input type="checkbox" bind:checked={prefs.hideMqtt} /> Hide nodes heard only through an MQTT broker<Hint text="Some radios pass messages over the internet as well as the air. This hides radios known only that way, which may be far away and out of reach without the internet." /></label>
     <label class="row check"><input type="checkbox" bind:checked={prefs.anonPeers} /> {!prefs.anonPeers && hiddenNow ? `Show Reticulum peers without a name (${hiddenNow} not listed now)` : 'Show Reticulum peers without a name'}</label>
-    <label class="row check"><input type="checkbox" checked={prefs.trails !== 'off'} onchange={(e) => (prefs.trails = e.currentTarget.checked ? 'tracked' : 'off')} /> Show movement paths<Hint text="Draws a line on the map behind each radio that has moved, so you can see where it has been." /></label>
+    <label class="row check"><input type="checkbox" checked={prefs.trails !== 'off'} onchange={(e) => (prefs.trails = e.currentTarget.checked ? 'tracked' : 'off')} /> Show movement paths<Hint text="Draws a line on the map behind each tracked node (or every node, chosen beside the map) that has moved, so you can see where it has been." /></label>
     <label for="lt">Path history window<Hint text="How far back the movement lines on the map go." /></label>
     <select id="lt" bind:value={prefs.trailHours}><option value={1}>1 hour</option><option value={4}>4 hours</option><option value={6}>6 hours</option><option value={24}>24 hours</option><option value={72}>3 days</option><option value={168}>7 days</option><option value={720}>30 days</option></select>
   </div>
 
   <div class="card">
     <h3>{t('Node colors')}</h3>
-    <p class="small soft">Saved on the server and the same for every user. A node uses the first color that applies: its own color (set in its details), its group's (personal, then team, then a tag with a color), or otherwise the color of the radio it was heard on. A group that is off is not offered in node details and gives no color.</p>
+    <p class="small soft">Saved on the server and the same for every user. A node uses the first color that applies: its own color (set in its details), its group's (personal, then team, then a tag with a color), or otherwise the color of the radio it was heard on. A disabled group is not offered in node details and gives no color.</p>
     <div class="row"><span class="label grow">{t('By radio: every node heard through a radio, regardless of owner')}</span>{#if app.radios.length}<SortPick s={radioSort} />{/if}</div>
     <p class="small soft">{t("You can also change a radio's name, label and color from the top bar: click the radio.")}</p>
     {#each radioSort.sort(app.radios) as r (r.id)}
@@ -136,7 +147,7 @@
       </div>
     {:else}<span class="soft small">{t('No radios yet.')}</span>{/each}
     <span class="label">Node groups</span>
-    <p class="small soft">{app.plugins.some((p) => p.id === 'groups' && p.enabled) ? 'Personal, team and tags with a color are set in the Node groups plugin.' : 'Personal, team and tags with a color are set in the Node groups plugin (turn it on under Plugin manager).'}</p>
+    <p class="small soft">{app.plugins.some((p) => p.id === 'groups' && p.enabled) ? 'Personal, team and tags with a color are set in the Node groups plugin.' : 'Personal, team and tags with a color are set in the Node groups plugin (enable it in the Plugin manager).'}</p>
     {#if !admin}<p class="small soft">{t('Only administrators can change these.')}</p>{/if}
   </div>
 

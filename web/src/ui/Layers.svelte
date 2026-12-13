@@ -1,7 +1,8 @@
 <script lang="ts">
   import { askForPlugin, neededIn } from '../lib/needplugin.svelte'
   // The Map layers plugin: which maps this server offers, where they come from, and what is kept for offline use.
-  import { onMount } from 'svelte'
+  import { onMount, onDestroy } from 'svelte'
+  import { t } from '../lib/i18n.svelte'
   import { app, attempt, say } from '../lib/state.svelte'
   import { locale } from '../lib/prefs.svelte'
   import { api } from '../lib/api'
@@ -56,10 +57,19 @@
     const started = await attempt(() => api(`/api/layers/${l.id}/ahead`, 'POST', { bounds: app.mapView!.bounds, minzoom: zmin, maxzoom: zmax }))
     if (!started) return
     job = started
-    const tick = setInterval(async () => {
-      job = (await api('/api/layers/jobs/' + started.id).catch(() => null)) || job
-      if (job.state !== 'working' && job.state !== 'stopping') { clearInterval(tick); load() }
+    if (tick) clearInterval(tick)              // one job is followed at a time: a second one would write to the same `job`
+    tick = setInterval(async () => {
+      try { job = await api('/api/layers/jobs/' + started.id) }
+      catch (err) { if ((err as any).status === 404) job = { ...job, state: 'stopped' } }     // gone (the server restarted): stop asking
+      if (job.state !== 'working' && job.state !== 'stopping') { clearInterval(tick); tick = undefined; load() }
     }, 1500)
+  }
+  let tick: ReturnType<typeof setInterval> | undefined
+  onDestroy(() => clearInterval(tick))
+  async function clearTiles(l: any) {
+    if (!confirm(t('Delete the stored tiles of "{name}"? Without internet they cannot be fetched again.', { name: l.name }))) return
+    if ((await attempt(() => api(`/api/layers/${l.id}/cache`, 'DELETE'))) !== undefined) say('Stored tiles cleared.')
+    load()
   }
 </script>
 
@@ -84,17 +94,17 @@
             <button onclick={() => edit(l, { enabled: !l.enabled })}>{l.enabled ? 'Disable' : 'Enable'}</button>
             {#if layerSort.natural()}<button onclick={() => edit(l, { move: -1 })} disabled={i === 0} aria-label="Move up">↑</button><button onclick={() => edit(l, { move: 1 })} aria-label="Move down">↓</button>{/if}
             {#if ['xyz', 'wms', 'mbtiles', 'pmtiles', 'geotiff', 'gpkg-tiles'].includes(l.type)}<select value={l.role} onchange={(e) => edit(l, { role: e.currentTarget.value })} style="width:auto" aria-label="Role"><option value="base">Base map</option><option value="overlay">Overlay</option></select>{/if}
-            {#if l.online}<button onclick={() => (aheadFor = aheadFor === l.id ? '' : l.id)} disabled={!l.ahead} title={l.ahead ? '' : 'This source does not allow downloading areas ahead of time. Tiles you view are still stored.'}>Download area…</button>
-              <button onclick={async () => { await attempt(() => api(`/api/layers/${l.id}/cache`, 'DELETE')); say('Stored tiles cleared.'); load() }}>Clear stored tiles</button>{/if}
+            {#if l.online}<button onclick={() => (aheadFor = aheadFor === l.id ? '' : l.id)} disabled={!l.ahead} title={l.ahead ? '' : 'This source does not allow fetching areas ahead of time. Tiles you view are still stored.'}>Fetch area…</button>
+              <button onclick={() => clearTiles(l)}>Clear stored tiles</button>{/if}
             <button class="danger" onclick={() => remove(l)}>Remove</button>
           </div>
           {#if aheadFor === l.id}
             <div class="row small ahead">
               <span>Area: the main map's current view{app.mapView ? '' : ' (open the map first)'}.</span>
               <label class="row" style="margin:0">Zoom <input type="number" min="0" max="19" bind:value={zmin} style="width:4.5em" /> to <input type="number" min="0" max="19" bind:value={zmax} style="width:4.5em" /></label>
-              <button class="primary" onclick={() => startAhead(l)} disabled={job?.state === 'working'}>Download</button>
-              {#if job && job.layer === l.id}<span>{job.state === 'working' ? `Downloading: ${job.done} of ${job.total}` : job.state === 'done' ? `Done: ${job.total - job.failed} of ${job.total} tiles stored.` : 'Stopped.'}</span>
-                {#if job.state === 'working'}<button onclick={() => api('/api/layers/jobs/' + job.id, 'DELETE')}>Stop</button>{/if}{/if}
+              <button class="primary" onclick={() => startAhead(l)} disabled={job?.state === 'working'}>Fetch</button>
+              {#if job && job.layer === l.id}<span>{job.state === 'working' ? t('Fetching: {done} of {total}', { done: job.done, total: job.total }) : job.state === 'done' ? t('Done: {n} of {total} tiles stored.', { n: job.total - job.failed, total: job.total }) : 'Stopped.'}</span>
+                {#if job.state === 'working'}<button onclick={() => attempt(() => api('/api/layers/jobs/' + job.id, 'DELETE'))}>Stop</button>{/if}{/if}
             </div>
           {/if}
         {:else if l.fixed && !l.plugin}<div class="small soft">Configured when the server starts (MESHFU_TILES).</div>{/if}
@@ -120,7 +130,7 @@
       <div class="row"><select bind:value={pickCatalog} aria-label="Source"><option value="">Select a source…</option>
         {#each info?.catalog || [] as c}<option value={c.key} disabled={info.layers.some((l: any) => l.key === c.key)}>{c.name} · {c.role === 'base' ? 'base map' : 'overlay'}{c.refresh_s ? ' · live' : ''}{c.ahead ? '' : ' · view-only caching'}</option>{/each}</select>
         <button class="primary" onclick={addCatalog} disabled={!pickCatalog}>Add</button></div>
-      <p class="small soft">"View-only caching" means the source's terms do not allow downloading whole areas ahead of time; tiles you actually view are still stored for offline use.</p>
+      <p class="small soft">"View-only caching" means the source's terms do not allow fetching whole areas ahead of time; tiles you actually view are still stored for offline use.</p>
     </div>
     <form class="card" onsubmit={addCustom}>
       <h3>Add another online source</h3>
@@ -132,10 +142,10 @@
       <input bind:value={url} required placeholder={kind === 'xyz' ? 'https://example.org/tiles/{z}/{x}/{y}.png' : kind === 'wms' ? 'https://example.org/wms?LAYERS=name' : kind === 'pmtiles' ? 'https://example.org/maps/region.pmtiles' : 'https://example.org/styles/bright/style.json'} aria-label="Address" style="margin-top:0.5em" />
       <div class="row wrap small" style="margin-top:0.5em">
         <label class="row" style="margin:0">Refresh <select bind:value={refresh} style="width:auto"><option value={0}>Never (static map)</option><option value={300}>Every 5 minutes</option><option value={900}>Every 15 minutes</option><option value={3600}>Hourly</option><option value={86400}>Daily</option></select></label>
-        <label class="row" style="margin:0;color:var(--ink)"><input type="checkbox" bind:checked={ahead} style="width:auto" /> This source allows downloading areas ahead of time</label>
+        <label class="row" style="margin:0;color:var(--ink)"><input type="checkbox" bind:checked={ahead} style="width:auto" /> This source allows fetching areas ahead of time</label>
         <span class="grow"></span><button class="primary">Add</button>
       </div>
-      <p class="small soft">Use a refresh time for layers that change, such as weather. Check a source's terms before allowing downloads ahead of time.</p>
+      <p class="small soft">Use a refresh time for layers that change, such as weather. Check a source's terms before allowing fetching ahead of time.</p>
     </form>
     <div class="card">
       <h3>Add a file</h3>

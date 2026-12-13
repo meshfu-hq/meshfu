@@ -181,8 +181,16 @@ UPDATE nodes SET key_from='mqtt' WHERE public_key IS NOT NULL AND public_key != 
      "ALTER TABLE nodes DROP COLUMN key_new; ALTER TABLE nodes DROP COLUMN key_new_t;"),
             # a node heard announcing another public key than the one kept for it (which is the one its radio here uses):
             # that key and when it was first heard; key_new_t is -1 once someone here chose to keep the old key
+    ("ALTER TABLE nodes ADD COLUMN course REAL; ALTER TABLE nodes ADD COLUMN speed REAL; ALTER TABLE nodes ADD COLUMN motion TEXT;",
+     "ALTER TABLE nodes DROP COLUMN course; ALTER TABLE nodes DROP COLUMN speed; ALTER TABLE nodes DROP COLUMN motion;"),
+            # which way a node is going (degrees from true north) and how fast (metres a second), as its last position
+            # told it; motion: "reported" by the source, or "worked out" from where it was last seen (aircraft and ships)
+    ("ALTER TABLE nodes ADD COLUMN voyage TEXT;", "ALTER TABLE nodes DROP COLUMN voyage;"),
+            # where a craft comes from and is going, as JSON: {from, from_name, to, to_name, via, eta, source: "reported"
+            # (a ship says its own destination) | "looked up" (a flight's route, from its call sign), t}
 ]
 
+VOYAGE_KEYS = ("from", "from_name", "from_place", "from_country", "from_at", "to", "to_name", "to_place", "to_country", "to_at", "via", "via_names", "eta", "source", "t")
 NODE_HEARD = ("long_name", "short_name", "hw", "role", "public_key", "battery", "voltage", "snr", "rssi", "hops", "via")
 NODE_USER = ("nickname", "color", "owned", "notes", "pin_lat", "pin_lon", "person_id", "icon", "picture", "team", "tags")
 PREFIX = {"meshtastic": "mt", "meshcore": "mc", "meshtastic-mqtt": "mq", "reticulum": "rn", "meshcom": "mx", "lora-sdr": "sd", "aprs": "ap", "sms": "sm", "iridium": "ir", "adsb": "ac", "ais": "sh", "demo": "dm"}
@@ -238,7 +246,11 @@ class Store:
 
         def __enter__(self):
             self.s._lock.acquire()
-            self.s._db.execute("BEGIN IMMEDIATE")
+            try:
+                self.s._db.execute("BEGIN IMMEDIATE")
+            except BaseException:
+                self.s._lock.release()           # else no other thread could use the database again
+                raise
             return self.s._db
 
         def __exit__(self, kind, exc, tb):
@@ -266,7 +278,12 @@ class Store:
             step = STEPS[have][0] if have < to else STEPS[have - 1][1]
             nxt = have + 1 if have < to else have - 1
             with self._lock:
-                self._db.executescript("BEGIN;" + step + ("PRAGMA user_version=%d;COMMIT;" % nxt))
+                try:
+                    self._db.executescript("BEGIN;" + step + ("PRAGMA user_version=%d;COMMIT;" % nxt))
+                except BaseException:
+                    if self._db.in_transaction:  # a step that failed half way leaves its BEGIN open
+                        self._db.execute("ROLLBACK")
+                    raise
             have = nxt
 
     def close(self):
@@ -369,6 +386,14 @@ class Store:
             if best:
                 db.execute("UPDATE nodes SET lat=?, lon=?, alt=?, pos_time=?, precision=? WHERE radio_id=? AND node_id=?",
                            (best["lat"], best["lon"], best["alt"], best["t"], best["precision"], radio_id, f["node_id"]))
+            if "course" in f or "speed" in f:   # a position that tells its direction and speed (or that they are not known now)
+                course, speed = f.get("course"), f.get("speed")
+                course = float(course) % 360 if isinstance(course, (int, float)) and 0 <= course <= 360 else None
+                speed = float(speed) if isinstance(speed, (int, float)) and 0 <= speed < 4000 else None
+                db.execute("UPDATE nodes SET course=?, speed=?, motion=? WHERE radio_id=? AND node_id=?",
+                           (course, speed, (f.get("motion") if f.get("motion") in ("reported", "worked out") else "reported") if course is not None or speed is not None else None,
+                            radio_id, f["node_id"]))
+            if best or "course" in f or "speed" in f:
                 node = dict(db.execute("SELECT * FROM nodes WHERE radio_id=? AND node_id=?", (radio_id, f["node_id"])).fetchone())
             return [("node", node)]
         if kind == "message":
@@ -382,6 +407,7 @@ class Store:
                  _s(f.get("packet_id", pkt.get("packet_id"))), f.get("ack"), pkt.get("snr"), pkt.get("hops"), 1 if f.get("direction") == "tx" else 0,
                  f.get("relay"), _s(f.get("reply_to")), 1 if f.get("emoji") else 0, pkt.get("via", "radio"), row))
             m = dict(db.execute("SELECT * FROM messages WHERE id=?", (cur.lastrowid,)).fetchone())
+            m["rssi"] = pkt.get("rssi")                  # as lists of messages give it (from the packet it came in)
             if self.lock is not None and self.lock.kr:   # locked on disk; its words go on to MeshFu's own listeners as they came
                 m["text"] = f.get("text", "")
                 if row:
@@ -415,6 +441,11 @@ class Store:
             if f.get(k) is not None:
                 sets.append(k + "=?")
                 args.append(f[k])
+        if "voyage" in f:                       # where it comes from and is going (None: not known any more)
+            v = f["voyage"] if isinstance(f["voyage"], dict) else None
+            v = {k: (x if isinstance(x, (int, float, list)) else str(x)[:120]) for k, x in (v or {}).items() if x not in (None, "") and k in VOYAGE_KEYS}
+            sets.append("voyage=?")
+            args.append(json.dumps(v, sort_keys=True) if v.get("to") or v.get("from") else None)
         if f.get("heard", True):
             sets.append("last_heard=?")
             args.append(f.get("last_heard") or t)
@@ -489,10 +520,14 @@ class Store:
         return rows
 
     # ---- nodes
-    def nodes(self, radio_id=None):
+    def nodes(self, radio_id=None, since=None):
+        """The nodes, newest heard first. since: only those heard at or after that time."""
+        where, args = [], []
         if radio_id:
-            return self._all("SELECT * FROM nodes WHERE radio_id=? ORDER BY last_heard DESC", (radio_id,))
-        return self._all("SELECT * FROM nodes ORDER BY last_heard DESC")
+            where.append("radio_id=?"); args.append(radio_id)
+        if since is not None:
+            where.append("last_heard>=?"); args.append(float(since))
+        return self._all("SELECT * FROM nodes%s ORDER BY last_heard DESC" % (" WHERE " + " AND ".join(where) if where else ""), tuple(args))
 
     def node(self, radio_id, node_id):
         return self._one("SELECT * FROM nodes WHERE radio_id=? AND node_id=?", (radio_id, node_id))
@@ -561,11 +596,6 @@ class Store:
             db.execute("INSERT INTO plugins (id, enabled, granted) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled, granted=excluded.granted",
                        (pid, 1 if enabled else 0, granted))
 
-    def plugin_forget(self, pid):
-        with self.tx() as db:
-            db.execute("DELETE FROM plugins WHERE id=?", (pid,))
-            db.execute("DELETE FROM plugin_store WHERE plugin=?", (pid,))
-
     def plugin_kept(self, pid, account):
         return self._all("SELECT key, value FROM plugin_store WHERE plugin=? AND account=?", (pid, account))
 
@@ -592,21 +622,24 @@ class Store:
         return list(out.values())
 
     # ---- messages
+    # a message's signal strength is kept with the packet it came in: given with the message (a quick response's {rssi})
+    MESSAGE = "SELECT m.*, (SELECT p.rssi FROM packets p WHERE p.id=m.packet) AS rssi FROM messages m"
+
     def messages(self, radio_id, channel=None, peer=None, before=None, limit=200):
-        sql, args = "SELECT * FROM messages WHERE radio_id=?", [radio_id]
+        sql, args = self.MESSAGE + " WHERE m.radio_id=?", [radio_id]
         if peer is not None:
-            sql += " AND peer=?"
+            sql += " AND m.peer=?"
             args.append(peer)
         else:
-            sql += " AND peer IS NULL AND channel=?"
+            sql += " AND m.peer IS NULL AND m.channel=?"
             args.append(channel or 0)
         if before:
-            sql += " AND id<?"
+            sql += " AND m.id<?"
             args.append(before)
-        return list(reversed(self._all(sql + " ORDER BY id DESC LIMIT ?", args + [min(int(limit), 1000)])))
+        return list(reversed(self._all(sql + " ORDER BY m.id DESC LIMIT ?", args + [min(int(limit), 1000)])))
 
     def message(self, message_id):
-        return self._one("SELECT * FROM messages WHERE id=?", (message_id,))
+        return self._one(self.MESSAGE + " WHERE m.id=?", (message_id,))
 
     # ---- direct messages that wait for the other node's key (see core/radios.py)
     def known_key(self, node_id, protocol, mqtt=()):

@@ -55,11 +55,11 @@ addresses, notes, and where they were last. The card then goes:
 
 - **to a phone or computer** as a vCard: a QR code for a phone's camera, a `.vcf` file, or, on a phone, the phone's
   own share menu (Bluetooth, messages and the other apps it offers);
-- **to another contact**, by one of their ways: to a mesh node as one line other MeshFu servers recognise
+- **to another contact**, by one of their ways: to a mesh node as one line other MeshFu servers recognize
   (`MFC1 n=Sam Lee;mt=!a1b2c3d4;tel=+15550100`), by SMS or email as plain lines a person can read. A card longer
   than a message on that radio is refused with its size, so that details can be unticked.
 
-A card received in a conversation shows "Look and add…": it opens the same preview as an import. Nothing is added
+A card received in a conversation shows "Preview and add…": it opens the same preview as an import. Nothing is added
 until Import is pressed, and an import only adds. Public keys on a card are shown, never stored: MeshFu takes a node's
 key from the node itself.
 
@@ -72,14 +72,14 @@ and line breaks are written `%3B`, `%3D`, `%25` and `%0A`. Values that would not
 
 Newer Meshtastic firmware sends a private message only when the radio holds the other node's public key. A node's key
 arrives with its details, which nodes send every few hours, so a first message to a new contact used to wait. MeshFu
-has the key there sooner in four ways:
+has the key there sooner in five ways:
 
 - **When a conversation is opened**, the radio is given a key MeshFu already holds, or the node is asked for its
   details. Always on. Current firmware answers such a request from one asker once in 12 hours, and a request it
   ignores starts that time over (firmware source, NodeInfoModule), so asking again sooner only puts the answer off.
   MeshFu therefore asks a node once in 12 hours by itself, remembers it across restarts, and the conversation says
-  when it asked and when it would ask again; "Ask again" on a message asks once more after a quarter of an hour, in
-  case the first request never arrived. A message sent meanwhile waits and goes by itself when the key arrives.
+  when it asked and when it would ask again; "Request again" on a message asks once more after a quarter of an hour, in
+  case the first request never arrived. A message sent meanwhile waits up to 15 minutes and goes by itself if the key arrives in that time.
 - **When the radio has dropped a node** from its own list (forgotten there, or pushed out when the list was full) while
   MeshFu still holds its key, the radio refuses the message (PKI_SEND_FAIL_PUBLIC_KEY). MeshFu then puts the key back
   and sends the same message again, by itself, once.
@@ -101,7 +101,7 @@ has the key there sooner in four ways:
 Three more things follow from how the radios behave:
 
 - **A node that announces another key.** A radio keeps the first key it has for a node and drops details that carry
-  another (seen on a real radio). After a node's keys change (its owner reset it), messages to it are then written
+  another. After a node's keys change (its owner reset it), messages to it are then written
   with the old key and the node cannot read them. MeshFu keeps the key the radio uses, notes the other one, and the
   conversation says so, with two choices: "Use the new key" puts it into the radio in place of the old one, "Keep the
   old key" ends the notice for that key. Someone posing as the node would look the same, so the choice is a
@@ -112,8 +112,8 @@ Three more things follow from how the radios behave:
   people in Contacts are marked as favorites in the radio, a few at a time, with nothing sent on the air. It is not
   done on a radio in the Client Base role, where a favorite is a node whose messages it always passes on.
 - **A message the radio never reported on.** A Meshtastic radio says what became of every text within a minute or
-  two. One it has said nothing about after five minutes is shown as not confirmed, with Resend (seen on real radios:
-  a text the firmware dropped without a word stayed "pending" for good). The radio's own word, if it comes later,
+  two. One it has said nothing about after five minutes is shown as not confirmed, with Resend (firmware can drop a
+  text without a word, which would otherwise stay "pending" for good). The radio's own word, if it comes later,
   replaces the mark.
 
 ## Through the API

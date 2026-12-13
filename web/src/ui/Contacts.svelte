@@ -138,7 +138,7 @@
         <form class="editor" onsubmit={saveEdit}>
           <label for={'pn' + p.id}>Name</label><input id={'pn' + p.id} bind:value={edit.name} required maxlength="60" />
           <span class="lbl">Phones</span>
-          {#each edit.phones as ph, i}<div class="row"><select bind:value={ph.label} style="width:auto" aria-label="Kind of phone">{#each LABELS as [k, t]}<option value={k}>{t}</option>{/each}</select>
+          {#each edit.phones as ph, i}<div class="row"><select bind:value={ph.label} style="width:auto" aria-label="Phone type">{#each LABELS as [k, t]}<option value={k}>{t}</option>{/each}</select>
             <input bind:value={ph.number} placeholder="+1 555 0100" aria-label="Phone number" class="grow" /><button type="button" onclick={() => edit.phones.splice(i, 1)} aria-label="Remove this phone">×</button></div>{/each}
           <button type="button" class="add" onclick={() => edit.phones.push({ number: '', label: 'mobile' })}>Add a phone</button>
           {#each LISTS as [key, title, hint, more] (key)}
@@ -146,7 +146,7 @@
             {#each edit[key] as _, i}<div class="row"><input bind:value={edit[key][i]} placeholder={hint} aria-label={title} class="grow" /><button type="button" onclick={() => edit[key].splice(i, 1)} aria-label="Remove">×</button></div>{/each}
             <button type="button" class="add" onclick={() => edit[key].push('')}>{more}</button>
           {/each}
-          <label for={'pp' + p.id}>Preferred way to reach them</label>
+          <label for={'pp' + p.id}>Preferred contact method</label>
           <select id={'pp' + p.id} bind:value={edit.prefer}><option value="">The best one available</option>{#each preferChoices(edit) as [v, t]}<option value={v}>{t}</option>{/each}</select>
           <label for={'po' + p.id}>Notes</label><textarea id={'po' + p.id} bind:value={edit.notes} rows="3" maxlength="2000"></textarea>
           <div class="row" style="margin-top:0.6em"><span class="grow"></span><button type="button" onclick={() => (edit = null)}>Cancel</button><button class="primary">Save</button></div>

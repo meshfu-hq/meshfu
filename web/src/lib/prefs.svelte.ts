@@ -4,6 +4,9 @@ import { COLOR_KEYS, offered, type ThemeDef } from './themes.svelte'
 
 // system, light, dark, night, contrast, dark:<palette>, my:<id> (this device's own) or srv:<id> (offered by the server)
 export type Theme = string
+/** One of the map's two looks. */
+export type MapLook = { invert: boolean; contourColor: string; contourStrength: number }
+export const MAP_LOOKS: Record<'day' | 'night', MapLook> = { day: { invert: false, contourColor: '', contourStrength: 1 }, night: { invert: true, contourColor: '#e6b77a', contourStrength: 1.5 } }
 export const THEMES: [Theme, string][] = [['system', 'Device theme'], ['light', 'Light'], ['dark', 'Dark'], ['night', 'Night (red on black)'], ['contrast', 'High contrast']]
 export const ACCENTS: [string, string][] = [['', 'Default'], ['#1f6fd0', 'Blue'], ['#0b8a6f', 'Teal'], ['#2e7d32', 'Green'], ['#b7791f', 'Amber'], ['#c2410c', 'Orange'], ['#b91c1c', 'Red'], ['#7c3aed', 'Violet'], ['#be185d', 'Pink']]
 
@@ -14,7 +17,9 @@ const first = {
   topClock: true,                           // the day, date and time are shown on the top bar
   tz: 'device' as string,                    // 'device', 'location' (from the server's position), 'UTC', or a zone name such as America/Chicago
   tzLocation: '',                            // the zone last found for the server's position
-  hour12: true,                              // times as 3:05 PM (true) or 15:05 (false); dates are always YYYY-MM-DD
+  hour12: true,                              // times as 3:05 PM (true) or 15:05 (false)
+  region: '',                                // the region whose ways of writing numbers (and, if chosen, dates) are used: a locale such as fr-FR; '' = as the language
+  dateForm: 'iso' as 'iso' | 'region',       // dates as YYYY-MM-DD everywhere (the default), or as the region writes them
   units: 'imperial' as 'imperial' | 'metric',   // miles and feet, or kilometers and meters
   theme: 'system' as Theme,
   accent: '',
@@ -43,14 +48,20 @@ const first = {
   follow: '',
   hiddenRadios: [] as string[],              // radios not shown on this device (map, inbox, monitor); they stay connected
   keepOffline: [] as string[],               // radios whose nodes stay on the map while the radio is disconnected (otherwise they go)
+  aircraftMinutes: 30,                       // aircraft (ADS-B) are on the map this long after they were last heard; 0 keeps all of them
   radioBar: true,                            // the strip of radios under the top bar
   panes: {} as Record<string, Record<string, boolean | string>>,   // per-panel choices (see lib/panes.ts)
   heat: 'off' as string,                         // on the map: off, node density, where packets were heard (wardrive), or each node's estimated reach (terrain and hardware)
   mapShow: { nodes: true, areas: false, waypoints: true, incidents: true, tak: true, home: true, drawings: true } as Record<string, boolean>,   // which kinds of marker the map draws
-  darkMap: false,                            // the base map is shown inverted, for use at night
+  darkMap: false,                            // (before day and night maps: the base map shown inverted; read once, into mapMode)
+  mapMode: 'day' as 'day' | 'night',         // which of the map's two looks is shown on this device
+  // each look has settings of its own, kept on this device: the base map inverted or not, and the contour lines'
+  // color ('' = the layer's own) and strength (their width and how solid they are; 1 = as the layer has them)
+  mapLooks: { day: { invert: false, contourColor: '', contourStrength: 1 }, night: { invert: true, contourColor: '#e6b77a', contourStrength: 1.5 } } as Record<'day' | 'night', MapLook>,
   pins: [] as { id: string; lat: number; lon: number; name: string; color: string }[],   // this device's own pins on the map
   baseLayer: '',                             // the base map chosen on this device ('' = the first one)
   overlays: [] as string[],                  // overlay layers shown on this device
+  layerIcons: true,                          // places on plugins' map layers that have an icon are drawn with it on this device; off: as dots
   themes: [] as ThemeDef[],                  // this device's own themes (the theme manager, under Settings)
   themeChosen: false,                        // a theme was picked on this device; until then the server's default is used
   contourHeights: [] as string[],            // contour layers whose lines show their heights on this device
@@ -62,11 +73,44 @@ const first = {
 let saved: Partial<typeof first> = {}
 try { saved = JSON.parse(localStorage.getItem(KEY) || '{}') } catch { /* start fresh */ }
 if (saved.langChosen === undefined && saved.lang && saved.lang !== 'en-US') saved.langChosen = true   // picked before the browser chose
+if (saved.mapMode === undefined && saved.darkMap) saved.mapMode = 'night'                               // the inverted map chosen before there were two looks
+// an object saved before a key was added to it gets that key's default (else the map draws a kind its box shows unticked)
+if (saved.mapShow) saved.mapShow = { ...first.mapShow, ...saved.mapShow }
+if (saved.contourStep) saved.contourStep = { ...first.contourStep, ...saved.contourStep }
+if (saved.mapLooks) saved.mapLooks = { day: { ...first.mapLooks.day, ...(saved.mapLooks.day || {}) }, night: { ...first.mapLooks.night, ...(saved.mapLooks.night || {}) } }
 export const prefs = $state({ ...first, ...saved })
 
-/** The chosen language as a locale for Intl (numbers, sorting, zone names); US English if it is not one. */
+/** The settings of the map's look in use (day or night). */
+export function mapLook(): MapLook { return prefs.mapLooks?.[prefs.mapMode === 'night' ? 'night' : 'day'] || MAP_LOOKS[prefs.mapMode === 'night' ? 'night' : 'day'] }
+/** Put one of the map's looks back as it comes. */
+export function resetMapLook(mode: 'day' | 'night') { prefs.mapLooks = { ...prefs.mapLooks, [mode]: { ...MAP_LOOKS[mode] } } }
+
+/** The locale for Intl (numbers, sorting, zone names): the region chosen for formats, else the chosen language; US
+ *  English if neither is one. */
 export function locale(): string {
-  try { return Intl.getCanonicalLocales(prefs.lang || 'en-US')[0] || 'en-US' } catch { return 'en-US' }
+  try { return Intl.getCanonicalLocales(prefs.region || prefs.lang || 'en-US')[0] || 'en-US' } catch { return 'en-US' }
+}
+
+// Regions offered for formats: [country, the locale whose conventions stand for it]. Only how numbers and dates are
+// written is taken from the locale, never words: the page's words come from the language.
+export const REGIONS: [string, string][] = [['US', 'en-US'], ['CA', 'en-CA'], ['GB', 'en-GB'], ['IE', 'en-IE'], ['AU', 'en-AU'], ['NZ', 'en-NZ'], ['ZA', 'en-ZA'], ['IN', 'en-IN'],
+  ['PH', 'en-PH'], ['SG', 'en-SG'], ['FR', 'fr-FR'], ['BE', 'fr-BE'], ['CH', 'de-CH'], ['DE', 'de-DE'], ['AT', 'de-AT'], ['NL', 'nl-NL'], ['ES', 'es-ES'], ['MX', 'es-MX'], ['AR', 'es-AR'],
+  ['CL', 'es-CL'], ['CO', 'es-CO'], ['PE', 'es-PE'], ['IT', 'it-IT'], ['PT', 'pt-PT'], ['BR', 'pt-BR'], ['SE', 'sv-SE'], ['NO', 'nb-NO'], ['DK', 'da-DK'], ['FI', 'fi-FI'], ['IS', 'is-IS'],
+  ['PL', 'pl-PL'], ['CZ', 'cs-CZ'], ['GR', 'el-GR'], ['TR', 'tr-TR'], ['UA', 'uk-UA'], ['JP', 'ja-JP'], ['KR', 'ko-KR'], ['TW', 'zh-TW']]
+/** A region's name in the page's language. */
+export function regionName(country: string): string {
+  try { return new Intl.DisplayNames([prefs.lang || 'en-US'], { type: 'region' }).of(country) || country } catch { return country }
+}
+/** Choose the region whose formats are used ('' = as the language). With a region, the clock and the units are set
+ *  as people there use them (each can still be changed on its own afterwards). */
+export function useRegion(loc: string) {
+  prefs.region = REGIONS.some(([, l]) => l === loc) ? loc : ''
+  if (!prefs.region) return
+  const country = prefs.region.split('-')[1]
+  try { prefs.hour12 = !!new Intl.DateTimeFormat(prefs.region, { hour: 'numeric' }).resolvedOptions().hour12 } catch { /* the clock stays */ }
+  if (country === 'US') useUnits('imperial')
+  else if (country === 'GB') { useUnits('imperial'); prefs.tempUnit = 'c'; prefs.precipUnit = 'mm' }     // miles and mph, with °C and millimetres
+  else useUnits('metric')
 }
 
 export function resetLook() { Object.assign(prefs, { theme: first.theme, accent: '', size: 15, order: [], hidden: [], pinned: [...first.pinned], listSide: 'usual', navOpen: true }) }
@@ -144,7 +188,9 @@ export function filteredOut(n: any, home: { lat: number; lon: number } | null | 
   const lat = n.pin_lat ?? n.lat, lon = n.pin_lon ?? n.lon
   if (lat == null || lon == null) return false
   const rad = Math.PI / 180, a = Math.sin((lat - home.lat) * rad / 2) ** 2 + Math.cos(home.lat * rad) * Math.cos(lat * rad) * Math.sin((lon - home.lon) * rad / 2) ** 2
-  return 12742 * Math.asin(Math.sqrt(a)) > prefs.farMax * (prefs.farUnit === 'mi' ? 1.609344 : 1)
+  const max = Number(prefs.farMax)
+  if (!(max > 0)) return false               // an empty or zero distance kept from before hides nothing (it would hide every node)
+  return 12742 * Math.asin(Math.sqrt(a)) > max * (prefs.farUnit === 'mi' ? 1.609344 : 1)
 }
 
 const two = (n: number) => String(n).padStart(2, '0')
@@ -163,8 +209,13 @@ export function parts(d: Date): { y: number; mo: number; d: number; h: number; m
     return { y: +get('year'), mo: +get('month'), d: +get('day'), h: +get('hour') % 24, mi: +get('minute'), wd: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(get('weekday')) }
   } catch { return { y: d.getFullYear(), mo: d.getMonth() + 1, d: d.getDate(), h: d.getHours(), mi: d.getMinutes(), wd: d.getDay() } }
 }
-/** A date, always written YYYY-MM-DD. */
-export function dateText(d: Date): string { const p = parts(d); return `${p.y}-${two(p.mo)}-${two(p.d)}` }
+/** A date: YYYY-MM-DD, or (when chosen under Settings) as the region writes it, in numbers. */
+export function dateText(d: Date): string {
+  if (prefs.dateForm === 'region') {
+    try { return new Intl.DateTimeFormat(locale(), { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: zone() }).format(d) } catch { /* the usual form */ }
+  }
+  const p = parts(d); return `${p.y}-${two(p.mo)}-${two(p.d)}`
+}
 /** A time of day: 3:05 PM, or 1505h in the 24-hour form. */
 export function timeText(d: Date): string {
   const p = parts(d)

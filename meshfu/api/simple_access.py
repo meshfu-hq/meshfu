@@ -24,7 +24,7 @@ import json
 import re
 import time
 
-from fastapi import Body, HTTPException, Request
+from fastapi import Body, HTTPException, Request, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 
 from ..core.auth import SIMPLE_ROLES
@@ -37,7 +37,7 @@ WHERE = {ADULT: "simple view", KID: "kids' screen"}
 _BOTH = [
     ("GET", r"/api/me"), ("POST", r"/api/logout"), ("POST", r"/api/login"), ("GET", r"/api/config"),
     ("GET", r"/api/lang"), ("GET", r"/api/lang/[A-Za-z0-9-]+"), ("GET", r"/api/view"),
-    ("GET", r"/api/simple/state"), ("GET", r"/api/places/near"),
+    ("GET", r"/api/simple/state"), ("GET", r"/api/places/near"), ("GET", r"/api/places/at"),
     ("GET", r"/api/layers/(?P<layer>[^/.]+)/\d+/\d+/\d+", "base_layer"),
 ]
 ALLOW = {
@@ -238,10 +238,11 @@ def attach(app, store, access, radios, location, layers_list, safety_status, nee
         text = (body.get("text") or "").strip()
         if not text:
             raise HTTPException(400, "Nothing to send.")
-        return await radios.send_text(radio, text, channel=channel, peer=peer)
+        return await radios.send_text(radio, text, channel=channel, peer=peer, account=who["name"])
 
     @app.post("/api/simple/seen")
     def simple_seen(body: dict = Body(...), who=need_simple):
+        """Mark one of this account's conversations as read: {radio, channel} or {radio, peer}."""
         radio, peer, channel = str(body.get("radio") or ""), body.get("peer") or None, body.get("channel")
         conv_or_403(who, radio, int(channel or 0), peer)
         store.mark_seen(radio, None if peer else int(channel or 0), peer)
@@ -254,7 +255,7 @@ def attach(app, store, access, radios, location, layers_list, safety_status, nee
         account's Safety circle, as Safety's own buttons do."""
         state = body.get("state")
         if state not in ("ok", "pickup"):
-            raise HTTPException(400, "Choose I'm OK or come and get me.")
+            raise HTTPException(400, 'Choose "I\'m OK" or "Come and get me".')
         lat, lon = body.get("lat"), body.get("lon")
         try:
             lat, lon = (float(lat), float(lon)) if lat is not None and lon is not None else (None, None)
@@ -263,7 +264,7 @@ def attach(app, store, access, radios, location, layers_list, safety_status, nee
         note = "Sending where I am." if body.get("where") else ""
         fn = safety_status()
         if fn is None:
-            raise HTTPException(409, "These buttons need the Safety plugin, which is not switched on. Ask an adult or an administrator.")
+            raise HTTPException(409, "These buttons need the Safety plugin, which is not enabled. Ask an adult or an administrator.")
         try:
             return await asyncio.get_running_loop().run_in_executor(None, lambda: fn(account=who["name"], state=state, lat=lat, lon=lon, note=note))
         except Exception as e:
@@ -281,7 +282,7 @@ def attach(app, store, access, radios, location, layers_list, safety_status, nee
         talk in, besides its Safety circles."""
         acc = next((a for a in accounts() if a["name"] == name), None)
         if not acc:
-            raise HTTPException(404, "No such account.")
+            raise HTTPException(404, "Account not found.")
         if acc["role"] != ADULT:
             raise HTTPException(400, "Only an adult (simple) account has a list of people and channels.")
         out = access.set_added(name, body.get("people") or [], body.get("channels") or [])
@@ -290,13 +291,41 @@ def attach(app, store, access, radios, location, layers_list, safety_status, nee
         return dict(name=name, **out)
 
 
-async def filtered_socket(sock, q, who, access):
-    """The live stream for an adult or kid account: only the events it may see."""
-    while not q.dropped:
-        msg = await q.get()
+async def filtered_socket(sock, q, who, access, still=None, every=30):
+    """The live stream for an adult or kid account: only the events it may see. Few events pass, so sending would not
+    notice for days that the browser has gone: the socket is also listened to, and a closed one ends the stream.
+    still(): whether the session still holds, asked about every `every` seconds; when it no longer does the socket is
+    closed with 1008 and True is returned."""
+    async def until_gone():
         try:
-            ok = access.event_ok(who, json.loads(msg))
-        except Exception:
-            ok = False
-        if ok:
-            await sock.send_text(msg)
+            while (await sock.receive())["type"] != "websocket.disconnect":
+                pass
+        except Exception:                        # a socket that cannot be read any more is gone too
+            pass
+    gone = asyncio.ensure_future(until_gone())
+    checked = time.monotonic()
+    try:
+        while not q.dropped:
+            getter = asyncio.ensure_future(q.get())
+            await asyncio.wait({getter, gone}, timeout=every, return_when=asyncio.FIRST_COMPLETED)
+            if gone.done():
+                getter.cancel()
+                raise WebSocketDisconnect()
+            if still is not None and time.monotonic() - checked >= every:     # signed out, disabled, expired or a changed role
+                if not still():
+                    getter.cancel()
+                    await sock.close(1008)
+                    return True
+                checked = time.monotonic()
+            if not getter.done():
+                getter.cancel()
+                continue
+            msg = getter.result()
+            try:
+                ok = access.event_ok(who, json.loads(msg))
+            except Exception:
+                ok = False
+            if ok:
+                await sock.send_text(msg)
+    finally:
+        gone.cancel()

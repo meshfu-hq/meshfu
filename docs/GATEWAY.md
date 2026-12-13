@@ -1,13 +1,13 @@
 # The email and SMS gateway
 
 The gateway reaches a contact who is not on a LoRa radio right now: a message from the mesh goes out as an SMS or an
-email, and the answer comes back onto the mesh. It is off until an administrator switches it on (Settings → Gateway),
+email, and the answer comes back onto the mesh. It is disabled until an administrator enables it (Settings → Gateway),
 and it goes through radios of its own kinds:
 
 - **SMS**: the SMS plugin, with a cellular modem on the server (ModemManager);
 - **email**: the Email plugin, with an ordinary mailbox (SMTP to send, IMAP to read replies). Use a mailbox kept for
   MeshFu. Replies to mail MeshFu sent are always read (their Message-IDs carry a tag made with the mailbox password, so
-  they are recognised after a restart too); other mail is read only from the addresses listed in the radio's settings
+  they are recognized after a restart too); other mail is read only from the addresses listed in the radio's settings
   and is otherwise left unread. Only the new words of a reply are passed on, not the quoted mail below them.
 
 SMS and email leave the mesh. They cross the phone network or the internet and are not end-to-end encrypted. The page
@@ -31,7 +31,7 @@ A direct message to one of the server's radios that starts with `@` and a contac
     @Mom running late, home by six
 
 goes to Mom by SMS if that is allowed and an SMS radio is connected, otherwise by email, as
-`Alice (from the mesh): running late, home by six`. The sender gets `Sent to Mom by SMS.` back (this can be switched off),
+`Alice (from the mesh): running late, home by six`. The sender gets `Sent to Mom by SMS.` back (this can be disabled),
 or why it was not sent: the gateway is not open to them, no contact has that name, more than one does, or the contact
 cannot be reached that way now.
 

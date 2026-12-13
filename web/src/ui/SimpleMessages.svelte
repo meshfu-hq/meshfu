@@ -5,6 +5,8 @@
   import { api } from '../lib/api'
   import { age } from '../lib/friends.svelte'
   import { t } from '../lib/i18n.svelte'
+  import { sorter } from '../lib/sorting.svelte'
+  import SortPick from './SortPick.svelte'
 
   let open = $state<Conv | null>(null), text = $state(''), busy = $state(false)
   const canSend = $derived(app.me?.role !== 'viewer')
@@ -14,6 +16,14 @@
     return ch?.name || t('Group messages')
   }
   const convs = $derived(app.threads.map((th) => ({ radio: th.radio_id, channel: th.channel, peer: th.peer, unread: th.unread || 0, last: th.last })))
+  // sortable like every list: as they come (newest first), by name, by last message, by unread
+  const sort = sorter<Conv & { unread: number; last: any }>('simple-convs', {
+    order: { label: 'Default order', get: (c) => convs.indexOf(c), kind: 'order' },
+    name: { label: 'Name', get: (c) => title(c) },
+    t: { label: 'Last message', get: (c) => c.last?.t, kind: 'time' },
+    unread: { label: 'Unread', get: (c) => c.unread, kind: 'number' },
+  }, 'order')
+  const rows = $derived(sort.sort(convs))
   async function pick(c: Conv) { open = c; text = ''; await openConv(c) }
   async function send(e: Event) {
     e.preventDefault()
@@ -31,8 +41,9 @@
 
 {#if !open}
   {#if !convs.length}<p class="soft">No messages yet.</p>{/if}
+  {#if convs.length > 1}<div class="row"><span class="grow"></span><SortPick s={sort} /></div>{/if}
   <ul class="convs">
-    {#each convs as c (c.radio + '|' + c.channel + '|' + c.peer)}
+    {#each rows as c (c.radio + '|' + c.channel + '|' + c.peer)}
       <li><button class="conv" class:unread={c.unread} onclick={() => pick(c)}>
         <span class="row"><strong class="grow">{title(c)}</strong>{#if c.unread}<span class="badge">{t('{n} new', { n: c.unread })}</span>{/if}</span>
         {#if c.last}<span class="soft ellipsis">{#if c.last.direction === 'tx'}<span>You:</span> {/if}{#if c.last.locked}<span>🔒 Locked</span>{:else}<span translate="no">{c.last.text}</span>{/if}</span><span class="small soft">{age(c.last.t)}</span>{/if}

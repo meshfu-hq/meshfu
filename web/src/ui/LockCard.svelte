@@ -38,17 +38,20 @@
     if (out) { shown = out.recovery_key; cur = ''; open = '' }
   }
   async function off() {
-    if (!confirm('Switch the lock off? Contacts and history are then kept as plain text on this server.')) return
+    if (!confirm('Disable the lock? Contacts and history are then kept as plain text on this server.')) return
     const out = await run(() => api('/api/lock/off', 'POST', useKey ? { recovery_key: cur } : { passphrase: cur }))
     if (out) { cur = ''; open = ''; say('The lock is off.') }
   }
   async function keyFile(): Promise<string> {
     const r = await fetch('/api/lock/recovery-file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ recovery_key: shown }), credentials: 'same-origin' })
+    if (!r.ok) throw new Error('The recovery key file could not be made. Copy the key shown here instead.')      // never an error page saved as the key
     return r.text()
   }
   async function download() {
+    let text: string
+    try { text = await keyFile() } catch (e) { return say((e as Error).message) }
     const a = document.createElement('a')
-    a.href = URL.createObjectURL(new Blob([await keyFile()], { type: 'text/plain' }))
+    a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }))
     a.download = 'MeshFu recovery key.txt'
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 5000)
@@ -57,7 +60,7 @@
     const w = window.open('', '_blank', 'width=640,height=480')
     if (!w) return say('The browser did not open the page to print. Use Download instead.')
     const pre = w.document.createElement('pre')
-    pre.textContent = await keyFile()
+    try { pre.textContent = await keyFile() } catch (e) { w.close(); return say((e as Error).message) }
     pre.style.font = '14px monospace'
     w.document.body.appendChild(pre)
     w.print()
@@ -70,7 +73,7 @@
     <p class="small soft">A passphrase can lock contacts and the history kept here. The words of messages and contacts' details are then stored so that they can only be read after an administrator unlocks them. Who sent a message, when, and on which radio and channel stay readable, so MeshFu keeps working while it is locked.</p>
     <p class="small soft">Messages that arrive while it is locked are kept, sealed, and can be read once it is unlocked. When MeshFu restarts, it starts locked.</p>
     {#if !admin}<p class="small">The lock is off.</p>
-    {:else if open !== 'setup'}<button onclick={() => (open = 'setup')} disabled={!!shown}>Switch the lock on…</button>
+    {:else if open !== 'setup'}<button onclick={() => (open = 'setup')} disabled={!!shown}>Enable the lock…</button>
     {:else}
       <div class="form">
         <label>Passphrase<input type="password" autocomplete="new-password" bind:value={pass} /></label>
@@ -81,7 +84,7 @@
         <span class="small soft">Without anyone reading or changing anything on MeshFu's page.</span>
         <label class="check"><input type="checkbox" bind:checked={understood} /><span>I understand: if both the passphrase and the recovery key are lost, the locked contacts and history are gone for good. Nobody can open them.</span></label>
         <div class="row" style="flex-wrap:wrap">
-          <button class="primary" disabled={!ready || working} onclick={setup}>Switch the lock on</button>
+          <button class="primary" disabled={!ready || working} onclick={setup}>Enable the lock</button>
           <button onclick={() => (open = '')}>Cancel</button>
         </div>
         {#if working}<p class="small soft">Locking everything kept. This can take a while.</p>{/if}
@@ -116,7 +119,7 @@
       <div class="row" style="flex-wrap:wrap; margin-top:0.5em">
         <button onclick={() => (open = open === 'pass' ? '' : 'pass')} aria-expanded={open === 'pass'}>Change the passphrase…</button>
         <button onclick={() => (open = open === 'key' ? '' : 'key')} aria-expanded={open === 'key'} disabled={!!shown}>New recovery key…</button>
-        <button class="danger" onclick={() => (open = open === 'off' ? '' : 'off')} aria-expanded={open === 'off'}>Switch the lock off…</button>
+        <button class="danger" onclick={() => (open = open === 'off' ? '' : 'off')} aria-expanded={open === 'off'}>Disable the lock…</button>
       </div>
       {#if open === 'pass'}
         <div class="form">
@@ -132,7 +135,7 @@
         <div class="form">
           <p class="small soft">A new recovery key is made, and the one kept before stops working.</p>
           <label>Passphrase<input type="password" autocomplete="current-password" bind:value={cur} /></label>
-          <button class="primary" disabled={working || !cur} onclick={newKey}>Make a new recovery key</button>
+          <button class="primary" disabled={working || !cur} onclick={newKey}>Generate new recovery key</button>
         </div>
       {:else if open === 'off'}
         <div class="form">
@@ -140,12 +143,12 @@
           {#if useKey}<label>Recovery key<input autocomplete="off" spellcheck="false" bind:value={cur} /></label>
           {:else}<label>Passphrase<input type="password" autocomplete="current-password" bind:value={cur} /></label>{/if}
           <button class="link small" onclick={() => (useKey = !useKey)}>{useKey ? 'Use the passphrase' : 'Use the recovery key'}</button>
-          <button class="danger" disabled={working || !cur} onclick={off}>Switch the lock off</button>
+          <button class="danger" disabled={working || !cur} onclick={off}>Disable the lock</button>
         </div>
       {/if}
     {/if}
     {#if lock.algorithms}
-      <details class="small soft"><summary>How it is locked</summary>
+      <details class="small soft"><summary>Encryption</summary>
         <ul>{#each Object.values(lock.algorithms) as a (a)}<li translate="no">{a}</li>{/each}</ul>
         <p>The keys that open it are held only in this server's memory while it is unlocked.</p>
       </details>
@@ -159,7 +162,7 @@
       <div class="row" style="flex-wrap:wrap">
         <button onclick={download}>Download as a file</button>
         <button onclick={print}>Print</button>
-        <button class="primary" onclick={() => (shown = '')}>I have kept it</button>
+        <button class="primary" onclick={() => (shown = '')}>I've saved it</button>
       </div>
     </div>
   {/if}

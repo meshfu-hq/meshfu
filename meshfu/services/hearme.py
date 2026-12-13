@@ -62,7 +62,7 @@ class HearMe:
         """Send the test. how "direct" (to each friend's radio, or the nodes given) or "channel" (one message on it).
         Raises NeedsConfirm for an open channel unless open_ok, ValueError for nothing to send to."""
         if not self.store.radio(radio_id):
-            raise ValueError("No such radio.")
+            raise ValueError("Radio not found.")
         me = self.me_of(radio_id) or {}
         text = DRILL % (me.get("name") or me.get("short_name") or "a MeshFu radio")
         t = time.time()

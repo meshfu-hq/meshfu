@@ -23,25 +23,42 @@ def keys(tmp_path, monkeypatch):
     return kf
 
 
-def make(tmp_path, kf, pid="images-ots"):
-    (tmp_path / "project.tar.gz").write_bytes(b"the project archive")
+IMAGE = "example_voice_1.tar"                    # what the tool names the saved image example/voice:1
+
+
+def make(tmp_path, kf, pid="images-voice"):
+    """An images pack made by the tool, with a stand-in for the container command that writes the saved image."""
+    tool = tmp_path / "container_tool.py"
+    tool.write_text("import sys\nassert sys.argv[1:3] == ['save', '-o'], sys.argv\nopen(sys.argv[3], 'wb').write(b'the saved image')\n")
     out = tmp_path / "dist"
-    subprocess.run([sys.executable, TOOL, "--key", str(kf), "--out", str(out), "images", "--id", pid, "--name", "OpenTAKServer",
-                    "--version", "1", "--file", "opentakserver-project.tar.gz=%s" % (tmp_path / "project.tar.gz")], check=True, capture_output=True)
+    subprocess.run([sys.executable, TOOL, "--key", str(kf), "--out", str(out), "images", "--id", pid, "--name", "Voice server",
+                    "--version", "1", "--image", "example/voice:1", "--docker", "%s %s" % (sys.executable, tool)], check=True, capture_output=True)
     return out, next(out.glob(pid + "-*.mfdata"))
 
 
-def test_made_installed_from_file_and_used_by_the_installer(tmp_path, monkeypatch):
+def test_an_images_pack_needs_an_image(tmp_path, monkeypatch):
+    """A pack holds images as their makers publish them and nothing else: no file can be slipped in beside them."""
+    kf = keys(tmp_path, monkeypatch)
+    (tmp_path / "other.tar.gz").write_bytes(b"something else")
+    base = [sys.executable, TOOL, "--key", str(kf), "--out", str(tmp_path / "dist"), "images", "--id", "x", "--name", "X"]
+    assert subprocess.run(base, capture_output=True).returncode != 0
+    assert subprocess.run(base + ["--file", "other.tar.gz=%s" % (tmp_path / "other.tar.gz")], capture_output=True).returncode != 0
+
+
+def test_made_and_installed_from_a_file(tmp_path, monkeypatch):
     kf = keys(tmp_path, monkeypatch)
     out, pack = make(tmp_path, kf)
     with TestClient(create_app(Config(data_dir=str(tmp_path / "data"), demo=True, token="tok"))) as c:
         dp = c.app.state.datapacks
         dp.is_dark = lambda: True
-        dp.containers = lambda *a, timeout=0: ""
+        loaded = []
+        dp.containers = lambda *a, timeout=0: loaded.append(a) or ""
         r = c.put("/api/datapacks/file", content=pack.read_bytes(), headers=H)
         assert r.status_code == 200, r.text
-        assert [p["id"] for p in r.json()["installed"]] == ["images-ots"]
-        assert open(dp.kept("opentakserver-project.tar.gz"), "rb").read() == b"the project archive"
+        assert [p["id"] for p in r.json()["installed"]] == ["images-voice"]
+        assert len(loaded) == 1 and loaded[0][:2] == ("load", "-i") and loaded[0][2].endswith(IMAGE)       # handed to the container tool
+        assert not os.path.isdir(os.path.join(dp.dir, "data-packs", "images-voice"))                        # nothing of it is kept
+        assert not hasattr(dp, "kept") and "TAK" not in r.json()["kinds"]["images"]
         assert c.put("/api/datapacks/file", content=b"rubbish", headers=H).status_code == 400
         assert c.put("/api/datapacks/file", content=pack.read_bytes()).status_code == 401
 
@@ -52,15 +69,15 @@ def test_changed_or_unsigned_packs_are_refused(tmp_path, monkeypatch):
     root = tmp_path / "open"
     with tarfile.open(pack) as t:
         t.extractall(root, filter="data")
-    assert D.verify(str(root))["id"] == "images-ots"
-    (root / "opentakserver-project.tar.gz").write_bytes(b"changed")
+    assert D.verify(str(root))["id"] == "images-voice"
+    (root / IMAGE).write_bytes(b"changed")
     try:
         D.verify(str(root)); assert False
     except D.PackError as e:
         assert "changed" in str(e)
     other_priv, other_pub = P.new_key()
     other = serialization.load_pem_public_key(other_pub)
-    (root / "opentakserver-project.tar.gz").write_bytes(b"the project archive")
+    (root / IMAGE).write_bytes(b"the saved image")
     try:
         D.verify(str(root), keys={P.key_id(other): other}); assert False
     except D.PackError as e:
@@ -82,8 +99,8 @@ def test_from_the_store_added_by_the_command_line(tmp_path, monkeypatch):
         dp.is_dark = lambda: True
         dp.containers = lambda *a, timeout=0: ""
         view = c.get("/api/datapacks", headers=H).json()
-        assert [p["id"] for p in view["available"]] == ["images-ots"] and not view["available"][0]["installed"]
-        assert c.post("/api/datapacks/get", json={"id": "images-ots"}, headers=H).status_code == 200
+        assert [p["id"] for p in view["available"]] == ["images-voice"] and not view["available"][0]["installed"]
+        assert c.post("/api/datapacks/get", json={"id": "images-voice"}, headers=H).status_code == 200
         import time
         for _ in range(50):
             if (dp.job or {}).get("state") in ("done", "failed"):
@@ -131,3 +148,15 @@ def test_the_projects_list_is_kept_between_readings(tmp_path):
     packs._listed = (0, packs._listed[1])
     fail[0] = False
     assert list(packs.catalog()) == ["translate-en-fr"] and len(asked) == 3
+
+
+def test_a_file_install_waits_for_the_one_under_way(tmp_path):
+    with TestClient(create_app(Config(data_dir=str(tmp_path / "data"), demo=True, token="tok"))) as c:
+        dp = c.app.state.datapacks
+        for state in ("downloading", "checking", "installing"):
+            dp.job = {"id": "x", "state": state, "error": ""}
+            r = c.put("/api/datapacks/file", content=b"rubbish", headers=H)
+            assert r.status_code == 409 and dp.job["state"] == state        # the running install's progress is left alone
+        assert not [f for f in os.listdir(dp._work()) if f.startswith("upload-")]
+        dp.job = {"id": "x", "state": "failed", "error": "old"}
+        assert c.put("/api/datapacks/file", content=b"rubbish", headers=H).status_code == 400

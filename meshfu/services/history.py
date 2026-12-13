@@ -23,6 +23,8 @@
 Nothing here transmits."""
 import asyncio, csv, io, json, logging, math, re, time, zipfile
 
+from ..core.radios import NO_KEY
+
 LEVELS = ("none", "dates", "full")
 RANK = {"none": 0, "dates": 1, "full": 2}
 SCOPES = ("person", "peer", "channel", "default")
@@ -68,6 +70,18 @@ def _cell(v):
     return ("'" + v) if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
 
 
+def _ack(v):
+    """A message's delivery mark from a file. One that was still waiting for the other node's key comes back as given up:
+    core/radios.py would otherwise send it again (a "waiting" mark means "send when the key arrives")."""
+    v = _text(v, 200)
+    return NO_KEY if v and v.startswith("waiting") else v
+
+
+def _text(v, most):
+    """A value from a file as text of a sensible length, or None."""
+    return None if v is None else str(v)[:most]
+
+
 def _iso(t):
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t)) if t else ""
 
@@ -108,9 +122,9 @@ class History:
         try:
             h = int(float(hours))
         except (TypeError, ValueError):
-            raise ValueError("Give a number of hours from %d to %d." % (KEEP_MIN, KEEP_MAX))
+            raise ValueError("Enter a number of hours from %d to %d." % (KEEP_MIN, KEEP_MAX))
         if not KEEP_MIN <= h <= KEEP_MAX:
-            raise ValueError("Give a number of hours from %d to %d." % (KEEP_MIN, KEEP_MAX))
+            raise ValueError("Enter a number of hours from %d to %d." % (KEEP_MIN, KEEP_MAX))
         self.store.set_pref("history.keep_hours", h)
         return h
 
@@ -229,7 +243,7 @@ class History:
         A lower level applies at once to what was kept; with dry_run nothing changes and the counts say what would go.
         Returns {messages, dated, days, lowered}."""
         if scope not in SCOPES:
-            raise ValueError("Unknown kind of history setting.")
+            raise ValueError("Unknown history setting.")
         if level is not None and level not in LEVELS:
             raise ValueError("The history level is none, dates or full.")
         radio_id, key = ("" if scope in ("person", "default") else str(radio_id or "")), str(key)
@@ -240,7 +254,7 @@ class History:
         if scope == "person" and not key.isdigit():
             raise ValueError("A person is named by their number.")
         if scope in ("peer", "channel") and not radio_id:
-            raise ValueError("Say which radio.")
+            raise ValueError("Select a radio.")
         now = now or time.time()
         before, people = self.levels(), self._people_of()
         after = dict(before)
@@ -615,6 +629,88 @@ class History:
                                                     "hop_limit", "snr", "rssi", "relay_node", "path", "relay", "packet_id")})
         days = [d for d in self.days() if not ((radio and d["radio_id"] != radio) or (since and d["last"] < float(since)) or (until and d["first"] >= float(until)))]
         return {"meshfu": "history", "exported": time.time(), "conversations": list(convs.values()), "contact_dates": days}
+
+    # ---- import: what export_json wrote, brought back. A conversation is restored whole or not at all; messages already
+    # here are left as they are (told apart by radio, time, direction and sender), so the same file can be read twice.
+    IMPORT_MOST = 500_000              # messages in one file
+
+    def _import_doc(self, doc):
+        if not isinstance(doc, dict) or doc.get("meshfu") != "history" or not isinstance(doc.get("conversations"), list):
+            raise ValueError("That is not a history file from MeshFu. Use \"History as JSON\" to make one.")
+        if sum(len(c.get("messages") or []) for c in doc["conversations"] if isinstance(c, dict)) > self.IMPORT_MOST:
+            raise ValueError("That file holds more than %d messages. Export a shorter stretch of time." % self.IMPORT_MOST)
+        return [c for c in doc["conversations"] if isinstance(c, dict) and c.get("radio_id") and isinstance(c.get("messages"), list)]
+
+    def _import_targets(self, conv):
+        """The radios here a conversation can be restored into: the one it came from if it is here, else those of its network."""
+        radios = self.store.radios()
+        own = [r for r in radios if r["id"] == conv.get("radio_id") and (not conv.get("network") or r["protocol"] == conv["network"])]
+        return own or [r for r in radios if conv.get("network") and r["protocol"] == conv["network"]]
+
+    def _import_have(self, radio_id, channel, peer):
+        rows = self.store._all("SELECT t, direction, from_id FROM messages WHERE radio_id=? AND " + ("peer=?" if peer is not None else "peer IS NULL AND channel=?"),
+                               (radio_id, peer if peer is not None else int(channel or 0)))
+        return {(round(float(r["t"] or 0), 3), r["direction"], r["from_id"]) for r in rows}
+
+    def import_preview(self, doc):
+        """What a history file holds and what restoring each conversation would do. Nothing is changed. Each row:
+        {key, title, network, radio (as named in the file), channel, peer, messages, first, last, targets: [{id, label}],
+        to: the radio suggested, here: how many of its messages are already there, level: the history level it would
+        have here (a level that keeps nothing removes restored messages again within a day)}."""
+        lv, people, out = self.levels(), self._people_of(), []
+        for i, c in enumerate(self._import_doc(doc)):
+            targets = self._import_targets(c)
+            to = targets[0]["id"] if len(targets) == 1 or (targets and targets[0]["id"] == c.get("radio_id")) else None
+            ch, peer = (None, str(c["peer"])) if c.get("peer") is not None else (int(c.get("channel") or 0), None)
+            times = [m.get("t") for m in c["messages"] if isinstance(m, dict) and isinstance(m.get("t"), (int, float))]
+            have = self._import_have(to, ch, peer) if to else set()
+            here = sum(1 for m in c["messages"] if isinstance(m, dict) and (round(float(m.get("t") or 0), 3), m.get("direction"), m.get("from_id")) in have)
+            out.append({"key": i, "title": str(c.get("title") or "")[:120], "network": c.get("network"), "radio": str(c.get("radio") or c["radio_id"])[:60],
+                        "channel": ch, "peer": peer, "messages": len(c["messages"]), "first": min(times) if times else None, "last": max(times) if times else None,
+                        "targets": [{"id": r["id"], "label": r["label"] or r["id"]} for r in targets], "to": to, "here": here,
+                        "level": self.resolve(to, ch, peer, lv, people)[0] if to else None})
+        return {"conversations": out, "exported": doc.get("exported")}
+
+    def import_apply(self, doc, picks):
+        """Restore the chosen conversations: picks is [{key, to}] (the row's key from the preview, and the radio here to
+        restore into). Messages keep their own times and delivery marks and count as read; those already here are
+        skipped. Returns {restored, skipped, conversations}."""
+        if getattr(self.store, "lock", None) is not None:
+            self.store.lock.need("import")
+        convs = self._import_doc(doc)
+        restored = skipped = done = 0
+        radios = set()
+        for pick in picks or []:
+            try:
+                c = convs[int(pick.get("key"))]
+            except (TypeError, ValueError, IndexError):
+                raise ValueError("That conversation is not in the file.")
+            to = str(pick.get("to") or "")
+            if to not in [r["id"] for r in self._import_targets(c)]:
+                raise ValueError("%s cannot be restored into that radio: it is not of the same network." % (c.get("title") or "That conversation"))
+            ch, peer = (None, str(c["peer"])) if c.get("peer") is not None else (int(c.get("channel") or 0), None)
+            have = self._import_have(to, ch, peer)
+            rows = []
+            for m in c["messages"]:
+                if not isinstance(m, dict) or not isinstance(m.get("t"), (int, float)) or m.get("direction") not in ("rx", "tx"):
+                    skipped += 1
+                    continue
+                k = (round(float(m["t"]), 3), m["direction"], m.get("from_id"))
+                if k in have:
+                    skipped += 1
+                    continue
+                have.add(k)
+                num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+                rows.append((to, float(m["t"]), m["direction"], ch, peer, _text(m.get("from_id"), 80), _text(m.get("from_name"), 80),
+                             self.store._sealed("text", _text(m.get("text"), 4000) or ""), _text(m.get("packet_id"), 40), _ack(m.get("ack")),
+                             num(m.get("snr")), num(m.get("hops")), 1, _text(m.get("relay"), 80), _text(m.get("reply_to"), 40), 1 if m.get("emoji") else 0,
+                             _text(m.get("via"), 20) or "radio", num(m.get("acked"))))
+            with self.store.tx() as db:
+                db.executemany("INSERT INTO messages (radio_id, t, direction, channel, peer, from_id, from_name, text, packet_id, ack, snr, hops, seen, relay, "
+                               "reply_to, emoji, via, acked) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+            restored, done = restored + len(rows), done + 1
+            radios.add(to)
+        return {"restored": restored, "skipped": skipped, "conversations": done, "radios": sorted(radios)}
 
     # ---- the tidy round
     def start(self):

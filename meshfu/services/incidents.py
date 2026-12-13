@@ -10,6 +10,10 @@ import asyncio, collections, time
 from .. import mecp
 
 RETRY_AFTER = (30, 60, 120) + (300,) * 9          # then it stops: an hour of trying is enough airtime
+TAK = "tak"                                       # the "radio" of an incident raised by a TAK device's alert, not heard on any radio
+# a TAK app's alerts, by the words it sends with them: how grave, and what the incident says
+TAK_ALERTS = {"911 alert": (0, "911 alert"), "troops in contact": (0, "In contact"), "in contact": (0, "In contact"), "ring the bell": (1, "Ring the bell"),
+              "geo-fence breached": (2, "Geofence breached"), "alert": (1, "Alert")}
 
 
 class Incidents:
@@ -17,6 +21,7 @@ class Incidents:
         self.store, self.radios = store, radios
         self.options = lambda: {}                # set by the server: the MECP settings (services/upkeep.py)
         self.blocked = lambda radio_id, node_id: False
+        self.tak_stop = lambda device_uid: 0     # set by the server: stop repeating that TAK device's alert (services/tak.py)
         self._relayed, self._aio = {}, None
         radios.hub.listeners.append(self._on_event)
 
@@ -45,14 +50,16 @@ class Incidents:
             tries[str(i["id"])] = [n + 1, now]
             self.store.set_pref("incident_tries", tries)
             line = "MECP/%d/%s%s" % (i["severity"], i["codes"], (" " + i["text"]) if i["text"] else "")
+            key = (i["radio_id"], None if i["peer"] else (i["channel"] or 0), i["peer"], line)
+            resending = self.__dict__.setdefault("_resending", set())   # what is being sent again now: only that is not a new report
             try:
-                self._resending = True
+                resending.add(key)
                 await self.radios.send_text(i["radio_id"], line, channel=i["channel"] or 0, peer=i["peer"], automatic=True)
                 note = "resent (%d of %d), not yet acknowledged" % (n + 1, len(RETRY_AFTER))
             except Exception as e:
                 note = "could not be resent: %s" % (str(e)[:80] or "error")
             finally:
-                self._resending = False
+                resending.discard(key)
             self.store._run("UPDATE incidents SET note=?, last_t=? WHERE id=?", (note, now, i["id"]))
             self._changed()
 
@@ -82,8 +89,9 @@ class Incidents:
             return
         if not mine:
             self._pass_on(radio_id, m)
-        if mine and getattr(self, "_resending", False):
-            return                               # our own report going out again is the same incident
+        if mine and any((rid, ch, peer) == (radio_id, m.get("channel"), m.get("peer")) and m["text"].startswith(line)
+                        for rid, ch, peer, line in getattr(self, "_resending", ())):
+            return                               # our own report going out again is the same incident (a call sign may follow it)
         conv = (radio_id, m.get("channel"), m.get("peer"))
         same_conv = "radio_id=? AND channel IS ? AND peer IS ?"
         if mine:                                 # the same report of ours again (resent, even when its echo comes late) is the same incident
@@ -134,6 +142,34 @@ class Incidents:
             except Exception:
                 pass                             # a radio that is off or over its limit does not stop the others
 
+    # ---- alerts raised in a TAK app by a device connected to this server (services/tak.py)
+    def tak_alert(self, uid, callsign, kind, lat=None, lon=None, now=None):
+        """A device raised an alert: an incident opens, once for that device and that kind of alert. The app repeats the
+        alert while it is on; a repeat only moves the incident's place and time."""
+        now = now or time.time()
+        severity, words = TAK_ALERTS.get(" ".join(str(kind or "").lower().split()), (1, " ".join(str(kind or "Alert").split())[:60] or "Alert"))
+        if lat is not None and (not (-90 <= lat <= 90 and -180 <= lon <= 180) or (lat == 0 and lon == 0)):
+            lat = lon = None
+        row = self.store._one("SELECT id FROM incidents WHERE state='open' AND radio_id=? AND from_id=? AND codes=?", (TAK, uid, words))
+        if row:
+            self.store._run("UPDATE incidents SET last_t=?, lat=COALESCE(?, lat), lon=COALESCE(?, lon), from_name=? WHERE id=?", (now, lat, lon, callsign, row["id"]))
+            return None
+        self.store._run("INSERT INTO incidents (radio_id, channel, peer, from_id, from_name, mine, severity, codes, text, words, pax, lat, lon, drill, t, last_t, message_id, seen) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (TAK, None, None, uid, callsign, 0, severity, words, "", "%s, raised in a TAK app" % words, None, lat, lon, 0, now, now, None, 0))
+        row = self.store._one("SELECT * FROM incidents WHERE radio_id=? AND from_id=? AND codes=? ORDER BY id DESC LIMIT 1", (TAK, uid, words))
+        self.radios.hub.publish(None, "incident", row)
+        self._changed()
+        return row
+
+    def tak_clear(self, uid, why="cancelled in the TAK app", now=None):
+        """The device cancelled its alert (or the alert ran out): its open incidents are resolved."""
+        if self.store._one("SELECT 1 AS x FROM incidents WHERE state='open' AND radio_id=? AND from_id=?", (TAK, uid)):
+            self.store._run("UPDATE incidents SET state='resolved', last_t=?, note=? WHERE state='open' AND radio_id=? AND from_id=?", (now or time.time(), why, TAK, uid))
+            self._changed()
+            return True
+        return False
+
     async def report(self, radio_id, body):
         """Send a report. The position is the server's own when asked for and known."""
         lat = lon = None
@@ -150,6 +186,8 @@ class Incidents:
             self.store._run("UPDATE incidents SET seen=1 WHERE id=?", (incident_id,))
         elif action == "resolve":
             self.store._run("UPDATE incidents SET state='resolved', seen=1, last_t=?, note=? WHERE id=?", (time.time(), "resolved locally by %s" % who, incident_id))
+            if row["radio_id"] == TAK:               # the alert is cancelled on the TAK devices too, and no longer repeated to them
+                self.tak_stop(row["from_id"])
         elif action == "stop_retrying":
             tries = self.store.pref("incident_tries") or {}
             tries[str(incident_id)] = [-1, time.time()]
@@ -157,6 +195,8 @@ class Incidents:
             self.store._run("UPDATE incidents SET note=? WHERE id=?", ("resending stopped by %s" % who, incident_id))
         elif action == "reopen":
             self.store._run("UPDATE incidents SET state='open' WHERE id=?", (incident_id,))
+        elif action in ("acknowledge", "help_coming") and row["radio_id"] == TAK:
+            raise ValueError("An alert raised in a TAK app is answered in TAK: nothing can be sent to it from here.")
         elif action in ("acknowledge", "help_coming"):
             line = mecp.encode(3 if action == "acknowledge" else 2, ["R01"] if action == "acknowledge" else ["R02"])
             await self.radios.send_text(row["radio_id"], line, channel=row["channel"] or 0, peer=row["peer"])

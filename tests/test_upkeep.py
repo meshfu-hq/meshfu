@@ -30,7 +30,7 @@ def test_kinds_of_radio_are_switched_on_one_by_one(client):
     assert {k for k, v in kinds.items() if v["on"]} == {"meshtastic", "demo"}                    # what a new install starts with
     assert len(client.get("/api/config").json()["protocols"]) == len(kinds)                    # every kind is offered, on or not
     r = client.post("/api/radios", json={"protocol": "meshcom", "conn": "meshcom:udp:1"}, headers=H)
-    assert r.status_code == 409 and "not switched on" in r.json()["detail"]
+    assert r.status_code == 409 and "not enabled" in r.json()["detail"]
     assert {k["id"]: k["on"] for k in client.post("/api/kinds/meshcom", json={}, headers=H).json()}["meshcom"]
     assert client.post("/api/kinds/reticulum", json={}, headers=H).status_code == 400          # its conditions come first
     assert not {k["id"]: k["on"] for k in client.get("/api/kinds", headers=H).json()}["reticulum"]
@@ -72,7 +72,7 @@ def test_blocked_node_is_not_kept(client):
 def test_retention(client):
     rid, up, now = radio(client), client.app.state.upkeep, time.time()
     heard(client, "!old", t=now - 40 * 86400, name="Old")
-    heard(client, "!kept", t=now - 40 * 86400, name="Kept")
+    heard(client, "!kept", t=now - 40 * 86400, name="Saved")
     heard(client, "!anon", t=now - 5 * 86400)
     heard(client, "!new", "one", name="New")
     heard(client, "!new", "two")
@@ -161,8 +161,10 @@ def test_export_merge_snapshot_clear(client, tmp_path):
     assert client.post("/api/upkeep/clear", json={"what": "nodes", "confirm": "DELETE"}, headers=H).json()["rows"] >= 1
     client.post("/api/upkeep/clear", json={"what": "messages", "confirm": "DELETE", "radio": rid}, headers=H)
     data["nodes"].append({"radio_id": "zz9", "node_id": "!other"})
+    data["people"] = [{"id": 1, "name": "Ann"}]
     out = client.post("/api/upkeep/merge", content=json.dumps(data), headers=H).json()
     assert out["nodes_added"] >= 1 and out["messages_added"] >= 1 and out["skipped_other_radios"] == 1
+    assert out["people_skipped"] == 1                                                   # people are not merged, and that is said
     again = client.post("/api/upkeep/merge", content=json.dumps(data), headers=H).json()
     assert again["nodes_added"] == 0 and again["messages_added"] == 0
     assert client.app.state.store.node(rid, "!a")["notes"] == "tower"

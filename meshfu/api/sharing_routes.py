@@ -29,10 +29,12 @@ def attach(app, store, hub, radios, gateway, kinds, people_view, ways_to, viewer
         return best[:2] if best else None
 
     def card_of(person_id, fields):
+        if getattr(store, "lock", None):             # while locked the name and details read empty: no blank card goes out
+            store.lock.need("contacts")
         kinds()                                         # the plugins' radio kinds and their prefixes
         person = next((p for p in store.people() if p["id"] == person_id), None)
         if person is None:
-            raise HTTPException(404, "No such person.")
+            raise HTTPException(404, "Person not found.")
         fields = [f for f in fields or [] if f in K.FIELDS]
         return person, K.build(person, fields, keys_of(person) if "nodes" in fields else None, position_of(person) if "position" in fields else None)
 
@@ -64,7 +66,7 @@ def attach(app, store, hub, radios, gateway, kinds, people_view, ways_to, viewer
         text = f["readable"] if protocol in OFF_MESH else f["mesh"]
         limit = radios.proc(way["radio"]).about.get("max_text") or 200
         if len(text.encode("utf-8")) > limit:
-            raise HTTPException(400, "The card is %d bytes and a message on %s holds %d. Untick some details and try again."
+            raise HTTPException(400, "The card is %d bytes and a message on %s holds %d. Clear some of the details and try again."
                                 % (len(text.encode("utf-8")), way["radio_label"], limit))
         try:
             msg = await radios.send_text(way["radio"], text, peer=way["node_id"])
@@ -110,7 +112,7 @@ def attach(app, store, hub, radios, gateway, kinds, people_view, ways_to, viewer
         """What the gateway may do for one contact: {sms, email, send, limit}."""
         import json
         if not store.person(person_id):
-            raise HTTPException(404, "No such person.")
+            raise HTTPException(404, "Person not found.")
         try:
             g = clean_allowance(body)
         except ValueError as e:

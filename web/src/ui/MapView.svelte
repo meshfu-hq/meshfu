@@ -2,10 +2,11 @@
   import NodeLink from './NodeLink.svelte'
   import { onMount, onDestroy, untrack } from 'svelte'
   import maplibregl from 'maplibre-gl'
-  import { app, radioColor, radioLabel, nodeName, findNode, nodeColor, ago, clock, openConv, attempt, say, tagsOf, STANDARD_TAGS, listed, groups as nodeGroups, isPersonal, isTeam, batteryKnown, batteryLow, batteryText } from '../lib/state.svelte'
+  import { app, radioColor, radioLabel, nodeName, findNode, nodeColor, ago, clock, motionText, voyageText, openConv, attempt, say, tagsOf, STANDARD_TAGS, listed, groups as nodeGroups, isPersonal, isTeam, batteryKnown, batteryLow, batteryText } from '../lib/state.svelte'
   import { chooseEmoji } from '../lib/emoji'
+  import { t } from '../lib/i18n.svelte'
   import { api } from '../lib/api'
-  import { prefs, coords, filteredOut, trackKey, toggleTrack, dist as inUnits, showRadio, paneOpt } from '../lib/prefs.svelte'
+  import { prefs, coords, filteredOut, trackKey, toggleTrack, dist as inUnits, showRadio, paneOpt, mapLook, resetMapLook } from '../lib/prefs.svelte'
   import { sorter } from '../lib/sorting.svelte'
   import SortPick from './SortPick.svelte'
   import BackToCar from './BackToCar.svelte'
@@ -54,14 +55,23 @@
   $effect(() => { void hours; void tagFilter; void chan; void JSON.stringify(hidden); void nodeSort.key; void nodeSort.dir; void paneOpt('map', 'only'); rows = 200 })
   // the tag filter's values: "group:personal", "group:team" or "tag:<the tag>", so a tag named like a group stays apart
   const hasTag = (n: any) => !tagFilter || (tagFilter === 'group:team' ? isTeam(n) : tagFilter === 'group:personal' ? isPersonal(n) : tagFilter.startsWith('tag:') ? tagsOf(n).includes(tagFilter.slice(4)) : true)
+  // an aircraft is gone from the sky soon after it was last heard: by default it is shown for 30 minutes (this device's
+  // choice, "Aircraft heard within" beside the map). The clock takes them off, not only the next report.
+  const hasAircraft = $derived(app.radios.some((r) => r.protocol === 'adsb'))
+  let airClock = $state(0)
+  onMount(() => { const t = setInterval(() => airClock++, 30000); return () => clearInterval(t) })
   const shown = $derived.by(() => {
-    const since = hours ? Date.now() / 1000 - hours * 3600 : 0
+    void airClock
+    const now = Date.now() / 1000
+    const since = hours ? now - hours * 3600 : 0
+    const airSince = prefs.aircraftMinutes ? now - prefs.aircraftMinutes * 60 : 0
     const out: any[] = []
     for (const r of app.radios) {
       if (hidden[r.id] || (chan && r.id !== chanRadio)) continue
       if (r.status?.state !== 'connected' && !prefs.keepOffline.includes(r.id)) continue      // a radio that is not connected: its nodes go, unless kept
+      const from = r.protocol === 'adsb' ? Math.max(since, airSince) : since
       for (const n of app.nodes[r.id] || [])
-        if ((n.last_heard || 0) >= since && (!chan || !chanPrivate || members?.has(n.node_id) || app.my[r.id]?.id === n.node_id) && hasTag(n) && listed(n) && !filteredOut(n, app.location?.fix)) out.push(n)
+        if ((n.last_heard || 0) >= from && (!chan || !chanPrivate || members?.has(n.node_id) || app.my[r.id]?.id === n.node_id) && hasTag(n) && listed(n) && !filteredOut(n, app.location?.fix)) out.push(n)
     }
     return nodeSort.sort(paneOpt('map', 'only') ? out.filter((n) => place(n)) : out)
   })
@@ -122,21 +132,29 @@
         map.addLayer({ id: id + '-fill', type: 'fill', source: id, filter: ['in', ['geometry-type'], ['literal', ['Polygon', 'MultiPolygon']]], paint: { 'fill-color': lc, 'fill-opacity': 0.2 * op } }, above)
         map.addLayer({ id: id + '-line', type: 'line', source: id, filter: ['!', ['in', ['geometry-type'], ['literal', ['Point', 'MultiPoint']]]], paint: { 'line-color': '#fff', 'line-width': 5 * wm, 'line-opacity': 0.7 * op } }, above)
         map.addLayer({ id, type: 'line', source: id, filter: ['!', ['in', ['geometry-type'], ['literal', ['Point', 'MultiPoint']]]], paint: { 'line-color': lc, 'line-width': 2.5 * wm, 'line-opacity': op } }, above)
-        // a point with an "icon" property (one emoji, set by the plugin) is drawn as that emoji on a disc of its colour
-        map.addLayer({ id: id + '-dot', type: 'circle', source: id, filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': ['case', ['has', 'icon'], 11 * Math.sqrt(wm), 5 * Math.sqrt(wm)], 'circle-color': lc, 'circle-opacity': op, 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5, 'circle-stroke-opacity': op } }, above)
+        // a point with an "icon" property (one emoji, set by the plugin) is drawn as that emoji on a disc of its colour;
+        // on a device set to dots (prefs.layerIcons off) it is a plain dot like the rest
+        const icons = prefs.layerIcons !== false
+        // an icon stands on the map by itself; it has a disc behind it only where a colour was chosen for it on purpose
+        // (the plugin then sends "icon_bg"). The disc stays there, unseen, so the place is as easy to press.
+        const iconOnly: any = ['all', ['has', 'icon'], ['!', ['has', 'icon_bg']]]
+        map.addLayer({ id: id + '-dot', type: 'circle', source: id, filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': icons ? ['case', ['has', 'icon'], 11 * Math.sqrt(wm), 5 * Math.sqrt(wm)] : 5 * Math.sqrt(wm),
+          'circle-color': icons ? ['case', ['has', 'icon_bg'], ['get', 'icon_bg'], lc] : lc, 'circle-opacity': icons ? ['case', iconOnly, 0, op] : op,
+          'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5, 'circle-stroke-opacity': icons ? ['case', iconOnly, 0, op] : op } }, above)
         map.addLayer({ id: id + '-icon', type: 'symbol', source: id, filter: ['all', ['==', ['geometry-type'], 'Point'], ['has', 'icon']],
-          layout: { 'icon-image': ['concat', 'emoji:', ['get', 'icon']], 'icon-allow-overlap': true, 'icon-ignore-placement': true }, paint: { 'icon-opacity': op } }, above)
+          layout: { 'icon-image': ['concat', 'emoji:', ['get', 'icon']], 'icon-allow-overlap': true, 'icon-ignore-placement': true, visibility: icons ? 'visible' : 'none' }, paint: { 'icon-opacity': op } }, above)
         for (const part of [id + '-icon', id + '-dot', id, id + '-fill']) featurePopup(part)
         drawn.push(id); liveSoon(); continue
       }
       if (l.type === 'geojson' || l.type === 'kml' || l.type === 'gpx') {
         const data = await api(`/api/layers/${l.id}/shapes`).catch(() => null)
-        if (!data || !map || map.getSource(id)) continue
+        if (!data || !map || run !== drawRun || map.getSource(id)) continue      // unticked (or redrawn) while it was loading
         map.addSource(id, { type: 'geojson', data })
         const col: any = l.color_set ? l.color : ['coalesce', ['get', 'color'], ['get', 'stroke'], l.color || '#d0245a'], wm = l.width || 1, op = l.opacity || 1
         map.addLayer({ id: id + '-fill', type: 'fill', source: id, filter: ['in', ['geometry-type'], ['literal', ['Polygon', 'MultiPolygon']]], paint: { 'fill-color': col, 'fill-opacity': 0.2 * op } }, above)
         map.addLayer({ id: id + '-line', type: 'line', source: id, filter: ['!', ['in', ['geometry-type'], ['literal', ['Point', 'MultiPoint']]]], paint: { 'line-color': col, 'line-width': 2.5 * wm, 'line-opacity': op } }, above)
         map.addLayer({ id: id + '-dot', type: 'circle', source: id, filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 5 * Math.sqrt(wm), 'circle-color': col, 'circle-opacity': op, 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5, 'circle-stroke-opacity': op } }, above)
+        for (const part of [id + '-dot', id + '-line', id + '-fill']) featurePopup(part)      // a named feature: its popup
       } else if (l.type === 'style') {
         // a vector map style: its sources and layers are put under everything MeshFu draws; its fonts and icons come through this server
         const st = await api(`/api/layers/${l.id}/style`).catch(() => null)
@@ -171,9 +189,13 @@
           if (name === 'contours') {
             // contour lines (layer "contours", idx on every fifth line): thin and light, as on a topo map
             if (kind !== 'line') continue
-            const wm = l.width || 1, w = (lo: number, hi: number) => ['case', ['to-boolean', ['get', 'idx']], hi * wm, lo * wm], cc = l.color || '#a0826a'
+            // the look in use (day or night) may give the lines another color and strength: on an inverted map the
+            // usual brown is hard to see, so night has its own
+            const lookNow = mapLook(), strong = Math.max(0.2, Math.min(3, +lookNow.contourStrength || 1))
+            const wm = (l.width || 1) * (strong > 1 ? 1 + (strong - 1) * 0.6 : strong), w = (lo: number, hi: number) => ['case', ['to-boolean', ['get', 'idx']], hi * wm, lo * wm], cc = lookNow.contourColor || l.color || '#a0826a'
+            const co = Math.max(0.05, Math.min(1, o * strong))
             map.addLayer({ id: lid, source: id, 'source-layer': name, type: 'line', layout: { 'line-join': 'round' },
-              paint: { 'line-color': cc, 'line-width': ['interpolate', ['linear'], ['zoom'], 9, w(0.25, 0.45), 14, w(0.45, 0.9), 17, w(0.7, 1.3)], 'line-opacity': o } } as any, above)
+              paint: { 'line-color': cc, 'line-width': ['interpolate', ['linear'], ['zoom'], 9, w(0.25, 0.45), 14, w(0.45, 0.9), 17, w(0.7, 1.3)], 'line-opacity': co } } as any, above)
             extra.layers.push(lid)
             if ((prefs.contourHeights || []).includes(l.id)) {
               // the height on every fifth line, along it, from zoom 13
@@ -183,7 +205,7 @@
               map.addLayer({ id: lid + '-heights', source: id, 'source-layer': name, type: 'symbol', minzoom: 13, filter,
                 layout: { 'symbol-placement': 'line', 'text-field': ['to-string', metric ? ['round', ['get', 'ele_m']] : ['get', 'ele']], 'text-font': ['Noto Sans Regular'], 'text-size': 10,
                   'symbol-spacing': 400, 'text-max-angle': 30, 'text-padding': 4, 'text-keep-upright': true },
-                paint: { 'text-color': cc, 'text-halo-color': 'rgba(255,255,255,0.8)', 'text-halo-width': 1.2, 'text-opacity': Math.min(1, 0.4 + o) } } as any, above)
+                paint: { 'text-color': cc, 'text-halo-color': lookNow.invert ? 'rgba(0,0,0,0.8)' : 'rgba(255,255,255,0.8)', 'text-halo-width': 1.2, 'text-opacity': Math.min(1, 0.4 + co) } } as any, above)
               extra.layers.push(lid + '-heights')
             }
             continue
@@ -197,12 +219,12 @@
       } else {
         if (map.getSource(id)) continue
         map.addSource(id, { type: 'raster', tiles: [`${location.origin}/api/layers/${l.id}/{z}/{x}/{y}`], tileSize: 256, minzoom: l.minzoom || 0, maxzoom: l.maxzoom || 19, attribution: l.attribution || '' })
-        map.addLayer({ id, type: 'raster', source: id, paint: l.role === 'base' ? (prefs.darkMap ? { 'raster-brightness-min': 1, 'raster-brightness-max': 0, 'raster-hue-rotate': 180, 'raster-saturation': -0.3 } : {}) : { 'raster-opacity': l.opacity || 1 } }, above)
+        map.addLayer({ id, type: 'raster', source: id, paint: l.role === 'base' ? (mapLook().invert ? { 'raster-brightness-min': 1, 'raster-brightness-max': 0, 'raster-hue-rotate': 180, 'raster-saturation': -0.3 } : {}) : { 'raster-opacity': l.opacity || 1 } }, above)
       }
       drawn.push(id)
     }
   }
-  $effect(() => { void ready; void base?.id; void JSON.stringify(overs.map((l) => [l.id, l.opacity, l.contour_step, l.color, l.width])); void prefs.overlays.join(); void (prefs.contourHeights || []).join(); void prefs.units; void JSON.stringify(prefs.contourStep); void prefs.darkMap; drawLayers() })
+  $effect(() => { void ready; void base?.id; void JSON.stringify(overs.map((l) => [l.id, l.opacity, l.contour_step, l.color, l.width])); void prefs.overlays.join(); void prefs.layerIcons; void prefs.mapMode; void JSON.stringify(prefs.mapLooks); void (prefs.contourHeights || []).join(); void prefs.units; void JSON.stringify(prefs.contourStep); void prefs.darkMap; drawLayers() })
   // a layer that changes (weather) is asked for again when its refresh time has passed
   onMount(() => {
     const tick = setInterval(() => {
@@ -224,6 +246,7 @@
   }
   const flipHeights = (id: string, on: boolean) => { const h = (prefs.contourHeights || []).filter((x) => x !== id); prefs.contourHeights = on ? [...h, id] : h }
   const isContours = (l: any) => (l.vector_layers || []).includes('contours')
+  const look2 = $derived<'day' | 'night'>(prefs.mapMode === 'night' ? 'night' : 'day')      // the look whose settings are shown
   const flipOverlay = (id: string, on: boolean) => { prefs.overlays = on ? [...prefs.overlays.filter((x) => x !== id), id] : prefs.overlays.filter((x) => x !== id) }
 
   // A Meshtastic position given at fewer than 32 bits is cut to a grid cell 2^(32 - bits) × 1e-7 degrees on a side, and
@@ -264,7 +287,11 @@
     const line = (t: string, cls = '') => { const p = document.createElement('div'); p.textContent = t; p.className = cls; d.append(p) }
     if (n.picture) { const im = document.createElement('img'); im.src = '/api/pictures/' + n.picture; im.className = 'pop-pic'; im.alt = ''; d.append(im) }
     line((n.icon ? n.icon + ' ' : '') + nodeName(n.radio_id, n.node_id), 'pop-name')
-    line(radioLabel(n.radio_id) + ' · heard ' + ago(n.last_heard))
+    line(radioLabel(n.radio_id) + ' · ' + t('Heard {when}', { when: ago(n.last_heard) }))
+    const going = motionText(n)                    // which way it is going and how fast (aircraft and ships)
+    if (going) line(going)
+    const route = voyageText(n)                    // where it comes from and is going, and how that is known
+    route.forEach((text, i) => line(text, i === route.length - 1 ? 'small soft' : undefined))
     if (batteryKnown(n.battery)) line(batteryLow(n.battery) ? `Battery ${batteryText(n.battery)} (low)` : `Battery ${batteryText(n.battery)}`)
     if (n.hops != null) line(n.hops === 0 ? 'Heard directly' : n.hops === 1 ? '1 hop away' : `${n.hops} hops away`)
     if (noKey(n)) line('No key yet: private messages to it wait for its key.', 'small soft')
@@ -313,6 +340,7 @@
       icons.append(any)
       const alias = row('Alias')
       const box = document.createElement('input'); box.className = 'pop-in'; box.value = n.nickname || ''; box.placeholder = n.long_name || n.short_name || 'Your name for it'; box.maxLength = 40
+      if (n.long_name || n.short_name) box.setAttribute('translate', 'no')     // the node's own name is not a word to translate
       box.onchange = () => set({ nickname: box.value.trim() || null }); box.onkeydown = (e) => { if (e.key === 'Enter') box.blur() }
       alias.append(box)
       const have = tagsOf(n)
@@ -392,12 +420,16 @@
       dot.style.borderColor = n.picture || icon ? nodeColor(n) : ''
       dot.style.background = n.picture ? '' : icon ? 'transparent' : batteryLow(n.battery) ? '#c0392b' : nodeColor(n)
       if (n.picture) dot.style.backgroundImage = `url(/api/pictures/${n.picture})`
-      dot.title = nodeName(n.radio_id, n.node_id)
+      dot.title = nodeName(n.radio_id, n.node_id); dot.setAttribute('translate', 'no')     // a node named 'Base' stays 'Base'
+      // a small arrow beside the marker points the way it is going (turned with the map: see --map-bearing)
+      const moving = typeof n.course === 'number' && !(typeof n.speed === 'number' && n.speed < 0.15)
+      dot.classList.toggle('moving', moving)
+      if (moving) dot.style.setProperty('--course', n.course + 'deg'); else dot.style.removeProperty('--course')
       dot.classList.toggle('mine', isPersonal(n) || app.my[n.radio_id]?.id === n.node_id)
       ;(m as any)._at = at                         // its own position; fan() places it (there, or fanned out of a pile)
       // the popup stays open until it is closed by its × (or by clicking its marker again), and is left alone while open
       const pop = m.getPopup()
-      const sig = [n.nickname, n.long_name, n.color, n.icon, n.picture, n.owned, n.team, n.tags, n.battery, n.hops, Math.round((n.last_heard || 0) / 60)].join('|')
+      const sig = [n.nickname, n.long_name, n.color, n.icon, n.picture, n.owned, n.team, n.tags, n.battery, n.hops, n.course, n.speed, n.voyage, Math.round((n.last_heard || 0) / 60)].join('|')
       // a popup's contents are made when it opens, and made again while open only when the node changed
       if (!pop) {
         const p = new maplibregl.Popup({ offset: 14, closeOnClick: false, maxWidth: '300px' }).setDOMContent(document.createElement('div'))
@@ -560,6 +592,14 @@
     el.textContent = pr.home_picture ? '' : pr.home_icon || '🚩'
   }
 
+  // a marker's popup is made once and its content replaced only when its text changed: setPopup() closes an open
+  // popup, and these are drawn again at every node report (names) or TAK update
+  function keepPopup(mk: maplibregl.Marker, d: HTMLElement, offset: number) {
+    let pop = mk.getPopup()
+    if (!pop) { pop = new maplibregl.Popup({ offset }); mk.setPopup(pop) }
+    const sig = d.textContent || ''
+    if ((mk as any)._popSig !== sig) { (mk as any)._popSig = sig; pop.setDOMContent(d) }
+  }
   let takMarks = new Map<string, maplibregl.Marker>()
   function drawTak() {
     if (!map) return
@@ -576,7 +616,7 @@
       mk.getElement().title = u.callsign + ' (TAK)'
       const d = document.createElement('div')
       d.textContent = u.team ? `${u.callsign} · TAK user · team ${u.team} · ${ago(u.t)}` : `${u.callsign} · TAK user · ${ago(u.t)}`
-      mk.setLngLat([u.lon, u.lat]).setPopup(new maplibregl.Popup({ offset: 12 }).setDOMContent(d))
+      mk.setLngLat([u.lon, u.lat]); keepPopup(mk, d, 12)
     }
     for (const [k, mk] of takMarks) if (!want.has(k)) { mk.remove(); takMarks.delete(k) }
   }
@@ -592,10 +632,10 @@
     map.addLayer({ id: 'takshapes-fill', type: 'fill', source: 'takshapes', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': col, 'fill-opacity': 0.18 } })
     map.addLayer({ id: 'takshapes-line', type: 'line', source: 'takshapes', filter: ['!=', ['geometry-type'], 'Point'], paint: { 'line-color': col, 'line-width': 3, 'line-dasharray': [3, 1] } })
     map.addLayer({ id: 'takshapes-dot', type: 'circle', source: 'takshapes', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 7, 'circle-color': col, 'circle-stroke-color': '#0b61d8', 'circle-stroke-width': 3 } })
-    for (const id of ['takshapes-fill', 'takshapes-line', 'takshapes-dot']) {
+    for (const id of ['takshapes-dot', 'takshapes-line', 'takshapes-fill']) {         // topmost first: it gets the one popup
       map.on('click', id, (e) => {
         const p = e.features?.[0]?.properties as any
-        if (!p || drawing || app.placing) return
+        if (!p || drawing || app.placing || !firstPopup(e)) return
         const d = document.createElement('div'), a = document.createElement('div'), b = document.createElement('div')
         a.className = 'pop-name'; a.textContent = p.name; b.textContent = 'Drawn in TAK' + (p.note ? ' · ' + p.note : '')
         d.append(a, b)
@@ -631,10 +671,10 @@
       line(w.expire ? `${radioLabel(w.radio_id)} · from ${nodeName(w.radio_id, w.from_id)} · until ${clock(w.expire)}` : `${radioLabel(w.radio_id)} · from ${nodeName(w.radio_id, w.from_id)}`)
       if (app.me.role !== 'viewer') {
         const b = document.createElement('button'); b.textContent = 'Remove for everyone'
-        b.onclick = () => attempt(() => api(`/api/radios/${w.radio_id}/waypoints/${w.wp_id}?channel=${w.channel || 0}`, 'DELETE'))
+        b.onclick = () => { if (confirm(t('Remove "{name}" for everyone?', { name: w.name || 'Waypoint' }))) attempt(() => api(`/api/radios/${w.radio_id}/waypoints/${w.wp_id}?channel=${w.channel || 0}`, 'DELETE')) }
         d.append(b)
       }
-      mk.setLngLat([w.lon, w.lat]).setPopup(new maplibregl.Popup({ offset: 24 }).setDOMContent(d))
+      mk.setLngLat([w.lon, w.lat]); keepPopup(mk, d, 24)
     }
     for (const [k, mk] of wpMarks) if (!want.has(k)) { mk.remove(); wpMarks.delete(k) }
   }
@@ -681,10 +721,14 @@
     return [...new Set([...all, ...(peek ? [peek] : [])])].filter((k) => !hidden[k.split('|')[0]])
   })
   let trailTimer: ReturnType<typeof setTimeout> | null = null, trailRun = 0
-  function trailsSoon(ms = 400) { if (trailTimer) clearTimeout(trailTimer); trailTimer = setTimeout(drawTrails, ms) }
+  let trailDue = 0, trailLast = 0
+  // an earlier call is not put off by a later one (nodes that move all the time would otherwise hold a redraw back)
+  function trailsSoon(ms = 400) { const due = Date.now() + ms; if (trailTimer && trailDue <= due) return; if (trailTimer) clearTimeout(trailTimer); trailDue = due; trailTimer = setTimeout(drawTrails, ms) }
   async function drawTrails() {
     trailTimer = null
-    if (!map || !map.isStyleLoaded()) { trailsSoon(500); return }
+    if (!map) return                               // the map is gone (another pane): no retry loop
+    if (!map.isStyleLoaded()) { trailsSoon(500); return }
+    trailLast = Date.now()
     const run = ++trailRun, keys = wanted, by: Record<string, any[]> = {}
     const radios = [...new Set(keys.map((k) => k.split('|')[0]))]
     for (const rid of radios) {
@@ -726,7 +770,8 @@
   function areasSoon(ms = 200) { if (areaTimer) clearTimeout(areaTimer); areaTimer = setTimeout(drawAreas, ms) }
   function drawAreas() {
     areaTimer = null
-    if (!map || !map.isStyleLoaded()) { areasSoon(500); return }
+    if (!map) return
+    if (!map.isStyleLoaded()) { areasSoon(500); return }
     const every = prefs.mapShow.areas === true, feats: any[] = []
     for (const n of prefs.mapShow.nodes === false ? [] : placed) {
       if (n.pin_lat != null || (!every && trackKey(n.radio_id, n.node_id) !== peek)) continue
@@ -749,7 +794,8 @@
   $effect(() => { void placed; void chan; void chanPos; void peek; void prefs.mapShow.areas; void prefs.mapShow.nodes; areasSoon() })
   // one message's way here, from Packet travel (ui/Travel.svelte): the sender, the hops known, the radio that heard it
   function drawTravel() {
-    if (!map || !map.isStyleLoaded()) { setTimeout(drawTravel, 500); return }
+    if (!map) return
+    if (!map.isStyleLoaded()) { setTimeout(drawTravel, 500); return }
     const pts = travelMap.points
     const data: any = { type: 'FeatureCollection', features: [
       ...(pts.length > 1 ? [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: pts.map((p) => [p.lon, p.lat]) } }] : []),
@@ -771,8 +817,12 @@
   }
   $effect(() => { void travelMap.n; if (ready) untrack(drawTravel) })
   // drawn again when the choice changes, and a little after a tracked node reports a new place
-  const trailSig = $derived(wanted.join(',') + '@' + prefs.trailHours + '@' + wanted.map((k) => { const n = findNode(k.split('|')[0], k.slice(k.indexOf('|') + 1)); return n ? n.lat + ',' + n.lon : '' }).join(';'))
+  const trailSig = $derived(wanted.join(',') + '@' + prefs.trailHours)
+  const trailMoves = $derived(wanted.map((k) => { const n = findNode(k.split('|')[0], k.slice(k.indexOf('|') + 1)); return n ? n.lat + ',' + n.lon : '' }).join(';'))
   $effect(() => { void trailSig; trailsSoon() })
+  // a node that moved only lengthens its path: the tracks are fetched again at most every few seconds (every 15 s for
+  // every node, where an aircraft feed or a busy mesh has some node moving at nearly every report)
+  $effect(() => { void trailMoves; const gap = untrack(() => (prefs.trails === 'all' ? 15000 : 3000)); trailsSoon(Math.max(400, trailLast + gap - Date.now())) })
   $effect(() => {                                  // follow
     const k = prefs.follow
     if (!ready || !k || !map) return
@@ -947,10 +997,10 @@
     map.addLayer({ id: 'drawn-line', type: 'line', source: 'drawn', filter: ['all', ['!=', ['geometry-type'], 'Point'], ['!', ['has', 'draft']]], paint: { 'line-color': col, 'line-width': 3 } })
     map.addLayer({ id: 'drawn-draft', type: 'line', source: 'drawn', filter: ['all', ['!=', ['geometry-type'], 'Point'], ['has', 'draft']], paint: { 'line-color': col, 'line-width': 3, 'line-dasharray': [2, 1.5] } })
     map.addLayer({ id: 'drawn-dot', type: 'circle', source: 'drawn', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': ['case', ['has', 'draft'], 4, 8], 'circle-color': col, 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } })
-    for (const id of ['drawn-fill', 'drawn-line', 'drawn-dot']) {
+    for (const id of ['drawn-dot', 'drawn-line', 'drawn-fill']) {                     // topmost first: it gets the one popup
       map.on('click', id, (e) => {
         const f = e.features?.[0]
-        if (!f || f.properties?.draft || drawing || app.placing) return
+        if (!f || f.properties?.draft || drawing || app.placing || !firstPopup(e)) return
         const p = f.properties as any, d = document.createElement('div')
         const line = (t: string, cls = '') => { const x = document.createElement('div'); x.textContent = t; x.className = cls; d.append(x) }
         line(p.name, 'pop-name'); line(p.kind_name + ' · drawn by ' + (p.who || 'someone') + ' · ' + clock(Number(p.updated || p.t)))
@@ -1017,6 +1067,9 @@
 
   // live layers (a plugin's, for example wind arrows) follow the view: asked for again a moment after the map stops moving
   let liveTimer: ReturnType<typeof setTimeout> | null = null
+  // one click on a place drawn by several layers (an icon over its dot, an area's fill and outline) fires each layer's
+  // handler with the same browser event: only the first opens a popup
+  function firstPopup(e: any): boolean { const o = e?.originalEvent; if (!o) return true; if (o._mfPopup) return false; o._mfPopup = true; return true }
   // a feature of a plugin's overlay with a "title" (and "lines"): its details in a popup when clicked
   function featurePopup(layer: string) {
     if (!map) return
@@ -1026,7 +1079,7 @@
     map.on('click', layer, (e: any) => {
       // a plugin's place ("title" and "lines") or a map layer's feature (its "name", as GeoJSON, KML and GPX files have it)
       const f = e.features?.find((x: any) => placeName(x.properties || {}))
-      if (!f || !map || drawing || app.placing) return
+      if (!f || !map || drawing || app.placing || !firstPopup(e)) return
       let lines: string[] = []
       try { lines = typeof f.properties.lines === 'string' ? JSON.parse(f.properties.lines) : f.properties.lines || [] } catch { lines = [] }
       if (!lines.length) for (const k of ['description', 'desc', 'note', 'notes', 'comment']) if (typeof f.properties[k] === 'string' && f.properties[k].trim()) lines.push(f.properties[k].replace(/<[^>]*>/g, ' ').trim().slice(0, 300))
@@ -1115,6 +1168,7 @@
     }
     const seen = () => { if (map) { const b = map.getBounds(), c = map.getCenter(); app.mapView = { bounds: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], zoom: map.getZoom(), center: [c.lng, c.lat], bearing: map.getBearing(), pitch: map.getPitch() } } }
     map.on('moveend', () => { seen(); liveSoon(); if (plugHeat?.follow) heatSoon() }); map.on('load', seen)
+    map.on('rotate', () => el?.style.setProperty('--map-bearing', (map?.getBearing() || 0) + 'deg'))     // for the arrows of moving nodes
     // what lies on top of what changes with the view: a pile opens or closes as soon as zooming makes it so, and is
     // placed exactly once the view settles
     map.on('zoom', fanWhileZooming)
@@ -1137,7 +1191,7 @@
     map.on('contextmenu', (e) => { e.preventDefault(); ctx = { x: e.point.x, y: e.point.y, lat: e.lngLat.lat, lon: e.lngLat.lng } })
     map.on('click', (e) => { ctx = null; if (!(e.originalEvent.target as HTMLElement)?.closest?.('.maplibregl-marker, .maplibregl-popup')) closePopups() }); map.on('movestart', () => { ctx = null })
   })
-  onDestroy(() => { map?.remove(); map = undefined })       // work that was waiting for data sees there is no map any more and stops
+  onDestroy(() => { for (const x of [trailTimer, areaTimer, liveTimer, heatTimer]) if (x) clearTimeout(x); trailTimer = areaTimer = liveTimer = heatTimer = null; map?.remove(); map = undefined })       // work that was waiting for data sees there is no map any more and stops
   $effect(() => { void placed; void app.radios.length; void prefs.mapShow.nodes; draw() })
   $effect(() => { void JSON.stringify(prefs.mapShow); drawServer(); drawTak(); drawWaypoints(); drawIncidents() })
   $effect(() => { void app.location?.fix; void app.prefs?.home_icon; void app.prefs?.home_picture; drawServer() })
@@ -1173,7 +1227,7 @@
       </div>
     {/if}
     {#if app.placing === true}<div class="placing">🚩 <span>Click the map where the home base is.</span> <button onclick={() => (app.placing = false)}>Cancel</button></div>
-    {:else if app.placing}<div class="placing">📍 <span translate="no">{app.placing.name}</span>: <span>click the map where it really is.</span> <button onclick={() => (app.placing = false)}>Cancel</button></div>
+    {:else if app.placing}<div class="placing">📍 <span>{t('Click the map where {name} really is.', { name: app.placing.name })}</span> <button onclick={() => (app.placing = false)}>Cancel</button></div>
     {:else if travelMap.points.length}<div class="placing"><span>{travelMap.title ? `Packet travel of a message from ${travelMap.title}` : 'Packet travel'}</span> <button onclick={clearTravel}>Close</button></div>{/if}
     <div class="mapctl">
       <button class="ctl" onclick={() => homeView()} title="Back to the default view" aria-label="Default view">🏠</button>
@@ -1187,7 +1241,7 @@
         <div class="layers small" role="dialog" aria-label="Draw on the map">
           <div class="head">Draw on the map</div>
           <div class="row"><select bind:value={drawing.shape} onchange={() => (drawing!.pts = [])} aria-label="Shape"><option value="Polygon">Area (boundary)</option><option value="LineString">Line</option><option value="Point">Point</option></select>
-            <select bind:value={drawing.kind} aria-label="What it marks">{#each Object.entries(app.drawings.kinds || {}) as [k, v]}<option value={k}>{(v as any).name}</option>{/each}</select></div>
+            <select bind:value={drawing.kind} aria-label="Marks">{#each Object.entries(app.drawings.kinds || {}) as [k, v]}<option value={k}>{(v as any).name}</option>{/each}</select></div>
           <input bind:value={drawing.name} placeholder="Name (for example: River flood, east side)" maxlength="60" aria-label="Name" style="margin-top:0.4em" />
           <div class="soft" style="margin:0.4em 0">{drawing.shape === 'Point' ? 'Click the map to place the point.' : `Click the map to add points (${drawing.pts.length} so far). Double-click or choose Save to finish.`}</div>
           <div class="row"><button class="primary" onclick={finishDrawing}>Save</button><button onclick={() => (drawing!.pts = drawing!.pts.slice(0, -1))} disabled={!drawing.pts.length}>Undo point</button><button onclick={() => (drawing = null)}>Cancel</button></div>
@@ -1200,14 +1254,27 @@
           <select value={base?.id || ''} onchange={(e) => (prefs.baseLayer = e.currentTarget.value)} aria-label="Base map">
             {#each bases as l (l.id)}<option value={l.id}>{l.name}</option>{:else}<option value="">None configured</option>{/each}
           </select>
-          <label class="row pick"><input type="checkbox" bind:checked={prefs.darkMap} /> Dark (inverted) base map</label>
+          <!-- the map has two looks, day and night, each with settings of its own that are kept on this device -->
+          <div class="row pick" role="radiogroup" aria-label="Map mode">
+            <label class="row pick"><input type="radio" name="map-look" checked={prefs.mapMode !== 'night'} onchange={() => (prefs.mapMode = 'day')} /> <span>Day map</span></label>
+            <label class="row pick"><input type="radio" name="map-look" checked={prefs.mapMode === 'night'} onchange={() => (prefs.mapMode = 'night')} /> <span>Night map</span></label>
+          </div>
+          <details class="looks">
+            <summary>{prefs.mapMode === 'night' ? 'Night map settings' : 'Day map settings'}</summary>
+            <label class="row pick"><input type="checkbox" bind:checked={prefs.mapLooks[look2].invert} /> <span>Invert the base map (dark)</span></label>
+            <label class="row pick"><span>Contour line color</span> <input type="color" value={prefs.mapLooks[look2].contourColor || '#a0826a'} oninput={(e) => (prefs.mapLooks[look2].contourColor = e.currentTarget.value)} aria-label="Contour line color" style="width:3em;padding:0" />
+              {#if prefs.mapLooks[look2].contourColor}<button class="mini" style="color:var(--accent)" onclick={() => (prefs.mapLooks[look2].contourColor = '')}>Layer default</button>{/if}</label>
+            <label class="row pick"><span>Contour line intensity</span> <input type="range" min="0.3" max="2.5" step="0.1" bind:value={prefs.mapLooks[look2].contourStrength} aria-label="Contour line intensity" style="width:7em" /></label>
+            <button class="mini" style="color:var(--accent);padding-left:0" onclick={() => resetMapLook(look2)}>Reset to default</button>
+            <p class="soft" style="margin:0.3em 0 0">Each mode keeps its own settings on this device.</p>
+          </details>
 
           <div class="head">Overlays</div>
           <label class="row pick"><input type="checkbox" bind:checked={prefs.mapShow.nodes} /> Node markers</label>
           <label class="row pick" title="A node that shares a rounded position could be anywhere in its box. The node you click always shows its box."><input type="checkbox" bind:checked={prefs.mapShow.areas} /> Areas of approximate positions</label>
           <label class="row pick"><input type="checkbox" checked={prefs.trails !== 'off'} onchange={(e) => (prefs.trails = e.currentTarget.checked ? 'tracked' : 'off')} /> Movement paths
-            {#if prefs.trails !== 'off'}<select bind:value={prefs.trails} class="sub" aria-label="Whose paths"><option value="tracked">tracked nodes</option><option value="all">every node</option></select>
-              <select bind:value={prefs.trailHours} class="sub" aria-label="Path length"><option value={1}>1 h</option><option value={6}>6 h</option><option value={24}>24 h</option><option value={72}>3 d</option><option value={168}>7 d</option><option value={720}>30 d</option></select>{/if}</label>
+            {#if prefs.trails !== 'off'}<select bind:value={prefs.trails} class="sub" aria-label="Show paths for"><option value="tracked">tracked nodes</option><option value="all">every node</option></select>
+              <select bind:value={prefs.trailHours} class="sub" aria-label="Path length"><option value={1}>1 h</option><option value={4}>4 h</option><option value={6}>6 h</option><option value={24}>24 h</option><option value={72}>3 d</option><option value={168}>7 d</option><option value={720}>30 d</option></select>{/if}</label>
           <label class="row pick"><input type="checkbox" bind:checked={prefs.mapShow.waypoints} /> Waypoints</label>
           <label class="row pick"><input type="checkbox" bind:checked={prefs.mapShow.incidents} /> Emergency incidents</label>
           <label class="row pick"><input type="checkbox" bind:checked={prefs.mapShow.tak} /> TAK units and drawings</label>
@@ -1227,7 +1294,7 @@
           {#if plugHeat && (heatNote || heatLegend.length || plugHeat.about)}
             <div class="soft">{heatNote}{#each heatButtons as x}<button class="mini" onclick={() => { try { plugHeat?.press?.(x.id) } catch {} }}>{x.label}</button>{/each}</div>
             {#if heatLegend.length}<div class="legend">{#each heatLegend as l}<span style="background:{l.color}"></span>{l.label}{/each}</div>{/if}
-            {#if plugHeat.follow}<button class="mini" style="color:var(--accent);padding-left:0" onclick={() => drawHeat(true)}>Work it out again now</button>{/if}
+            {#if plugHeat.follow}<button class="mini" style="color:var(--accent);padding-left:0" onclick={() => drawHeat(true)}>Recalculate now</button>{/if}
             {#if plugHeat.about}<div class="soft">{plugHeat.about}</div>{/if}
           {/if}
 
@@ -1250,6 +1317,13 @@
         <option value={24}>Last 24 hours</option><option value={48}>Last 48 hours</option><option value={168}>Last 7 days</option><option value={720}>Last 30 days</option>
       </select>
     </div>
+    {#if hasAircraft}
+      <div class="filters"><label class="small soft" for="airfor">Aircraft heard within</label>
+        <select id="airfor" bind:value={prefs.aircraftMinutes}>
+          <option value={10}>Last 10 minutes</option><option value={30}>Last 30 minutes</option><option value={60}>Last hour</option>
+          <option value={360}>Last 6 hours</option><option value={1440}>Last 24 hours</option><option value={0}>All aircraft</option>
+        </select></div>
+    {/if}
     {#if allTags.length}
       <div class="filters"><select bind:value={tagFilter} aria-label="Tag shown on the map"><option value="">All tags</option>{#if groupChoices.length}<optgroup label="Groups">{#each groupChoices as [v, name] (v)}<option value={v}>{name}</option>{/each}</optgroup>{/if}{#if tagChoices.length}<optgroup label="Tags">{#each tagChoices as t (t)}<option value={'tag:' + t}>{t}</option>{/each}</optgroup>{/if}</select></div>
     {/if}
@@ -1266,7 +1340,7 @@
         <label class="row"><input type="checkbox" checked={!hidden[r.id]} onchange={(e) => showRadio(r.id, e.currentTarget.checked)} style="width:auto" />
           <span class="dot" style="background:{radioColor(r.id)}"></span>{r.label}</label>
         {#if r.status?.state !== 'connected'}
-          <label class="row offline soft" title="While this radio is not connected its nodes are not drawn. Tick to keep showing the nodes it last heard."><input type="checkbox" checked={prefs.keepOffline.includes(r.id)} onchange={(e) => (prefs.keepOffline = e.currentTarget.checked ? [...prefs.keepOffline.filter((x) => x !== r.id), r.id] : prefs.keepOffline.filter((x) => x !== r.id))} style="width:auto" /> not connected: keep its nodes on the map</label>
+          <label class="row offline soft" title="While this radio is not connected its nodes are not drawn. Tick to keep showing the nodes it last heard."><input type="checkbox" checked={prefs.keepOffline.includes(r.id)} onchange={(e) => (prefs.keepOffline = e.currentTarget.checked ? [...prefs.keepOffline.filter((x) => x !== r.id), r.id] : prefs.keepOffline.filter((x) => x !== r.id))} style="width:auto" /> Not connected: keep its nodes on the map</label>
         {/if}
       {/each}
     </div>
@@ -1278,7 +1352,7 @@
         <div class="row"><select bind:value={wpRadio} aria-label="Radio to send it on">{#each wpRadios as r}<option value={r.id}>{r.label}</option>{/each}</select>
           <select bind:value={wpHours} style="width:auto" aria-label="Expires after"><option value={2}>2 h</option><option value={24}>1 day</option><option value={168}>1 week</option><option value={8760}>1 year</option></select></div>
         <div class="row"><button class="primary">Send to channel</button><button type="button" onclick={() => (wpAt = null)}>Cancel</button></div>
-        <div class="soft">{chan && chanChoices.find((c) => c.key === chan) ? `It is sent to everyone on ${chanChoices.find((c) => c.key === chan)!.label}.` : 'It is sent to everyone on the first channel of that radio.'}</div>
+        <div class="soft">{chan && chanRadio === (wpRadio || wpRadios[0]?.id) && chanChoices.find((c) => c.key === chan) ? t('It is sent to everyone on {channel}.', { channel: chanChoices.find((c) => c.key === chan)!.label }) : 'It is sent to everyone on the first channel of that radio.'}</div>
       </form>
     {:else if app.me.role !== 'viewer' && wpRadios.length}<div class="filters small soft">Right-click (or long-press) the map to share a waypoint.</div>{/if}
     {#if shown.length > 1}<div class="row listhead small"><span class="grow"></span><SortPick s={nodeSort} /></div>{/if}
@@ -1318,7 +1392,6 @@
   .tag { font-size: 0.7em; border: 1px solid var(--accent); color: var(--accent); border-radius: 999px; padding: 0 0.45em; } .tag.mine { border-color: var(--ok); color: var(--ok); } .tag.other { border-color: var(--soft); color: var(--soft); }
   .noderow { display: flex; align-items: center; border-bottom: 1px solid var(--line); } .noderow.tracked { background: color-mix(in srgb, var(--accent) 8%, transparent); }
   .node { display: flex; flex-direction: column; text-align: left; border: 0; border-radius: 0; background: none; padding: 0.45em 0.3em 0.45em 0.7em; }
-  .wx { border-top: 1px solid var(--line); padding-top: 0.4em; }
   .legend { display: flex; align-items: center; gap: 0.3em; margin: 0.2em 0; } .legend span { width: 1em; height: 0.7em; border-radius: 2px; margin-left: 0.5em; opacity: 0.8; } .legend span:first-child { margin-left: 0; }
   .pick { margin: 0.15em 0; color: var(--ink); } .pick input { width: auto; }
   .pair { display: flex; align-items: center; gap: 0.8em; } .pair .sub { font-size: 0.85em; color: var(--muted, var(--ink)); white-space: nowrap; }
@@ -1326,6 +1399,10 @@
   :global(:root[data-side="left"]) .wrap { flex-direction: row-reverse; } :global(:root[data-side="left"]) aside { border-left: 0; border-right: 1px solid var(--line); }
   :global(.node-dot) { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); cursor: pointer; }
   :global(.node-dot.mine) { width: 18px; height: 18px; border-color: #111; }
+  /* the way a moving node is going: a small arrow at the marker's edge, on that side */
+  :global(.node-dot.moving)::after { content: ''; position: absolute; left: 50%; top: 50%; width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent;
+    border-bottom: 9px solid var(--accent); transform: translate(-50%, -50%) rotate(calc(var(--course, 0deg) - var(--map-bearing, 0deg))) translateY(-19px);
+    filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #000); pointer-events: none; }
   /* nodes fanned out of a pile: their legs and the central point (their shared spot) */
   :global(.fan-hub) { width: 0; height: 0; pointer-events: none; }
   :global(.fan-hub svg) { position: absolute; transform: translate(-50%, -50%); overflow: visible; }
@@ -1362,12 +1439,10 @@
   .dotbtn { width: 1.3em; height: 1.3em; border-radius: 50%; padding: 0; border: 2px solid #fff; box-shadow: 0 0 0 1px var(--line); }
   .mapbox { flex: 1; min-width: 0; position: relative; display: flex; }
   .mapctl { position: absolute; top: 10px; right: 50px; z-index: 3; display: flex; gap: 6px; align-items: flex-start; flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 70px); }
-  .hourly { position: absolute; left: 0.6em; bottom: 2.6em; z-index: 6; max-width: min(46em, calc(100% - 1.2em)); background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 1px 8px rgba(0, 0, 0, 0.35); padding: 0.6em 0.8em; }
-  .hourly .hscroll { max-height: 45vh; overflow: auto; margin-top: 0.4em; } .hourly table { border-collapse: collapse; width: 100%; white-space: nowrap; }
-  .hourly th { position: sticky; top: 0; background: var(--panel); text-align: left; color: var(--soft); font-weight: 600; } .hourly th, .hourly td { padding: 0.15em 0.6em 0.15em 0; }
-  .hourly tr.newday td { border-top: 2px solid var(--line); }
   .ctl.on { border-color: var(--accent); } .layers { width: 21em; order: 3; } .layers .head { font-weight: 600; margin: 0.6em 0 0.2em; color: var(--soft); text-transform: uppercase; font-size: 0.85em; letter-spacing: 0.04em; } .layers .head:first-child { margin-top: 0; }
   .layers select { padding: 0.25em 0.4em; } .layers .sub { width: auto; padding: 0.05em 0.3em; margin-left: 0.3em; }
+  .looks { margin: 0.1em 0 0.4em; border-left: 2px solid var(--line); padding-left: 0.6em; } .looks summary { cursor: pointer; color: var(--soft); margin-left: -0.3em; }
+  .looks .pick { flex-wrap: wrap; gap: 0.2em 0.5em; align-items: center; }
   .ctl, .layers { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.3); }
   /* the background is 1% see-through on purpose: Chrome takes a solid scrolling panel to hide the map down to the
      full height of its content (not its own height), skips painting the map there, and leaves a dark block under the

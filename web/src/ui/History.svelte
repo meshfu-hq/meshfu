@@ -9,11 +9,50 @@
   import SortTh from './SortTh.svelte'
   import LockCard from './LockCard.svelte'
   import { lock } from '../lib/lock.svelte'
+  import { t } from '../lib/i18n.svelte'
 
   let ov = $state<any>(null), hours = $state(24), find = $state('')
   const admin = $derived(app.me.role === 'admin')
   async function load() { const out = await attempt(() => api('/api/history')); if (out) { ov = out; hours = out.keep_hours } }
   let untap: (() => void) | null = null
+
+  // import: a history file made here ("History as JSON") read back, to restore a channel's or a contact's history
+  let file = $state<File | null>(null), pre = $state<any>(null), take = $state<Record<number, boolean>>({}), into = $state<Record<number, string>>({}), busyImport = $state(false), restoredSay = $state('')
+  const sendFile = async (path: string) => {
+    const r = await fetch(path, { method: 'POST', body: file, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } })
+    const out = await r.json().catch(() => ({}))
+    if (!r.ok) throw new Error(out.detail || r.statusText)
+    return out
+  }
+  async function readFile(f: File | null) {
+    file = f; pre = null; take = {}; into = {}; restoredSay = ''
+    if (!f) return
+    busyImport = true
+    const out = await attempt(() => sendFile('/api/history/import/preview'))
+    busyImport = false
+    if (!out) { file = null; return }
+    pre = out
+    for (const c of out.conversations) { into[c.key] = c.to || ''; take[c.key] = false }
+  }
+  const importSort = sorter<any>('history-import', {
+    title: { label: 'Conversation', get: (c) => c.title },
+    network: { label: 'Network', get: (c) => c.network },
+    messages: { label: 'Messages', get: (c) => c.messages, kind: 'number' },
+    here: { label: 'Already here', get: (c) => c.here, kind: 'number' },
+    last: { label: 'Newest', get: (c) => c.last, kind: 'time' },
+  }, 'title')
+  const chosen = $derived((pre?.conversations || []).filter((c: any) => take[c.key] && into[c.key]))
+  async function restore() {
+    if (!chosen.length || !confirm(chosen.length === 1 ? t('Restore this conversation from the file? Messages already here are left as they are.')
+      : t('Restore these {n} conversations from the file? Messages already here are left as they are.', { n: chosen.length }))) return
+    busyImport = true
+    const out = await attempt(() => sendFile('/api/history/import?picks=' + encodeURIComponent(chosen.map((c: any) => c.key + ':' + into[c.key]).join(','))))
+    busyImport = false
+    if (!out) return
+    const said = out.restored === 1 ? t('1 message was restored.') : t('{n} messages were restored.', { n: out.restored })
+    await readFile(file); restoredSay = said
+    load()
+  }
   onMount(() => {
     load()
     const tap = (e: any) => { if (e.kind === 'history' || e.kind === 'people' || (e.kind === 'cleared' && e.data?.history)) load() }
@@ -59,7 +98,7 @@
     radio: { label: 'Radio', get: (r) => (r.radio ? radioLabel(r.radio) : '') },
     level: { label: 'History', get: (r) => LEVELS.findIndex(([k]) => k === r.level), kind: 'number' },
     source: { label: 'Set by', get: (r) => SOURCE[r.source] },
-    messages: { label: 'Messages kept', get: (r) => r.messages, kind: 'number' },
+    messages: { label: 'Messages stored', get: (r) => r.messages, kind: 'number' },
     days: { label: 'Contact dates', get: (r) => r.days, kind: 'number' },
     oldest: { label: 'Oldest', get: (r) => r.oldest, kind: 'time' },
   }, 'name')
@@ -68,7 +107,7 @@
   // after a change, or a change not made, the menus show what the server holds
   async function change(r: Row, level: string) { await setLevel({ ...r.body, level: level || null }, r.name); load() }
   async function changeDefault(which: 'contacts' | 'channels', level: string) {
-    await setLevel({ scope: 'default', key: which, level }, which === 'contacts' ? 'every contact on the default' : 'every channel on the default'); load()
+    await setLevel({ scope: 'default', key: which, level }, which === 'contacts' ? t('contacts that use the default') : t('channels that use the default')); load()
   }
   async function saveHours() { const out = await attempt(() => api('/api/history/settings', 'PUT', { keep_hours: hours })); if (out) ov = out }
 
@@ -126,7 +165,7 @@
                   </select>
                 {:else}{levelName(r.level)}{/if}</td>
               <td><span class="lbl">Set by</span> {SOURCE[r.source]}</td>
-              <td class="num"><span class="lbl">Messages kept</span> {r.messages}</td>
+              <td class="num"><span class="lbl">Messages stored</span> {r.messages}</td>
               <td class="num"><span class="lbl">Contact dates</span> {r.days}</td>
               <td>{#if r.oldest}<span class="lbl">Oldest</span> {ago(r.oldest)}{/if}</td>
             </tr>
@@ -156,6 +195,43 @@
       {/if}
     </div>
   </div>
+  {#if admin}
+    <div class="card">
+      <h3>Import</h3>
+      <p class="small soft">Restore a channel's or a contact's history from a file made here with “History as JSON”. Choose the conversations to bring back. Messages keep their own times, and any that are already here are left as they are.</p>
+      {#if lock.on && lock.locked}<p class="small">Unlock first: while it is locked, history cannot be restored.</p>{/if}
+      <div class="row" style="flex-wrap:wrap">
+        <label class="button" style="margin:0"><span>Choose a history file…</span><input type="file" accept=".json,application/json" style="display:none" onchange={(e) => readFile(e.currentTarget.files?.[0] || null)} disabled={busyImport} /></label>
+        {#if file}<span class="small soft" translate="no">{file.name}</span>{/if}
+        {#if busyImport}<span class="small soft" role="status">Reading the file…</span>{/if}
+      </div>
+      {#if restoredSay}<p class="small" role="status">{restoredSay}</p>{/if}
+      {#if pre}
+        {#if !pre.conversations.length}<p class="small soft">No conversations found in the file.</p>
+        {:else}
+          <div class="scroll">
+            <table class="list">
+              <thead><tr><th></th><SortTh s={importSort} key="title" /><SortTh s={importSort} key="network" /><SortTh s={importSort} key="messages" /><SortTh s={importSort} key="here" /><SortTh s={importSort} key="last" /><th>Restore into</th></tr></thead>
+              <tbody>
+                {#each importSort.sort(pre.conversations) as c (c.key)}
+                  <tr>
+                    <td><input type="checkbox" style="width:auto" bind:checked={take[c.key]} disabled={!c.targets.length || c.here >= c.messages} aria-label={`Restore ${c.title}`} /></td>
+                    <td><span translate="no">{c.title}</span><div class="small soft" translate="no">{c.radio}</div>
+                      {#if c.level === 'none' || c.level === 'dates'}<div class="small bad">This conversation removes each message a few hours after it arrives, so restored messages would be removed again. First set its history to Full history in the list above.</div>{/if}</td>
+                    <td class="small">{c.network}</td><td class="num">{c.messages}</td><td class="num">{c.here}</td><td class="small">{c.last ? ago(c.last) : ''}</td>
+                    <td>{#if !c.targets.length}<span class="small soft">No radio of this network is here.</span>
+                      {:else if c.here >= c.messages}<span class="small soft">Everything is already here.</span>
+                      {:else}<select bind:value={into[c.key]} aria-label={`Radio to restore ${c.title} into`}>{#if c.targets.length > 1}<option value="">Choose a radio</option>{/if}{#each c.targets as r (r.id)}<option value={r.id}>{r.label}</option>{/each}</select>{/if}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+          <div class="row" style="margin-top:0.5em"><button class="primary" onclick={restore} disabled={!chosen.length || busyImport}>Restore the chosen conversations</button></div>
+        {/if}
+      {/if}
+    </div>
+  {/if}
 {/if}
 
 <style>

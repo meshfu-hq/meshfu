@@ -29,7 +29,7 @@ Needs Docker with its Compose plugin already installed.
 
   ./install.sh                 MeshFu Lite (the Meshtastic and MeshCore radios) in ~/meshfu, port 8200
   ./install.sh --super         MeshFu Super: every official plugin
-  ./install.sh --full          also the TAK installer and server management (privileged, with the Docker socket)
+  ./install.sh --full          also the voice and video servers and TAK server management (privileged, with the Docker socket)
   ./install.sh --help          every option (--dir, --port, --listen, --yes)
 
 It checks the files against SHA256SUMS, loads the image, copies plugin-store/ into the install (so MeshFu can add a

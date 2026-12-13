@@ -62,18 +62,20 @@ class TakStress:
             raise TakStressError("MeshFu is dark: no test is run.")
         if self.run and self.run["state"] == "running":
             raise TakStressError("A test is already running.")
+        if self.run and self.run["state"] == "stopping":            # two listeners on the same devices would count each other's reports
+            raise TakStressError("The last test is still stopping. Try again in a few seconds.")
         want = {}
         for k, (lo, hi) in LIMITS.items():
             try:
                 want[k] = max(lo, min(hi, int(body.get(k))))
             except (TypeError, ValueError):
-                raise TakStressError("Give the number of devices, reports a minute and seconds.")
+                raise TakStressError("Enter the number of devices, reports per minute and seconds.")
         host, tls = str(body.get("host") or "").strip()[:200], bool(body.get("tls"))
         try:
             port = int(body.get("port"))
             assert 1 <= port <= 65535 and host
         except (TypeError, ValueError, AssertionError):
-            raise TakStressError("Give the server's address and its stream port.")
+            raise TakStressError("Enter the server's address and its stream port.")
         if tls and not (self.account and self.account.has_cert() and self.account.conf()["host"] == host):
             raise TakStressError("A test over TLS uses the certificate MeshFu holds for that server: connect the TAK Server plugin to %s first." % host)
         self.run = dict(want, host=host, port=port, tls=tls, lat=float(lat or 0), lon=float(lon or 0), state="running", started=time.time(), connected=0, failed=0, dropped=0, sent=0, received=0, note="",
@@ -83,7 +85,7 @@ class TakStress:
 
     def stop(self):
         if self.run and self.run["state"] == "running":
-            self.run["state"] = "stopping"
+            self.run["state"], self.run["_stop_at"] = "stopping", time.time()
         return self.view()
 
     # ---- the test
@@ -148,7 +150,7 @@ class TakStress:
             writer.write(report(MARK + "LISTENER", "LT-listener", r["lat"], r["lon"], 0, time.time()))
             await writer.drain()
             buf = b""
-            while time.time() < end + 3:
+            while time.time() < min(end, r.get("_stop_at") or end) + 3:      # stopped: reports still on their way get 3 s, as at the planned end
                 try:
                     data = await asyncio.wait_for(reader.read(65536), 1)
                 except asyncio.TimeoutError:

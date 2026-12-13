@@ -68,3 +68,9 @@ def test_buckets():
     assert 19 < e.value.retry_after <= 20.1
     t[0] = 20.0
     b.take("k", [(3, 60)])                          # one token back after a third of the period
+
+
+def test_a_rate_of_zero_refuses_instead_of_failing():
+    g = S.Scope("messages:send?rate=lora:0/h")
+    with pytest.raises(S.RateLimited):
+        S.Buckets().take("k", S.limits_for(g, "lora"))

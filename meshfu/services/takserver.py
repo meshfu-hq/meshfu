@@ -173,6 +173,8 @@ class TakServer:
             raise TakServerError("The server does not allow this for MeshFu's user.")
         if r.status >= 400:
             raise TakServerError("The server answered %d %s." % (r.status, r.reason or ""))
+        if len(data) > MAX_PACKAGE:                     # read stopped at the limit: a cut-off file would download as a broken zip
+            raise TakServerError("That file is larger than 64 MB, more than MeshFu passes on. Get it from the TAK Server directly.")
         return data, r.getheader("Content-Type") or ""
 
     def _json(self, method, path, **kw):
@@ -246,7 +248,7 @@ class TakServer:
                     raise TakServerError("The trust store could not be opened. Check its password (TAK Server's default is atakatak).")
                 pem = b"".join(c.public_bytes(serialization.Encoding.PEM) for c in ([cert] if cert else []) + list(more or []))
             if not pem:
-                raise TakServerError("The trust store holds no certificate.")
+                raise TakServerError("No certificate found in the trust store.")
             self._write(self.ca_p, pem)
         if client_p12:
             try:

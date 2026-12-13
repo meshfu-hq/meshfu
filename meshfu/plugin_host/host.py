@@ -18,6 +18,7 @@ LEGACY_TABLES = {"games", "bulletins", "wardrive", "routes"}
 LEGACY_PREFS = {"feed", "board", "irc", "weather", "automation", "public"}   # built-ins whose settings are a core preference
 LEGACY_DIRS = {"translate", "elevation", "handhelds", "takserver", "planner", "tilecache"}
 REMIND_DAYS = 182
+TRUST_RANK = {"official": 2, "approved": 1, "unchecked": 0}
 log = logging.getLogger("meshfu.plugins")
 
 
@@ -35,8 +36,11 @@ class Entry:
         self.version = str(self.manifest["version"])
 
     def view(self):
+        from ..services.plugins import BUNDLES
         m = self.manifest
+        bundle = m.get("bundle") if self.trust == "official" and m.get("bundle") in BUNDLES else ""      # the project's label to give
         return {"id": self.id, "name": m["name"], "version": self.version, "about": m["about"], "icon": m["icon"],
+                "bundle": bundle, "bundle_name": BUNDLES.get(bundle, {}).get("name", ""),
                 "author": m["author"], "license": m["license"], "project": m["project"], "machine": m["machine"],
                 "kind": m["kind"], "trust": self.trust, "bundled": self.bundled, "reason": self.reason,
                 "requires": m["requires"], "optional": m["optional"], "lite": m["lite"], "protocols": m["protocols"]}
@@ -54,6 +58,7 @@ class Host:
         self.problems = []                   # [(folder, reason)] for files that could not be read at all
         self.loaded = {}                     # pid -> the object setup() returned
         self.services = {}                   # (pid, name) -> fn: what a plugin offers others (ctx.offer)
+        self.service_needs = {}              # (pid, name) -> [scope]: what a caller must hold itself to use it
         self.overlays = {}                   # (pid, id) -> {"meta", "tile", "shapes"}: map layers plugins offer (ctx.overlay)
         self.ctxs = {}                       # pid -> its Ctx (plugins inside MeshFu)
         self.started = set()
@@ -61,6 +66,7 @@ class Host:
         self.buckets = S.Buckets()
         self.providers = {}                  # what the app lends to ctx: store, hub, radios, location, ...
         self.dev_trust = dev_trust           # development only: unsigned plugins in the bundled folders count as official
+        self._scans = 0                      # counts scans: what is worked out from the entries is kept until the next
 
     # ---- finding plugins
     def scan(self):
@@ -92,12 +98,13 @@ class Host:
         for e in found.values():           # a plugin that needs another one that is missing cannot run
             missing = [d for d in e.manifest["depends"] if d not in found or found[d].reason]
             if missing and not e.reason:
-                e.reason = "This plugin needs %s, which is not installed here." % ", ".join(missing)
+                e.reason = "This plugin needs %s, which is not installed or cannot run here." % ", ".join(missing)
             # a radio driver runs in MeshFu's radio processes, with MeshFu's access: only plugins the project signed, or
             # an administrator approved, may provide one
             if "driver" in e.manifest["kind"] and e.trust not in ("official", "approved") and not e.reason:
-                e.reason = "Radio drivers run with MeshFu's own access, so only a plugin signed by the MeshFu project can provide one."
+                e.reason = "Radio drivers run with MeshFu's own access, so only a plugin signed or approved by the MeshFu project can provide one."
         self.entries = found
+        self._scans += 1
         rows = {r["id"] for r in self.store.plugin_rows()}
         for e in found.values():
             self._note_version(e)
@@ -150,6 +157,13 @@ class Host:
                                           grace_until=None if newer is None else (row or {}).get("grace_until"))
             if row and row.get("digest") != e.digest:
                 self.store.revoke_app_keys(e.id, self.clock(), except_digest=e.digest)   # a new copy: old keys end
+            # grants and the on state were given to a copy of this trust: a less trusted copy under the same id (an
+            # unchecked file named like an official plugin) starts off with nothing granted, until an administrator agrees
+            if row and TRUST_RANK.get(row.get("trust"), 0) > TRUST_RANK.get(e.trust, 0):
+                self.store.set_grants(e.id, [])
+                if any(r["id"] == e.id for r in self.store.plugin_rows()) or e.manifest.get("on"):
+                    self.store.plugin_set(e.id, False, "[]")
+                self.store.audit("meshfu", "plugin disabled", "%s %s is %s, the copy before was %s: its permissions were withdrawn" % (e.id, e.version, e.trust, row.get("trust")))
 
     # ---- switched on, and grants
     def enabled(self, pid):
@@ -186,7 +200,7 @@ class Host:
         if e is None:
             raise KeyError(pid)
         if not self.enabled(pid):
-            raise ValueError("Switch the plugin on first.")
+            raise ValueError("Enable the plugin first.")
         opt = {o["scope"] for o in e.manifest["optional"]}
         allowed = set(optional_allowed) & opt
         before = {r["scope"] for r in self.store.grants(pid) if r["allowed"] and not r["required"]}
@@ -201,6 +215,12 @@ class Host:
         self.store.plugin_set(pid, False, "[]")
         self.store.revoke_app_keys(pid, self.clock())
         self.store.audit(who, "plugin disabled", pid)
+        tak = self.providers.get("tak")              # what it showed to TAK devices is taken off their maps at once, not left to go stale
+        if tak is not None:
+            try:
+                tak.plugin_gone(pid)
+            except Exception:
+                pass
 
     def granted(self, pid, account=None):
         """The scopes in force for this plugin, and for one account if given (its own choices narrow the optional
@@ -223,7 +243,7 @@ class Host:
         rows = {r["scope"]: r for r in self.store.grants(pid)}
         r = rows.get(scope)
         if not r or r["required"] or not r["allowed"]:
-            raise ValueError("Only optional permissions an administrator allowed can be switched.")
+            raise ValueError("Only optional permissions an administrator allowed can be enabled or disabled.")
         self.store.set_choice(pid, account, scope, used)
 
     # ---- app keys: bound to the plugin's digest, so a new copy gets a new key
@@ -270,7 +290,7 @@ class Host:
         if not row.get("grace_until"):
             raise ValueError("This plugin has no countdown to extend.")
         if not reason:
-            raise ValueError("Say why the grace period is extended.")
+            raise ValueError("Give a reason for extending the grace period.")
         days = max(1, min(int(days), GRACE_DAYS))
         self.store.set_plugin_version(pid, grace_until=max(row["grace_until"], self.clock()) + days * DAY, extended=reason[:300])
         self.store.audit(who, "plugin grace extended", "%s by %d days: %s" % (pid, days, reason[:300]))
@@ -477,21 +497,65 @@ class Host:
         prefix = prefix.rstrip("/")
         return path == prefix or path.startswith(prefix + "/")
 
+    @staticmethod
+    def _shadows(route, core):
+        """Whether a plugin route (a plain path: it takes the path and everything below it) would catch a request meant
+        for a route of MeshFu's own, written with {parameters}: /api/radios/mt1 catches /api/radios/{radio_id}/messages."""
+        rs, cs = route.rstrip("/").split("/"), core.rstrip("/").split("/")
+        for i, r in enumerate(rs):
+            if i >= len(cs):
+                return False                         # deeper than MeshFu's route: below it, never over it
+            c = cs[i]
+            if c.startswith("{") and c.endswith(":path}"):
+                return True                          # MeshFu's route takes everything below here too
+            if not (c.startswith("{") and c.endswith("}")) and c != r:
+                return False
+        return True
+
+    def _route_clashes(self):
+        """{pid: [declared routes that would catch MeshFu's routes or another plugin's]}, worked out once per scan."""
+        key = (self._scans, self.core_paths)
+        if getattr(self, "_clash_key", None) == key:
+            return self._clash_cache
+        rank = {"official": 0, "approved": 1}
+        out = {}
+        for pid, e in self.entries.items():
+            bad = []
+            for r in e.manifest["routes"]:
+                if any(self._covers(r, c) or self._shadows(r, c) for c in self.core_paths):
+                    bad.append(r)
+                elif r.rstrip("/") == "/api/p" or (r.startswith("/api/p/") and not self._covers("/api/p/" + pid, r)):
+                    bad.append(r)                    # /api/p/<id> belongs to that plugin alone
+                else:
+                    # overlapping another plugin's routes: the more trusted one keeps them (then the first id)
+                    for o in self.entries.values():
+                        if o.id != pid and any(self._covers(r, x) or self._covers(x, r) for x in o.manifest["routes"]) \
+                                and (rank.get(o.trust, 2), o.id) < (rank.get(e.trust, 2), pid):
+                            bad.append(r)
+                            break
+            if bad:
+                out[pid] = bad
+        self._clash_key, self._clash_cache = key, out
+        return out
+
     def clashes(self, pid):
-        """The routes a plugin declares that would cover MeshFu's own (it is then held back, and never gated)."""
-        e = self.entries.get(pid)
-        if not e:
-            return []
-        return [r for r in e.manifest["routes"] if any(self._covers(r, c) for c in self.core_paths)]
+        """The routes a plugin declares that would catch MeshFu's own, templated ones included, or another plugin's (it
+        is then held back, and those routes are never gated)."""
+        return list(self._route_clashes().get(pid, []))
 
     def gates(self):
         """(prefix, plugin) pairs: these routes answer 404 while their plugin is off. Never a route of MeshFu's own."""
+        key = (self._scans, self.core_paths)
+        if getattr(self, "_gate_key", None) == key:
+            return self._gate_cache
+        clash = self._route_clashes()
         out = []
         for e in self.entries.values():
             for r in e.manifest["routes"] + ["/api/p/%s" % e.id]:
-                if not any(self._covers(r, c) for c in self.core_paths):
+                if r not in clash.get(e.id, ()) and not any(self._covers(r, c) or self._shadows(r, c) for c in self.core_paths):
                     out.append((r.rstrip("/"), e.id))
-        return sorted(out, key=lambda x: -len(x[0]))
+        self._gate_key, self._gate_cache = key, sorted(out, key=lambda x: -len(x[0]))
+        return self._gate_cache
 
     def paths(self, pid, seen=None):
         """Where a plugin's Python code and dependencies are, its dependencies' first."""
@@ -538,6 +602,16 @@ class Host:
             for kind, d in e.manifest["protocols"].items():
                 out[kind] = (e.id, d["name"], d["prefix"])
         return out
+
+
+def _inside(addr):
+    """An address on this machine or a private, link-local, shared (CGNAT) or otherwise not public network."""
+    import ipaddress
+    ip = ipaddress.ip_address(addr.split("%")[0])
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_reserved or ip.is_multicast
+            or (ip.version == 4 and ip in ipaddress.ip_network("100.64.0.0/10")))
 
 
 def _checks_who(dependant):
@@ -631,7 +705,7 @@ class Ctx:
         can open it again."""
         seal = self._host.providers.get("seal")
         if not seal:
-            raise RuntimeError("Secrets cannot be kept here.")
+            raise RuntimeError("Secrets cannot be stored here.")
         return seal(json.dumps({"p": self.id, "v": str(text)}))
 
     def unseal(self, token):
@@ -653,28 +727,97 @@ class Ctx:
             self._db.execute("PRAGMA journal_mode=WAL")
         return self._db
 
-    def fetch(self, url, method="GET", data=None, headers=None, timeout=20, max_bytes=10 * 1024 * 1024):
+    def _opener(self, https_only=False):
+        """The urllib opener ctx.fetch and ctx.download use. Every hop (the first request and each redirect) must be
+        http(s) (https alone when the plugin asks for that) and a granted host. Under a grant that does not name the host (bare internet:fetch or @all) the name is
+        resolved once, refused if any address is on this machine or a private, link-local or shared (CGNAT) network,
+        and the connection goes to the address checked, the Host header and TLS name kept, so a name cannot answer
+        differently between the check and the connection. A grant that names a host reaches it wherever it is (that is
+        how a plugin reaches a service on the local network on purpose). Where this machine reaches the internet
+        through a proxy named in the environment (HTTPS_PROXY and the like), requests go through it as every other
+        fetch of MeshFu does: the connection is then the proxy's, so the address cannot be pinned, and the name is
+        checked the same way before each hop instead."""
+        import http.client, socket, urllib.parse, urllib.request
+        ctx, broad = self, {}
+        proxied = bool(urllib.request.getproxies())
+
+        def hop(url):
+            u = urllib.parse.urlsplit(str(url))
+            if u.scheme.lower() not in ("http", "https"):          # never file:, ftp: or the like
+                raise S.PermissionDenied("internet:fetch", "Only http and https addresses are fetched.")
+            if https_only and u.scheme.lower() != "https":         # the plugin asked for this: a redirect to http is refused too
+                raise S.PermissionDenied("internet:fetch", "Only https addresses are fetched here.")
+            name = (u.hostname or "").lower()
+            broad[name] = ctx._check("internet:fetch@" + name).target in (None, "all")
+            if proxied and broad[name]:                            # through a proxy the address is not ours to pin: checked here
+                try:
+                    infos = socket.getaddrinfo(name, u.port or (443 if u.scheme.lower() == "https" else 80), type=socket.SOCK_STREAM)
+                except OSError:
+                    infos = []                                     # a name only the proxy can resolve: the proxy decides
+                if any(_inside(i[4][0]) for i in infos):
+                    raise S.PermissionDenied("internet:fetch@" + name, "%s is on this machine or a private network: only a grant that names it reaches it." % name)
+
+        def opener_for(name):
+            def create(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None):
+                infos = socket.getaddrinfo(address[0], address[1], type=socket.SOCK_STREAM)
+                if broad.get(name, True) and (not infos or any(_inside(i[4][0]) for i in infos)):
+                    raise S.PermissionDenied("internet:fetch@" + name, "%s is on this machine or a private network: only a grant that names it reaches it." % name)
+                err = None
+                for fam, typ, proto, _, sa in infos:               # the addresses checked, never a second lookup
+                    sock = socket.socket(fam, typ, proto)
+                    try:
+                        if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+                            sock.settimeout(timeout)
+                        if source_address:
+                            sock.bind(source_address)
+                        sock.connect(sa)
+                        return sock
+                    except OSError as e:
+                        err = e
+                        sock.close()
+                raise err or OSError("%s could not be reached." % name)
+            return create
+
+        class Conn(http.client.HTTPConnection):
+            def __init__(self, *a, **kw):
+                super().__init__(*a, **kw)
+                self._create_connection = opener_for(self.host.lower())
+
+        class SConn(http.client.HTTPSConnection):          # connect() wraps with server_hostname=self.host: TLS name kept
+            def __init__(self, *a, **kw):
+                super().__init__(*a, **kw)
+                self._create_connection = opener_for(self.host.lower())
+
+        class Plain(urllib.request.HTTPHandler):
+            def http_open(self, req):
+                return self.do_open(Conn, req)
+
+        class Secure(urllib.request.HTTPSHandler):
+            def https_open(self, req):
+                return self.do_open(SConn, req, context=self._context)
+
+        class Checked(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+                hop(newurl)                                        # every hop: a granted host (a release download hops to another host)
+                return super().redirect_request(req, fp, code, msg, hdrs, newurl)
+        if proxied:
+            return hop, urllib.request.build_opener(Checked)       # the environment's proxy, with every hop checked above
+        return hop, urllib.request.build_opener(urllib.request.ProxyHandler({}), Plain, Secure, Checked)
+
+    def fetch(self, url, method="GET", data=None, headers=None, timeout=20, max_bytes=10 * 1024 * 1024, https_only=False):
         """An HTTP request to a granted host (internet:fetch@host), refused while dark. Returns (status, headers, bytes).
-        Reads at most max_bytes (up to 64 MB); a longer answer is an error, never quietly cut short."""
+        Reads at most max_bytes (up to 64 MB); a longer answer is an error, never quietly cut short. Under a grant that
+        does not name the host, addresses on this machine and private networks are refused (see _opener). With
+        https_only, an address that is not https is refused at every hop (an address a person typed, say)."""
         import urllib.parse, urllib.request
-        if urllib.parse.urlsplit(str(url)).scheme.lower() not in ("http", "https"):    # never file:, ftp: or the like
-            raise S.PermissionDenied("internet:fetch", "Only http and https addresses are fetched.")
+        hop, opener = self._opener(https_only)
+        hop(url)
         host = (urllib.parse.urlsplit(url).hostname or "").lower()
-        self._check("internet:fetch@" + host)
         if self.dark():
             raise RuntimeError("MeshFu is dark: nothing is fetched from the internet.")
         req = urllib.request.Request(url, data=data, method=method, headers=dict(headers or {}, **{"User-Agent": "MeshFu plugin " + self.id}))
         limit = max(1, min(int(max_bytes), 64 * 1024 * 1024))
-        ctx = self
-
-        class Checked(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self, req, fp, code, msg, hdrs, newurl):
-                # every hop of a redirect must be a granted host too (a release download hops to another host)
-                ctx._check("internet:fetch@" + (urllib.parse.urlsplit(newurl).hostname or "").lower())
-                if urllib.parse.urlsplit(newurl).scheme not in ("http", "https"):
-                    raise RuntimeError("A redirect to %s is not followed." % newurl)
-                return super().redirect_request(req, fp, code, msg, hdrs, newurl)
-        with urllib.request.build_opener(Checked).open(req, timeout=timeout) as r:
+        with opener.open(req, timeout=timeout) as r:
             body = r.read(limit + 1)
             if len(body) > limit:
                 raise RuntimeError("The answer from %s is larger than %d bytes." % (host, limit))
@@ -682,30 +825,22 @@ class Ctx:
 
     def download(self, url, name, max_bytes=4 * 1024 ** 3, progress=None, timeout=60):
         """A large file from a granted host (internet:fetch@host), streamed into this plugin's own folder as `name` (a
-        plain file name). Refused while dark; every redirect hop must be a granted host too. progress(done, total) is
-        called as it comes. Returns the number of bytes. A partial file is removed when anything goes wrong."""
-        import re as _re, urllib.parse, urllib.request
+        plain file name). Refused while dark; every redirect hop must be a granted host too, and the same address rule
+        as ctx.fetch applies. progress(done, total) is called as it comes. Returns the number of bytes. A partial file
+        is removed when anything goes wrong."""
+        import re as _re, urllib.request
         if not _re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,120}", str(name)):
             raise ValueError("A download is saved under a plain file name.")
-        if urllib.parse.urlsplit(str(url)).scheme.lower() not in ("http", "https"):
-            raise S.PermissionDenied("internet:fetch", "Only http and https addresses are fetched.")
-        self._check("internet:fetch@" + (urllib.parse.urlsplit(url).hostname or "").lower())
+        hop, opener = self._opener()
+        hop(url)
         if self.dark():
             raise RuntimeError("MeshFu is dark: nothing is fetched from the internet.")
-        ctx = self
-
-        class Checked(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self, req, fp, code, msg, hdrs, newurl):
-                ctx._check("internet:fetch@" + (urllib.parse.urlsplit(newurl).hostname or "").lower())
-                if urllib.parse.urlsplit(newurl).scheme not in ("http", "https"):
-                    raise RuntimeError("A redirect to %s is not followed." % newurl)
-                return super().redirect_request(req, fp, code, msg, hdrs, newurl)
         path = os.path.join(self.data_dir, name)
         part = path + ".part"
         done = 0
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "MeshFu plugin " + self.id})
-            with urllib.request.build_opener(Checked).open(req, timeout=timeout) as r, open(part, "wb") as fh:
+            with opener.open(req, timeout=timeout) as r, open(part, "wb") as fh:
                 total = int(r.headers.get("Content-Length") or 0)
                 if total > max_bytes:
                     raise RuntimeError("The file is larger than %d bytes." % max_bytes)
@@ -736,7 +871,7 @@ class Ctx:
         try:
             port = int(port)
         except (TypeError, ValueError):
-            raise RuntimeError("The port is a number.")
+            raise RuntimeError("The port must be a number.")
         if not 0 < port < 65536 or not str(host or "").strip():
             raise RuntimeError("Give a host and a port from 1 to 65535.")
         try:
@@ -816,8 +951,52 @@ class Ctx:
         self._check("places:read")
         return self._host.providers["places"](str(q or ""), max(1, min(int(limit), 50)))
 
+    def fill(self, text, radio=None, node=None, message=None, given=None, units="metric", blank="?"):
+        """Fill the variables in a text, from the one list every message uses (services/variables.py; Help,
+        Variables in messages): {"text", "missing"}. radio: the radio the message goes out on; node, message: the
+        node or the stored message it is about. given: values the plugin knows itself (a rule's area, a reading); they
+        go first. A plugin gets the variables its grants cover: a node's with nodes:read, where a node is with exact
+        positions:read, where this server is with location:read, a message's with messages:read. The others count as
+        having no value: they become `blank` and are named in missing."""
+        from ..services import variables as V
+        grants = self._host.granted(self.id, self._account)
+        readable = False
+        if message is not None:
+            # only a message ctx.messages would give it: one of the radio named, on a channel or with a peer it was
+            # granted, and not while the lock keeps the history closed; any other counts as no message
+            m = self._host.store.message(message) or {}
+            target = "%s%s" % (m.get("radio_id") or "", "/direct/%s" % m["peer"] if m.get("peer") else "/channel/%s" % m.get("channel") if m.get("channel") is not None else "")
+            readable = bool(m) and (not radio or m.get("radio_id") == radio) and bool(S.find(grants, "messages:read@" + target))
+            if readable and getattr(self._host.store, "lock", None) is not None:
+                try:
+                    self._host.store.lock.need("messages")
+                except Exception:
+                    readable = False
+            if readable:
+                radio = radio or m.get("radio_id")
+            else:
+                message = None
+        at = ("@" + radio) if radio else ""
+        only = {n for n in V.NAMES if V.GROUP[n] in ("now", "event")} | {"me", "me_short", "me_id", "radio"}
+        if S.find(grants, "nodes:read" + at):
+            only |= {"node", "short", "id", "hops", "snr", "rssi", "battery", "last_heard"}
+        if readable:
+            only |= {"text", "channel", "node", "id", "hops", "snr", "rssi"}
+        pos = S.find(grants, "positions:read" + at)
+        exact = bool(pos) and S.precision_bits(pos.params.get("precision", "exact")) >= 32
+        here = bool(S.find(grants, "location:read"))
+        if exact:
+            only |= {"node_coords", "node_municipality"}
+        if here:
+            only |= {"municipality", "admin", "country", "coords", "grid", "altitude"}
+        if exact and here:
+            only |= {"distance", "bearing"}
+        got = self._host.providers["fill"](str(text or "")[:2000], radio_id=radio, node_id=node, message_id=message, given=dict(given or {}), units=units, blank=str(blank), only=only)
+        return {"text": got["text"], "missing": list(got["missing"])}
+
     def place_near(self, lat, lon):
-        """The nearest named place to a point, or None (places:read)."""
+        """The place a point is named for, or None (places:read): the municipality it is inside where this server
+        keeps boundaries ("by": "boundary", km 0), else the nearest named place ("by": "nearest")."""
         self._check("places:read")
         return self._host.providers["place_near"](float(lat), float(lon))
 
@@ -885,9 +1064,9 @@ class Ctx:
         try:
             port = int(port)
         except (TypeError, ValueError):
-            raise RuntimeError("The port is a number.")
+            raise RuntimeError("The port must be a number.")
         if not 1024 <= port <= 65535:
-            raise RuntimeError("A port from 1024 to 65535.")
+            raise RuntimeError("The port must be from 1024 to 65535.")
         self._check("network:listen")
         host = self._host.providers.get("listen_host", lambda: "127.0.0.1")()
         fam = socket.AF_INET6 if ":" in host else socket.AF_INET
@@ -941,13 +1120,20 @@ class Ctx:
             raise
 
     # ---- services between plugins
-    def offer(self, name, fn):
+    def offer(self, name, fn, needs=None):
         """Offer a service to other plugins as "<this plugin>.<name>". A plugin may use it only if it lists this plugin
-        in its manifest's depends, and only while this plugin is on. fn takes and returns what JSON can carry."""
+        in its manifest's depends, and only while this plugin is on. fn takes and returns what JSON can carry.
+        needs: permissions (a scope, or a list of them) the CALLING plugin must hold itself, checked by MeshFu at every
+        call: a service that gives out what a permission guards (node positions, messages) names it here, so that no
+        plugin gets through another what it was not granted. The offering plugin cannot see who calls."""
         import re as _re
         if not _re.fullmatch(r"[a-z][a-z0-9_]{0,31}", str(name)):
             raise ValueError("A service name is lower-case letters, digits and underscores.")
+        needs = [needs] if isinstance(needs, str) else list(needs or [])
+        for n in needs:
+            S.Scope(n)                               # a scope MeshFu knows, or an error at once
         self._host.services[(self.id, name)] = fn
+        self._host.service_needs[(self.id, name)] = needs
 
     def has(self, plugin):
         """Whether a plugin this one depends on or uses is installed and switched on."""
@@ -961,10 +1147,19 @@ class Ctx:
         if not e or (pid not in e.manifest["depends"] and pid not in e.manifest.get("uses", [])):
             raise S.PermissionDenied("service " + service, "%s does not list %s among the plugins it depends on or uses." % (self.id, pid))
         if not self._host.enabled(pid):
-            raise RuntimeError("%s is switched off." % pid)
+            raise RuntimeError("%s is disabled." % pid)
         fn = self._host.services.get((pid, name))
         if fn is None:
             raise RuntimeError("%s offers no service %s." % (pid, name))
+        mine = self._host.granted(self.id)
+        for n in self._host.service_needs.get((pid, name), []):
+            g, want = S.find(mine, n), S.Scope(n)
+            fine = g is not None
+            if fine and "precision" in want.params:  # as exact as the service gives out, on every radio: a narrower grant
+                least = S.precision_bits(want.params["precision"])      # that blurs one radio more counts against it too
+                fine = all(S.precision_bits(h.params.get("precision", "exact")) >= least for h in mine if h.key == want.key)
+            if not fine:                             # not held, or held less exactly than the service gives out
+                raise S.PermissionDenied(n, "%s needs %s itself to use %s." % (self.id, n, service))
         return fn(**args)
 
     def need(self, role):
@@ -994,12 +1189,14 @@ class Ctx:
         live = self._host.providers.get("radio_state", lambda rid: {})
         return [dict({k: r.get(k) for k in ("id", "protocol", "label", "color", "enabled")}, **live(r["id"])) for r in self._host.store.radios()]
 
-    def nodes(self, radio=None):
+    def nodes(self, radio=None, heard_since=None):
+        """The nodes (of one radio, or all granted). heard_since: only those heard at or after that time (seconds), for a
+        plugin that reads a busy radio often."""
         g = self._check("nodes:read" + ("@" + radio if radio else ""))
         pg = S.find(self._host.granted(self.id, self._account), "positions:read" + ("@" + radio if radio else ""))
         bits = S.precision_bits(pg.params.get("precision", "exact")) if pg else 0
         out = []
-        for n in self._host.store.nodes(radio):
+        for n in self._host.store.nodes(radio, since=heard_since):
             n = dict(n)
             n["lat"], n["lon"] = S.blur(n.get("lat"), n.get("lon"), bits)
             if bits == 0:
@@ -1015,6 +1212,64 @@ class Ctx:
         self._check("incidents:read")
         fn = self._host.providers.get("incidents")
         return [dict(r) for r in fn(state if state in ("open", "resolved") else None)] if fn else []
+
+    # ---- the TAK devices connected to this server (SifuTAK; services/tak.py and tak_things.py)
+    def tak_devices(self):
+        """The TAK devices connected now: uid, callsign, team, role, app, battery, lat, lon, alt, course, speed, since, last."""
+        self._check("tak:read")
+        return self._host.providers["tak"].devices()
+
+    def tak_put(self, id, **spec):
+        """Show a thing on every TAK device's map, or show it anew: name, lat, lon and optionally alt, type (a CoT type),
+        how, course, speed, battery, team, role, remarks, color, icon, stale (seconds), contact (devices may write to it),
+        geometry (a GeoJSON line or area), detail (extra XML). It lasts until its stale time: put it again to keep it."""
+        self._check("tak:write")
+        return self._host.providers["tak"].thing_put(self.id, id, spec)
+
+    def tak_drop(self, id):
+        """Take a thing this plugin showed off the devices' maps."""
+        self._check("tak:write")
+        return self._host.providers["tak"].thing_drop(self.id, id)
+
+    def tak_say(self, text, sender=None, to=None):
+        """A chat line to the TAK devices: from a contact this plugin made (sender: its id) or from this server; for
+        everyone, or for one device (to: its uid or name). Returns the number of devices it went to."""
+        self._check("tak:write")
+        return self._host.providers["tak"].plugin_say(self.id, str(text or ""), sender, to)
+
+    def tak_file(self, path, name=None, public=True):
+        """Keep a file from this plugin's own folder for the TAK devices (they find it in their app's list of the server's
+        data packages when public). Returns {hash, name, size}. The file is copied: the plugin's own stays."""
+        self._check("tak:write")
+        import shutil as _sh, tempfile as _tf
+        root = os.path.realpath(self.data_dir)
+        real = os.path.realpath(str(path))
+        if not (real == root or real.startswith(root + os.sep)) or not os.path.isfile(real):
+            raise ValueError("A plugin hands over files from its own folder.")
+        files = self._host.providers["tak"].files
+        os.makedirs(os.path.join(files.dir, ".incoming"), mode=0o700, exist_ok=True)
+        fd, tmp = _tf.mkstemp(prefix="up-plugin-", dir=os.path.join(files.dir, ".incoming"))
+        os.close(fd)
+        try:
+            _sh.copyfile(real, tmp)
+            row = files.take(tmp, name or os.path.basename(real), creator=self.id, keywords=["missionpackage"])
+            files.set_tool(row["hash"], "public" if public else "private")
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        self._host.providers["publish"](None, "tak", {"files": True})
+        return {"hash": row["hash"], "name": row["name"], "size": row["size"]}
+
+    def tak_file_drop(self, hash):
+        """Remove a file this plugin kept for the TAK devices."""
+        self._check("tak:write")
+        files = self._host.providers["tak"].files
+        got = files.get(hash)
+        if not got or got[1].get("creator") != self.id:
+            return False
+        files.remove(hash)
+        self._host.providers["publish"](None, "tak", {"files": True})
+        return True
 
     def channels(self, radio):
         """A radio's channels as last read, without their keys: [{index, name, private, ...}]."""
@@ -1134,18 +1389,51 @@ class Ctx:
         if pub:
             pub(None, "alert", dict(data, kind=kind, text=text, plugin=self.id))
 
+    # live events a plugin may listen to, each with the scope that the matching ctx call checks
+    EVENTS = {"node": "nodes:read", "message": "messages:read", "packet": "packets:read", "position": "positions:read", "tool": "radios:control",
+              "alert": "alerts:raise", "incident": "incidents:read", "incidents": "incidents:read", "location": "location:read"}
+
     def on(self, event, fn):
-        """Live events, delivered only where the grants allow."""
-        scope = {"node": "nodes:read", "message": "messages:read", "packet": "packets:read", "position": "positions:read", "tool": "radios:control", "alert": "alerts:raise",
-                 "incident": "incidents:read", "incidents": "incidents:read"}.get(event)
+        """Live events, delivered only where the grants allow, as the matching ctx call would give them: node events
+        without private notes, pins or keys, positions blurred to positions:read, this server's location to
+        location:read, messages only of the channels and peers granted."""
+        if event == "tak":                           # what the TAK devices report, say to everyone and put on the map; and what
+            self._check("tak:read")                  # is addressed to a contact this plugin made (to this plugin alone)
+            def told(data, fn=fn):
+                if not S.find(self._host.granted(self.id), "tak:read"):
+                    return
+                loop = self._host.providers.get("loop")
+                if loop is not None and loop.is_running():
+                    loop.call_soon_threadsafe(fn, None, data)
+                else:
+                    fn(None, data)
+            self._host.providers["tak"].tap(self.id, told)
+            return
+        scope = self.EVENTS.get(event)
+        if scope is None:
+            raise ValueError("Unknown event %r: a plugin listens to %s." % (event, ", ".join(sorted(list(self.EVENTS) + ["tak"]))))
 
         def listener(radio_id, kind, data):
             if kind != event:
                 return
-            if scope and not S.find(self._host.granted(self.id), scope + ("@" + radio_id if radio_id else "")):
-                return
-            if event != "position":
-                data = self._blur_event(radio_id, data)            # positions inside node and packet events follow positions:read
+            target = radio_id or ""
+            if event == "message" and radio_id and isinstance(data, dict):     # the channel or peer, as ctx.messages checks
+                target = radio_id + ("/direct/%s" % data["peer"] if data.get("peer") else "/channel/%s" % data.get("channel") if data.get("channel") is not None else "")
+            if event == "location":
+                g = S.find(self._host.granted(self.id), scope)
+                if not g:
+                    return
+                fix = data.get("fix") if isinstance(data, dict) else None
+                if isinstance(fix, dict):            # only the fix, blurred as ctx.location() gives it: no sources, addresses or settings
+                    fix = dict(fix)
+                    fix["lat"], fix["lon"] = S.blur(fix.get("lat"), fix.get("lon"), S.precision_bits(g.params.get("precision", "exact")))
+                data = {"fix": fix or None}
+            else:
+                mine = self._host.granted(self.id)
+                if not S.find(mine, scope + ("@" + target if target else "")) and not (event == "alert" and S.find(mine, "alerts:read")):
+                    return                           # alerts: heard with the permission to read them, or (as before) to raise them
+                if event != "position":
+                    data = self._blur_event(radio_id, data)            # positions inside node and packet events follow positions:read
             loop = self._host.providers.get("loop")
             if loop is not None and loop.is_running():
                 loop.call_soon_threadsafe(fn, radio_id, data)     # listeners run on MeshFu's own loop, never a driver's thread
@@ -1155,7 +1443,8 @@ class Ctx:
         self._host.providers["listen"](listener)
 
     def _blur_event(self, radio_id, data):
-        """A copy of an event with every position in it blurred to the plugin's positions:read grant, or taken out."""
+        """A copy of an event with every position in it blurred to the plugin's positions:read grant, or taken out; a
+        node's private notes, pin and key never go along (as ctx.nodes())."""
         if not isinstance(data, dict):
             return data
         pg = S.find(self._host.granted(self.id), "positions:read" + ("@" + radio_id if radio_id else ""))
@@ -1163,18 +1452,31 @@ class Ctx:
 
         def fix(d):
             d = dict(d)
+            for k in ("public_key", "pin_lat", "pin_lon", "notes"):
+                d.pop(k, None)
             if "lat" in d or "lon" in d:
                 if bits is None:
-                    for k in ("lat", "lon", "alt", "pin_lat", "pin_lon"):
+                    for k in ("lat", "lon", "alt"):
                         d.pop(k, None)
                 else:
                     d["lat"], d["lon"] = S.blur(d.get("lat"), d.get("lon"), bits)
                     if bits == 0:
                         d.pop("alt", None)
             return d
+        def deep(v, depth=0):                        # what a driver read from a packet (its info): any place in it, at any depth
+            if depth > 6:
+                return None
+            if isinstance(v, dict):
+                v = fix(v)
+                return {k: deep(x, depth + 1) for k, x in v.items()}
+            if isinstance(v, list):
+                return [deep(x, depth + 1) for x in v[:500]]
+            return v
         out = fix(data)
         if isinstance(out.get("facts"), list):
             out["facts"] = [fix(f) for f in out["facts"] if isinstance(f, dict) and not (f.get("fact") == "position" and bits is None)]
+        if isinstance(out.get("info"), dict):        # a packet's own reading, such as the place in a TAK packet (info.tak.position)
+            out["info"] = deep(out["info"])
         return out
 
     def audit(self, text, who=None):

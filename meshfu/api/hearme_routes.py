@@ -13,7 +13,7 @@ def attach(app, store, hearme, viewer, operator, RadioError):
     def hearme_friends(radio: str, who=viewer):
         """The radios of contacts on this network, with how far each was last known to be: [{person, name, node_id, km, ...}]."""
         if not store.radio(radio):
-            raise HTTPException(404, "No such radio.")
+            raise HTTPException(404, "Radio not found.")
         return hearme.friends(radio)
 
     @app.post("/api/hearme")
@@ -38,7 +38,7 @@ def attach(app, store, hearme, viewer, operator, RadioError):
         """One test: each friend heard, waiting, not heard or not sent; how many heard it, the furthest."""
         out = hearme.result(test_id)
         if out is None:
-            raise HTTPException(404, "No such test.")
+            raise HTTPException(404, "Test not found.")
         return out
 
     @app.get("/api/mymesh")

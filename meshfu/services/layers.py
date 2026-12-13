@@ -9,9 +9,9 @@ The page never fetches a map from anywhere but this server. For each layer the s
 
 A layer that changes (weather, for example) has a refresh time: its copies are fetched again when older than that.
 """
-import asyncio, io, json, math, os, re, sqlite3, time, urllib.parse, urllib.request, uuid, xml.etree.ElementTree as ET, zipfile
+import asyncio, errno, io, json, math, os, re, shutil, sqlite3, time, urllib.parse, urllib.request, uuid, xml.etree.ElementTree as ET, zipfile
 
-from . import mapfiles
+from . import mapfiles, netcheck
 from .mapfiles import MapFileError
 
 AGENT = "MeshFu (map layers)"
@@ -26,6 +26,7 @@ TILED = ("xyz", "wms", "mbtiles", "pmtiles", "geotiff", "gpkg-tiles")         # 
 VECTOR_TILE = "application/x-protobuf"
 PICTURE = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "avif": "image/avif", "pbf": VECTOR_TILE}
 MAX_AHEAD = 30000                       # tiles in one download-ahead job
+KEEP_FREE = 1024 ** 3                   # fetched tiles are not kept when less than this is free on the data disk
 # Sources people commonly use. "ahead" says whether the source's terms allow downloading an area ahead of time;
 # where they do not, MeshFu only keeps what was actually looked at.
 _USGS3DEP = ("https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox={bbox}&bboxSR=3857&imageSR=3857&size=256,256&format=jpgpng"
@@ -45,13 +46,13 @@ CATALOG = [
      "url": _USGS3DEP % "Hillshade%20Multidirectional", "attribution": "USGS 3D Elevation Program (lidar where available, 10 m elsewhere)"},
     {"key": "lidar-overlay", "name": "Lidar terrain: hillshade over the base map (United States)", "type": "wms", "role": "overlay", "maxzoom": 17, "ahead": True, "opacity": 0.5,
      "url": _USGS3DEP % "Hillshade%20Multidirectional", "attribution": "USGS 3D Elevation Program"},
-    {"key": "borders-world", "name": "Borders: countries, states and provinces (worldwide)", "type": "geojson", "role": "overlay", "ahead": True, "color": "#7c3aed",
+    {"key": "borders-world", "name": "Borders: countries and administrative divisions (worldwide)", "type": "geojson", "role": "overlay", "ahead": True, "color": "#7c3aed",
      "urls": [["https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_admin_0_boundary_lines_land.geojson", "#111827"],
               ["https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_admin_1_states_provinces_lines.geojson", "#7c3aed"]],
      "attribution": "Borders: Natural Earth (public domain)"},
     {"key": "borders-us", "name": "Borders: states and counties (United States)", "type": "wms", "role": "overlay", "maxzoom": 16, "ahead": True, "opacity": 0.9,
      "url": _TIGER % "80,82", "attribution": "US Census Bureau TIGER"},
-    {"key": "borders-us-towns", "name": "Borders: towns and municipalities (United States)", "type": "wms", "role": "overlay", "maxzoom": 16, "ahead": True, "opacity": 0.9,
+    {"key": "borders-us-towns", "name": "Borders: municipalities (United States)", "type": "wms", "role": "overlay", "maxzoom": 16, "ahead": True, "opacity": 0.9,
      "url": _TIGER % "22,28", "attribution": "US Census Bureau TIGER (county subdivisions and incorporated places)"},
     {"key": "nasa-bluemarble", "name": "NASA Blue Marble (world, low zoom)", "type": "xyz", "role": "base", "maxzoom": 8, "ahead": True,
      "url": "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_ShadedRelief_Bathymetry/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpeg",
@@ -181,6 +182,17 @@ class Layers:
         self.files = os.path.join(cfg.data_dir, "layers")
         self.cache = os.path.join(cfg.data_dir, "tilecache")
         self.jobs = {}
+        self._server_local = ("", False)
+
+    def server_local(self):
+        """Whether the server's configured map is on this machine or a private network. Only then is it fetched while
+        dark or downloaded ahead: a public tile server set there is an online source like any other. Worked out once per
+        address (it may need a name lookup)."""
+        url = self.cfg.tiles or ""
+        if self._server_local[0] != url:
+            host = urllib.parse.urlsplit(url.replace("{s}", "a").replace("{z}", "0").replace("{x}", "0").replace("{y}", "0")).hostname or ""
+            self._server_local = (url, bool(host) and netcheck.is_local(host))
+        return self._server_local[1]
 
     # ---- the list
     def _rows(self):
@@ -194,7 +206,7 @@ class Layers:
         out = []
         if self.cfg.tiles:
             out.append({"id": "server", "name": "Server map", "type": "xyz", "role": "base", "attribution": self.cfg.tiles_attribution or "", "minzoom": 0, "maxzoom": 19,
-                        "opacity": 1, "refresh_s": 0, "enabled": True, "fixed": True, "online": False, "ahead": True})
+                        "opacity": 1, "refresh_s": 0, "enabled": True, "fixed": True, "online": False, "ahead": self.server_local()})
         for r in self._rows():
             row = {k: r.get(k) for k in ("id", "name", "type", "role", "attribution", "minzoom", "maxzoom", "opacity", "refresh_s", "enabled", "ahead", "key", "bounds", "color")}
             row["online"] = r["type"] in ("xyz", "wms") or bool(r.get("url"))
@@ -244,7 +256,8 @@ class Layers:
 
     def get(self, lid):
         if lid == "server" and self.cfg.tiles:
-            return {"id": "server", "type": "xyz", "url": self.cfg.tiles, "refresh_s": 0, "maxzoom": 22, "local": True}
+            local = self.server_local()
+            return {"id": "server", "type": "xyz", "url": self.cfg.tiles, "refresh_s": 0, "maxzoom": 22, "local": local, "ahead": local}
         r = next((r for r in self._rows() if r["id"] == lid), None)
         if not r:
             raise LayerError("Layer not found.")
@@ -269,7 +282,7 @@ class Layers:
                             if f.get("geometry"):
                                 feats.append({"type": "Feature", "properties": {"color": color}, "geometry": f["geometry"]})
                     except Exception as e:
-                        raise LayerError("The layer could not be downloaded: %s" % (str(e)[:120] or e.__class__.__name__))
+                        raise LayerError("The layer could not be fetched: %s" % (str(e)[:120] or e.__class__.__name__))
                 lid = uuid.uuid4().hex[:10]
                 os.makedirs(self.files, exist_ok=True)
                 with open(os.path.join(self.files, lid + ".geojson"), "w", encoding="utf-8") as fh:
@@ -425,7 +438,7 @@ class Layers:
         if what == "tile":
             n, z, x, y = args
             if not (0 <= n < len(keep["remote"]) and "tiles" in keep["remote"][n] and 0 <= z <= 24 and 0 <= x < 2 ** z and 0 <= y < 2 ** z):
-                raise LayerError("No such tile.")
+                raise LayerError("Tile not found.")
             url = keep["remote"][n]["tiles"].replace("{z}", str(z)).replace("{x}", str(x)).replace("{y}", str(y)).replace("{ratio}", "").replace("{r}", "")
             data, ctype = await self._kept(os.path.join(self.cache, lid, "s%d" % n, str(z), str(x), str(y)), url, STATIC_KEEP, self.is_dark(), any_kind=True)
             data = mapfiles.unzipped(data)
@@ -433,13 +446,13 @@ class Layers:
         if what == "glyphs":
             stack, rng = args
             if not keep.get("glyphs") or not re.fullmatch(r"\d{1,6}-\d{1,6}", rng) or len(stack) > 300 or "/" in stack or ".." in stack:
-                raise LayerError("No such font.")
+                raise LayerError("Font not found.")
             url = keep["glyphs"].replace("{fontstack}", urllib.parse.quote(stack)).replace("{range}", rng)
             safe = re.sub(r"[^A-Za-z0-9 ,_-]", "_", stack)
             return (await self._kept(os.path.join(self.cache, lid, "_glyphs", safe, rng), url, STATIC_KEEP, self.is_dark(), any_kind=True))[0], VECTOR_TILE
         suffix = args[0]
         if not keep.get("sprite") or suffix not in (".json", ".png", "@2x.json", "@2x.png"):
-            raise LayerError("No such picture.")
+            raise LayerError("Picture not found.")
         parts = urllib.parse.urlsplit(keep["sprite"])
         url = urllib.parse.urlunsplit(parts._replace(path=parts.path + suffix))
         data = (await self._kept(os.path.join(self.cache, lid, "_sprite", suffix.replace("@", "at")), url, STATIC_KEEP, self.is_dark(), any_kind=True))[0]
@@ -458,20 +471,38 @@ class Layers:
         except (TypeError, ValueError):
             row["opacity"] = 1
 
-    def add_file(self, name, data, body):
+    def add_file(self, name, data, body, src=None):
+        """Add a file layer from data (bytes), or from src: the path of an upload already written to a file in the layers
+        folder (so a large file never has to be held in memory). src is moved into place, or removed on any failure."""
+        try:
+            return self._add_file(name, data, body, src)
+        finally:
+            if src and os.path.isfile(src):
+                os.remove(src)
+
+    def _add_file(self, name, data, body, src):
         ext = os.path.splitext(name or "")[1].lower()
         kind = next((k for k, exts in FILE_TYPES.items() if ext in exts), None)
         if not kind:
             raise LayerError("That file type is not supported. Use MBTiles, PMTiles, GeoTIFF, GeoPackage, GeoJSON, KML, KMZ, GPX, a zipped shapefile, FlatGeobuf, GML, DXF, TopoJSON or a map style (JSON).")
-        if len(data) > MAX_FILE[kind]:
+        if (os.path.getsize(src) if src else len(data)) > MAX_FILE[kind]:
             raise LayerError("That file is too large.")
+        if src and kind in ("geojson", "kml", "gpx"):          # small kinds (32 MB at most) are read whole
+            with open(src, "rb") as fh:
+                data = fh.read()
+
+        def put(path):
+            if src:
+                os.replace(src, path)
+            else:
+                with open(path, "wb") as fh:
+                    fh.write(data)
         lid = uuid.uuid4().hex[:10]
         os.makedirs(self.files, exist_ok=True)
         row = {"id": lid, "name": str(body.get("name") or os.path.splitext(os.path.basename(name))[0])[:60], "type": kind, "enabled": True, "attribution": str(body.get("attribution") or "")[:200]}
         if kind == "mbtiles":
             path = os.path.join(self.files, lid + ".mbtiles")
-            with open(path, "wb") as fh:
-                fh.write(data)
+            put(path)
             try:
                 db = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
                 meta = dict(db.execute("SELECT name, value FROM metadata").fetchall())
@@ -480,17 +511,23 @@ class Layers:
             except sqlite3.Error:
                 os.remove(path)
                 raise LayerError("That is not a readable MBTiles file.")
-            if (meta.get("format") or "png").lower() == "pbf":
-                row["vector_layers"] = mapfiles.mbtiles_vector_layers(meta)
-                if not row["vector_layers"]:
-                    os.remove(path)
-                    raise LayerError("That MBTiles file holds vector tiles but does not list their layers, so MeshFu cannot draw it.")
+            try:                                        # any failure below leaves no file behind
+                if (meta.get("format") or "png").lower() == "pbf":
+                    row["vector_layers"] = mapfiles.mbtiles_vector_layers(meta)
+                    if not row["vector_layers"]:
+                        raise LayerError("That MBTiles file holds vector tiles but does not list their layers, so MeshFu cannot draw it.")
+                try:
+                    zooms = int(float(meta.get("minzoom") or 0)), int(float(meta.get("maxzoom") or 19))
+                except (TypeError, ValueError):
+                    raise LayerError("That is not a readable MBTiles file.")
+            except BaseException:
+                os.remove(path)
+                raise
             row.update(file=lid + ".mbtiles", role="overlay" if body.get("role") == "overlay" or meta.get("type") == "overlay" else "base", format=(meta.get("format") or "png").lower(),
-                       minzoom=int(float(meta.get("minzoom") or 0)), maxzoom=int(float(meta.get("maxzoom") or 19)), attribution=row["attribution"] or str(meta.get("attribution") or "")[:200])
+                       minzoom=zooms[0], maxzoom=zooms[1], attribution=row["attribution"] or str(meta.get("attribution") or "")[:200])
         elif kind in ("pmtiles", "geotiff", "gpkg", "vector"):
             path = os.path.join(self.files, lid + ext)
-            with open(path, "wb") as fh:
-                fh.write(data)
+            put(path)
             try:
                 holds = mapfiles.gpkg_holds(path) if kind == "gpkg" else None
                 if kind == "pmtiles":
@@ -508,10 +545,12 @@ class Layers:
                     row.update(type="geojson", file=lid + ".geojson", role="overlay", color=str(body.get("color") or "#d0245a")[:9])
                 else:
                     raise MapFileError("That GeoPackage holds neither shapes nor map tiles.")
-            except (MapFileError, LayerError) as e:
+            except BaseException as e:                  # any failure (the Map files plugin missing too): no file left behind
                 if os.path.isfile(path):
                     os.remove(path)
-                raise LayerError(str(e))
+                if isinstance(e, (MapFileError, LayerError)):
+                    raise LayerError(str(e))
+                raise
         else:
             if kind == "geojson":
                 try:
@@ -590,7 +629,7 @@ class Layers:
         """One tile: (bytes, content type). Raises LayerError when there is none."""
         r = self.get(lid)
         if not (0 <= z <= 24 and 0 <= x < 2 ** z and 0 <= y < 2 ** z):
-            raise LayerError("No such tile.")
+            raise LayerError("Tile not found.")
         if r["type"] == "mbtiles":
             def read():
                 db = sqlite3.connect("file:%s?mode=ro" % os.path.join(self.files, r["file"]), uri=True)
@@ -601,7 +640,7 @@ class Layers:
                 return row[0] if row else None
             data = await asyncio.to_thread(read)
             if data is None:
-                raise LayerError("No such tile.")
+                raise LayerError("Tile not found.")
             return mapfiles.unzipped(bytes(data)), PICTURE.get(r.get("format"), "image/png")
         if r["type"] == "pmtiles":
             path, kind = self._cache_path(lid, z, x, y), PICTURE.get(r.get("format"), "image/png")
@@ -615,7 +654,7 @@ class Layers:
             except Exception as e:
                 raise LayerError("The archive could not be read: %s" % (str(e)[:120] or e.__class__.__name__))
             if not data:
-                raise LayerError("No such tile.")
+                raise LayerError("Tile not found.")
             if r.get("url"):
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path + ".new", "wb") as fh:
@@ -634,7 +673,7 @@ class Layers:
             except Exception as e:
                 raise LayerError("The picture could not be read: %s" % (str(e)[:120] or e.__class__.__name__))
             if not data:
-                raise LayerError("No such tile.")
+                raise LayerError("Tile not found.")
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path + ".new", "wb") as fh:
                 fh.write(data)
@@ -669,9 +708,20 @@ class Layers:
         if not data or not (any_kind or ctype.startswith("image/")):
             raise LayerError("The map source did not return a picture.")
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path + ".new", "wb") as fh:
-            fh.write(data)
-        os.replace(path + ".new", path)
+        if shutil.disk_usage(os.path.dirname(path)).free - len(data) < KEEP_FREE:     # never fill the disk the database lives on
+            if fetch_only:
+                raise OSError(errno.ENOSPC, "Less than 1 GB is free on this server, so no more tiles are kept.")
+            return data, _kind(path, data)
+        try:
+            with open(path + ".new", "wb") as fh:
+                fh.write(data)
+            os.replace(path + ".new", path)
+        except OSError:
+            try:
+                os.remove(path + ".new")
+            except OSError:
+                pass
+            raise
         return data, _kind(path, data)
 
     def shapes(self, lid):
@@ -700,9 +750,9 @@ class Layers:
     def ahead(self, lid, bounds, zmin, zmax):
         r = self.get(lid)
         if r["type"] not in ("xyz", "wms"):
-            raise LayerError("Only online layers are downloaded ahead; a file layer is already on this server.")
+            raise LayerError("Only online layers can be fetched ahead; a file layer is already on this server.")
         if not r.get("ahead") and not r.get("local"):
-            raise LayerError("This source does not allow downloading areas ahead of time. Tiles you view are still kept for offline use.")
+            raise LayerError("This source does not allow fetching areas ahead of time. Tiles you view are still kept for offline use.")
         if self.is_dark():
             raise LayerError("MeshFu is dark: nothing is fetched from outside.")
         try:
@@ -726,6 +776,9 @@ class Layers:
                         await asyncio.sleep(0.15)                 # gentle on the source: a handful of tiles a second
                 except LayerError:
                     job["failed"] += 1
+                except OSError:                               # the disk is full: going on would only fetch and throw away
+                    job["state"] = "stopped"
+                    return
                 job["done"] += 1
             job["state"] = "done"
         job["task"] = asyncio.get_running_loop().create_task(run())

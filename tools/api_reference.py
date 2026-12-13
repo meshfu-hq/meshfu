@@ -4,14 +4,14 @@
     .venv/bin/python tools/api_reference.py > docs/API-REFERENCE.md
 
 For every route: method, path, the role it needs (read from its permission check), the plugin it belongs to (its
-routes answer 404 while the plugin is off), and the first line of its description. tests/test_api_reference.py
+routes answer 404 while the plugin is disabled), and the first line of its description. tests/test_api_reference.py
 fails when the file is out of date.
 """
 import inspect, os, re, sys, tempfile
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
-ROLES = ("viewer", "operator", "admin")
+ROLES = ("viewer", "operator", "admin", "simple")
 
 
 def role_of(endpoint):
@@ -25,6 +25,13 @@ def role_of(endpoint):
             except ValueError:
                 pass
     return "none"
+
+
+def ws_role(endpoint):
+    """The role a websocket asks for: its handler checks rank("...") itself (a websocket takes no `who=`); a sign-in
+    alone means viewer."""
+    m = re.search(r'rank\("(viewer|operator|admin)"\)', inspect.getsource(endpoint))
+    return m.group(1) if m else "viewer"
 
 
 def parts():
@@ -56,18 +63,21 @@ def main(out=sys.stdout):
             plugin = next((pid for prefix, pid in gates if r.path == prefix or r.path.startswith(prefix + "/") or r.path.startswith(prefix + "?")), "")
             for m in methods:
                 rows.append((r.path.split("/")[2], r.path, m, role_of(r.endpoint), plugin, describe(r.endpoint)))
-        elif isinstance(r, APIWebSocketRoute) and r.path.startswith("/loom/"):
-            rows.append(("ws", r.path, "WS", "admin", "", "Live events of a Reticulum radio's node (MeshFu Loom), for its node page at /loom/<radio id>/."))
         elif isinstance(r, APIWebSocketRoute):
-            rows.append(("ws", r.path, "WS", "viewer", "", "Live events; the same sign-in as every route (see API.md)."))
+            # its own description where the handler has one (the call audio does); these two are written here
+            text = describe(r.endpoint) if inspect.getdoc(r.endpoint) else (
+                "Live events of a Reticulum radio's node (MeshFu Loom), for its node page at /loom/<radio id>/." if r.path.startswith("/loom/")
+                else "Live events; the same sign-in as every route (see API.md).")
+            rows.append(("ws", r.path, "WS", ws_role(r.endpoint), "", text))
     order = {"GET": 0, "POST": 1, "PUT": 2, "PATCH": 3, "DELETE": 4, "WS": 5}
     rows.sort(key=lambda x: (x[0], x[1], order.get(x[2], 9)))
     w = out.write
     w("# MeshFu API reference\n\n")
     w("Generated from the code by `tools/api_reference.py`; do not edit by hand. How to use the API (signing in,\n")
     w("tokens, roles, live events, examples) is in [API.md](API.md).\n\n")
-    w("**Role** is the least an account needs: `viewer` < `operator` < `admin`; `none` means no sign-in. **Plugin**: the\n")
-    w("route answers 404 while that plugin is switched off. A description in italics is the handler's name: that route\n")
+    w("**Role** is the least an account needs: `viewer` < `operator` < `admin`; `simple`: only accounts of the simple view's\n")
+    w("and the kids' screen's levels (adult, kid); `none` means no sign-in. **Plugin**: the route answers 404 while that\n")
+    w("plugin is disabled. A description in italics is the handler's name: that route\n")
     w("has no written description yet. %d routes.\n" % len(rows))
     group = None
     for g, path, m, role, plugin, text in rows:

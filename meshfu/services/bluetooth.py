@@ -410,6 +410,11 @@ class Pairing:
         """The number given up front for the pairing asked for here, if any."""
         return self._number if self._asked else None
 
+    def pairing_here(self, device):
+        """True while a pairing asked for on the page is under way for this device (a BlueZ object path)."""
+        st = self.state or {}
+        return self._asked and self.busy and bool(st.get("address")) and device.rsplit("dev_", 1)[-1].replace("_", ":").upper() == st["address"].upper()
+
     async def _settle(self, device):
         """After answering for a pairing the radio started: did it go through?"""
         from dbus_fast import Variant
@@ -546,13 +551,19 @@ def _make_agent(pairing):
         async def DisplayPinCode(self, device: "o", pincode: "s"):
             await pairing.ask(device, "show", pincode)
 
+        # This agent stays registered (and is the default) so that radios can ask for their PIN. A pairing without a
+        # PIN, or a service connection from an untrusted device, is allowed only for the radio being paired from the
+        # page right now: anything else nearby is refused, not paired silently. Paired radios are trusted, and BlueZ
+        # does not ask about services of trusted devices.
         @method()
         def RequestAuthorization(self, device: "o"):
-            pass                                 # only mesh radios are ever connected from here
+            if not pairing.pairing_here(device):
+                raise DBusError("org.bluez.Error.Rejected", "Pairing is accepted only for the radio being paired in MeshFu.")
 
         @method()
         def AuthorizeService(self, device: "o", uuid: "s"):
-            pass
+            if not pairing.pairing_here(device):
+                raise DBusError("org.bluez.Error.Rejected", "Only radios paired in MeshFu may connect.")
 
         @method()
         def Cancel(self):

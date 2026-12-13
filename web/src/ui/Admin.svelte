@@ -63,7 +63,25 @@
     const out = await attempt(() => api('/api/places/fetch', 'POST', { which }))
     if (out) { placeNames = out; clearTimeout(placeTimer); placeTimer = setTimeout(readPlaces, 2500) }
   }
-  onMount(() => { readPlaces(); return () => clearTimeout(placeTimer) })
+  // municipal boundaries, one administrative division at a time: with them a position's municipality is named by its
+  // line, not by the nearest town's centre (which is the wrong town near a border)
+  let divisions = $state<any[]>([]), division = $state('')
+  async function readDivisions() {
+    divisions = (await api('/api/places/divisions').catch(() => null)) || divisions
+    if (!division && app.location?.fix) {          // the division the server is in, as far as the place names tell
+      const at = await api(`/api/places/at?lat=${app.location.fix.lat}&lon=${app.location.fix.lon}`).catch(() => null)
+      if (at?.admin && divisions.some((d) => d.code === at.admin)) division = at.admin
+    }
+  }
+  async function fetchBounds() {
+    if (!division) return
+    const out = await attempt(() => api('/api/places/fetch', 'POST', { which: 'bounds:' + division }))
+    if (out) { placeNames = out; clearTimeout(placeTimer); placeTimer = setTimeout(async () => { await readPlaces(); readDivisions() }, 2500) }
+  }
+  $effect(() => { if (placeNames?.job?.step === 'done') readDivisions() })
+  const boundsHere = $derived(divisions.filter((d) => d.here))
+  const jobIsBounds = $derived(String(placeNames?.job?.which || '').startsWith('bounds:'))
+  onMount(() => { readPlaces(); readDivisions(); return () => clearTimeout(placeTimer) })
 </script>
 
 <div class="page">
@@ -98,28 +116,39 @@
   <h2>Place names</h2>
   <div class="card">
     {#if placeNames?.places}
-      <p>{placeNames.places.toLocaleString(locale())} places are stored on this server for the Town locator and other plugins. No lookups are made over the internet.</p>
+      <p>{placeNames.places.toLocaleString(locale())} places are stored on this server for the Municipalities plugin and others. No lookups are made over the internet.</p>
       <div class="small soft">{#each placeNames.sources as s}{s.name}: {s.rows.toLocaleString(locale())}{s.credit ? ' · ' + s.credit : ''}<br />{/each}</div>
     {:else}
-      <p>No place names are stored yet. Without them MeshFu cannot name the nearest town: quick responses leave the municipality and administrative division open, and the Town locator has nothing to show.</p>
+      <p>No place names are stored yet. Without them MeshFu cannot name the nearest municipality: quick responses leave the municipality and administrative division open, and the Municipalities plugin has nothing to show.</p>
     {/if}
     {#if placeNames?.job?.step === 'fetching'}
-      <p role="status">Fetching the place names… This can take a minute.</p>
+      {#if jobIsBounds}<p role="status">Fetching the boundaries…</p>{:else}<p role="status">Fetching the place names… This can take a minute.</p>{/if}
     {:else}
-      {#if placeNames?.job?.step === 'failed'}<p class="bad">{t('The place names could not be fetched: {why}', { why: placeNames.job.error })}</p>{/if}
-      {#if placeNames?.job?.step === 'done'}<p class="small soft" role="status">{t('{n} places were added.', { n: (placeNames.job.added || 0).toLocaleString(locale()) })}</p>{/if}
+      {#if placeNames?.job?.step === 'failed'}<p class="bad">{jobIsBounds ? t('The boundaries could not be fetched: {why}', { why: placeNames.job.error }) : t('The place names could not be fetched: {why}', { why: placeNames.job.error })}</p>{/if}
+      {#if placeNames?.job?.step === 'done'}<p class="small soft" role="status">{jobIsBounds ? t('{n} boundaries were added.', { n: (placeNames.job.added || 0).toLocaleString(locale()) }) : t('{n} places were added.', { n: (placeNames.job.added || 0).toLocaleString(locale()) })}</p>{/if}
       <div class="row" style="flex-wrap:wrap">
         <button onclick={() => fetchPlaces('us')}>Fetch the United States</button>
         <button onclick={() => fetchPlaces('world')}>Fetch cities worldwide</button>
       </div>
       <p class="small soft">Fetched once, over the internet: the United States from the US Census Bureau (about 3 MB), cities worldwide from GeoNames (about 14 MB). After that nothing is looked up outside.</p>
       <p class="small soft"><span>The same can be done with a command on the server:</span><br /><code translate="no">meshfu places fetch us</code><br /><code translate="no">meshfu places fetch world</code></p>
+      <h4 style="margin:0.9em 0 0.3em">Municipal boundaries</h4>
+      <p class="small soft"><span>Without boundaries, MeshFu names the place whose center is nearest, which near a boundary can be the neighboring municipality.</span>
+        <span>With an administrative division's boundaries, a position is named for the municipality it is inside.</span>
+        <span>They can be fetched for the administrative divisions of the United States, from the US Census Bureau; each one's files are small.</span></p>
+      {#if boundsHere.length}<p class="small">{t('Boundaries fetched: {list}', { list: boundsHere.map((d) => `${d.name} (${d.here.toLocaleString(locale())})`).join(', ') })}</p>
+      {:else}<p class="small soft">No boundaries fetched yet.</p>{/if}
+      <div class="row" style="flex-wrap:wrap">
+        <select bind:value={division} aria-label="Administrative division" style="width:auto;max-width:100%"><option value="">Choose an administrative division</option>{#each divisions as d (d.code)}<option value={d.code}>{d.name}</option>{/each}</select>
+        <button onclick={fetchBounds} disabled={!division || placeNames?.job?.step === 'fetching'}>Fetch its boundaries</button>
+      </div>
+      <p class="small soft"><span>The same can be done with a command on the server:</span><br /><code translate="no">meshfu places bounds VT</code></p>
     {/if}
   </div>
 
   <h2>Server backup</h2>
   <div class="card">
-    <p class="small soft">A single file containing the database, the key that encrypts stored secrets, installed plugins and the radio backups. <strong>It contains keys and password hashes: protect it like a key.</strong> To restore it, run <code>meshfu restore FILE</code> on the server while the server is stopped.</p>
+    <p class="small soft">A single file containing the database, the key that encrypts stored secrets, installed plugins and the radio backups. <strong>It contains keys and password hashes: protect it like a key.</strong> <span>To restore it, stop the server and run this command on it:</span> <code translate="no">meshfu restore FILE</code></p>
     <p><a class="button" href="/api/backup" download>Download backup</a></p>
   </div>
 

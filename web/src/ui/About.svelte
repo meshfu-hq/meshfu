@@ -16,19 +16,19 @@
     license: { label: 'License', get: (p) => p.license },
   }, 'name')
   const condSort = sorter<any>('about-conditions', {
-    order: { label: 'Usual order', get: (c) => (lic?.conditions || []).indexOf(c), kind: 'order' },
+    order: { label: 'Default order', get: (c) => (lic?.conditions || []).indexOf(c), kind: 'order' },
     name: { label: 'Name', get: (c) => c.name },
     installed: { label: 'Installed', get: (c) => !!c.installed, kind: 'flag' },
   }, 'order')
   const creditSort = sorter<any>('about-credits', {
-    order: { label: 'Usual order', get: (c) => (lic?.credits || []).indexOf(c), kind: 'order' },
+    order: { label: 'Default order', get: (c) => (lic?.credits || []).indexOf(c), kind: 'order' },
     name: { label: 'Name', get: (c) => c.name },
     what: { label: 'Description', get: (c) => c.what },
     terms: { label: 'Terms', get: (c) => c.terms },
     credit: { label: 'Credit', get: (c) => c.credit },
   }, 'order')
   const fetchedSort = sorter<any>('about-fetched', {
-    order: { label: 'Usual order', get: (c) => (lic?.fetched || []).indexOf(c), kind: 'order' },
+    order: { label: 'Default order', get: (c) => (lic?.fetched || []).indexOf(c), kind: 'order' },
     name: { label: 'Name', get: (c) => c.name },
     what: { label: 'Description', get: (c) => c.what },
     terms: { label: 'Terms', get: (c) => c.terms },
@@ -82,5 +82,5 @@
   .lic { max-height: 22em; overflow: auto; border: 1px solid var(--line); border-radius: 6px; margin-top: 0.5em; } .lic table { border-collapse: collapse; width: 100%; } .lic td, .lic :global(th) { text-align: left; padding: 0.2em 0.6em; border-bottom: 1px solid var(--line); }
   button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
   h3 { margin-top: 0.6em; }
-  .cond { border-left: 3px solid var(--warn, #d9822b); padding: 0.2em 0 0.2em 0.8em; margin: 0.6em 0; }
+  .cond { border-left: 3px solid var(--accent); padding: 0.2em 0 0.2em 0.8em; margin: 0.6em 0; }
 </style>

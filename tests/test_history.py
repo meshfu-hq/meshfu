@@ -291,3 +291,96 @@ def test_the_history_routes(client):
     j = c.get("/api/history/export?format=json&radio=%s" % rid, headers=H).json()
     assert j["meshfu"] == "history" and any(m["text"] == "meet at the bridge" for cv in j["conversations"] for m in cv["messages"])
     assert c.get("/api/history/export?format=xls", headers=H).status_code == 400
+
+
+# ---- import: a history file brought back
+def test_a_history_file_restores_a_channel_and_a_contact(s):
+    """What "History as JSON" wrote can be read back: a channel's or a contact's messages restored into the radio they
+    came from, or into another radio of the same network when that one is gone, with their own times and marks.
+    Reading the same file twice adds nothing, and a file that is not MeshFu's is refused in plain words."""
+    h = History(s, channel_title=lambda rid, ch: "LongFast" if ch == 0 else "")
+    h.set_level("default", "", "channels", "full")
+    h.set_level("default", "", "contacts", "full")
+    rx(s, "mt1", "on the channel", NOW - 300, hops=2)
+    tx(s, "mt1", "an answer", NOW - 290)
+    rx(s, "mt1", "direct one", NOW - 200, dm=True)
+    rx(s, "mt1", "direct two", NOW - 100, dm=True)
+    doc = json.loads(json.dumps(h.export_json(), default=str))
+    pre = h.import_preview(doc)
+    assert [(c["title"], c["messages"], c["here"], c["to"]) for c in pre["conversations"]] == [("channel 0 LongFast", 2, 2, "mt1"), ("Alpha (!0000aa01)", 2, 2, "mt1")]
+    assert h.import_apply(doc, [{"key": 0, "to": "mt1"}, {"key": 1, "to": "mt1"}]) == {"restored": 0, "skipped": 4, "conversations": 2, "radios": ["mt1"]}
+
+    # the contact's conversation lost, then restored
+    s._run("DELETE FROM messages WHERE peer IS NOT NULL")
+    pre = h.import_preview(doc)
+    assert [(c["messages"], c["here"]) for c in pre["conversations"]] == [(2, 2), (2, 0)]
+    out = h.import_apply(doc, [{"key": 1, "to": "mt1"}])
+    assert (out["restored"], out["skipped"], out["conversations"]) == (2, 0, 1)
+    back = s._all("SELECT * FROM messages WHERE peer IS NOT NULL ORDER BY t")
+    assert [(m["text"], m["t"], m["direction"], m["from_id"], m["seen"]) for m in back] == [("direct one", NOW - 200, "rx", "!0000aa01", 1), ("direct two", NOW - 100, "rx", "!0000aa01", 1)]
+    assert h.import_apply(doc, [{"key": 1, "to": "mt1"}])["restored"] == 0          # the same file again: nothing twice
+
+    # the radio it came from is gone: restored into another of the same network, never into one of another
+    other = s.add_radio("meshtastic", "tcp:2", "Second")["id"]
+    lora = s.add_radio("meshcore", "tcp:3", "Core")["id"]
+    s.remove_radio("mt1")
+    pre = h.import_preview(doc)
+    assert [t["id"] for t in pre["conversations"][0]["targets"]] == [other] and pre["conversations"][0]["to"] == other and pre["conversations"][0]["here"] == 0
+    with pytest.raises(ValueError):
+        h.import_apply(doc, [{"key": 0, "to": lora}])
+    assert h.import_apply(doc, [{"key": 0, "to": other}])["restored"] == 2
+    got = s._all("SELECT text, hops, ack, direction FROM messages WHERE radio_id=? AND peer IS NULL ORDER BY t", (other,))
+    assert [(m["text"], m["direction"]) for m in got] == [("on the channel", "rx"), ("an answer", "tx")] and got[0]["hops"] == 2
+
+    for bad in ({}, {"meshfu": "contacts"}, {"meshfu": "history", "conversations": "x"}, []):
+        with pytest.raises(ValueError):
+            h.import_preview(bad)
+    with pytest.raises(ValueError):
+        h.import_apply(doc, [{"key": 99, "to": other}])
+
+
+def test_the_history_import_routes(client):
+    c = client
+    rid = c.post("/api/radios", json={"protocol": "demo", "conn": "hi1", "options": {"period": 3600}}, headers=H).json()["id"]
+    wait(lambda: next(r for r in c.get("/api/radios", headers=H).json() if r["id"] == rid)["status"]["state"] == "connected")
+    c.put("/api/history/level", json={"scope": "default", "key": "channels", "level": "full"}, headers=H)
+    c.post("/api/radios/%s/call" % rid, json={"method": "hear", "args": {"text": "keep this", "channel": 0}}, headers=H)
+    wait(lambda: any(m["text"] == "keep this" for m in c.get("/api/radios/%s/messages?channel=0" % rid, headers=H).json()))
+    raw = c.get("/api/history/export?format=json", headers=H).content
+    c.app.state.store._run("DELETE FROM messages")
+    pre = c.post("/api/history/import/preview", content=raw, headers=H).json()
+    row = next(r for r in pre["conversations"] if r["channel"] == 0)
+    assert row["here"] == 0 and row["messages"] >= 1 and row["to"] == rid
+    assert c.post("/api/history/import", content=raw, headers=H).status_code == 400                    # nothing chosen
+    out = c.post("/api/history/import?picks=%d:%s" % (row["key"], rid), content=raw, headers=H).json()
+    assert out["restored"] == row["messages"] and any(m["text"] == "keep this" for m in c.get("/api/radios/%s/messages?channel=0" % rid, headers=H).json())
+    assert c.post("/api/history/import/preview", content=b"not json", headers=H).status_code == 400
+    assert any(a["what"] == "history restored" for a in c.app.state.store.audit_list())
+
+
+def test_a_restored_message_that_waited_for_a_key_is_not_sent_again(client):
+    import json as _json
+    c = client
+    rid = c.post("/api/radios", json={"protocol": "demo", "conn": "hi2", "options": {"period": 3600}}, headers=H).json()["id"]
+    wait(lambda: next(r for r in c.get("/api/radios", headers=H).json() if r["id"] == rid)["status"]["state"] == "connected")
+    c.put("/api/history/level", json={"scope": "default", "key": "channels", "level": "full"}, headers=H)
+    c.post("/api/radios/%s/call" % rid, json={"method": "hear", "args": {"text": "kept back", "channel": 0}}, headers=H)
+    wait(lambda: any(m["text"] == "kept back" for m in c.get("/api/radios/%s/messages?channel=0" % rid, headers=H).json()))
+    doc = _json.loads(c.get("/api/history/export?format=json", headers=H).content)
+
+    def mark(x):
+        if isinstance(x, dict):
+            if x.get("text") == "kept back":
+                x.update(direction="tx", ack="waiting: its key")
+            for v in x.values():
+                mark(v)
+        elif isinstance(x, list):
+            for v in x:
+                mark(v)
+    mark(doc)
+    raw = _json.dumps(doc).encode()
+    c.app.state.store._run("DELETE FROM messages")
+    row = next(r for r in c.post("/api/history/import/preview", content=raw, headers=H).json()["conversations"] if r["channel"] == 0)
+    c.post("/api/history/import?picks=%d:%s" % (row["key"], rid), content=raw, headers=H)
+    (m,) = [m for m in c.get("/api/radios/%s/messages?channel=0" % rid, headers=H).json() if m["text"] == "kept back"]
+    assert m["ack"] == "failed: KEY_NOT_RECEIVED" and not c.app.state.store.waiting_messages()

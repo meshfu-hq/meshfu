@@ -130,6 +130,7 @@ def test_a_kid_can_do_only_its_three_things(client):
                     ("POST", "/api/view"), ("GET", "/api/layers"), ("GET", "/plugins/safety/1.0.0/index.js")):
         assert client.request(m, path, headers=kit).status_code == 403, path
     assert client.get("/api/places/near", params={"lat": 44.1, "lon": -72.4}, headers=kit).status_code == 200
+    assert client.get("/api/places/at", params={"lat": 44.1, "lon": -72.4}, headers=kit).status_code == 200       # "In X" on the child's view
     assert client.get("/", headers=kit).status_code in (200, 404)                                    # the page itself (built or not)
 
 
@@ -153,6 +154,7 @@ def test_the_live_stream_carries_only_what_each_may_see(client):
         client.portal.call(lambda: hub.publish(rid, "node", {"radio_id": rid, "node_id": "!0000aa01", "lat": 1, "lon": 2}))
         client.portal.call(lambda: hub.publish(None, "views", None))
         assert json.loads(ws.receive_text())["kind"] == "views"
+    wait(lambda: len(hub.clients) == 0)                              # a closed tab leaves the hub though nothing it may see was sent
 
 
 def test_accounts_with_either_level_and_their_views(client):
@@ -189,3 +191,15 @@ def test_other_sign_ins_refuse_both_levels():
         ctx._check = lambda scope: None
         assert ctx.sign_in("Sam", "x") == expect
     assert len(said) == 2 and "refused" in said[0][1]
+
+
+def test_a_message_an_adult_sends_carries_its_account_to_the_services(client):
+    rid = demo(client)
+    seen = []
+    client.app.state.hub.listeners.append(lambda r, kind, data: seen.append(data) if kind == "message" and data.get("direction") == "tx" else None)
+    ann = sign_in(client, "Ann", "adult")
+    client.put("/api/simple/access/Ann", json={"people": [], "channels": [[rid, 1]]}, headers=H)
+    assert client.post("/api/simple/messages", json={"radio": rid, "channel": 1, "text": "home soon"}, headers=ann).status_code == 200
+    assert wait(lambda: next((d for d in seen if d["text"] == "home soon"), None))["account"] == "Ann"
+    # the history keeps no account
+    assert all("account" not in m for m in client.get("/api/radios/%s/messages?channel=1" % rid, headers=H).json())

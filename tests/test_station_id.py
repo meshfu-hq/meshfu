@@ -86,3 +86,26 @@ def test_plugins_read_contacts_and_incidents_only_when_granted(client):
             raise AssertionError("not granted")
         except S.PermissionDenied:
             pass
+
+
+def test_a_late_word_on_a_message_already_identified_does_not_start_the_timer_again():
+    """The radio's later word on a sent message (delivered, or given up) is not a new transmission: after the
+    identification, it must not make MeshFu send another one."""
+    from meshfu.core.store import Store
+
+    class Hub:
+        listeners = []
+
+    class R:
+        hub = Hub()
+    st = Store(":memory:")
+    st.add_radio("demo", "x")
+    s = SID.StationId(st, R())
+    s.set("dm1", {"on": True, "call": "W1AW", "how": "timer"})
+    t = time.time() + 1
+    s._on_event("dm1", "message", {"id": 1, "direction": "tx", "text": "hello", "ack": "pending", "packet_id": "5", "t": t, "channel": 0})
+    assert "dm1" in s._pending
+    s._on_event("dm1", "message", {"id": 2, "direction": "tx", "text": "de W1AW", "ack": "pending", "packet_id": "6", "t": t, "relay": SID.LABEL, "channel": 0})
+    assert "dm1" not in s._pending
+    s._on_event("dm1", "message", {"id": 1, "direction": "tx", "text": "hello", "ack": "delivered", "packet_id": "5", "t": t, "channel": 0})
+    assert "dm1" not in s._pending

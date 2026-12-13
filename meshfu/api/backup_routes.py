@@ -18,6 +18,7 @@ def attach(app, sched, admin, is_dark, audit):
 
     @app.put("/api/backup-schedule")
     def backup_schedule_save(body: dict = Body(...), who=admin):
+        """Change the backup schedule: when, how many are kept, and where copies go."""
         out = run(lambda: sched.save(body))
         audit(who["name"], "backup schedule changed", "on" if out["conf"]["on"] else "off")
         return out

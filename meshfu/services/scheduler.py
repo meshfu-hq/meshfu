@@ -13,7 +13,20 @@ MIN_EVERY_S, MAX_REPEATING, LATE_S = 900, 12, 3600
 
 class Scheduler:
     def __init__(self, store, radios):
-        self.store, self.radios, self._task = store, radios, None
+        self.store, self.radios, self._task, self._loop_ref = store, radios, None, None
+
+    def _say(self):
+        """Tell the open pages, from the server's loop: add, update and remove run in a worker thread."""
+        loop = self._loop_ref
+        if loop is not None and loop.is_running():
+            try:
+                same = asyncio.get_running_loop() is loop
+            except RuntimeError:
+                same = False
+            if not same:
+                loop.call_soon_threadsafe(self.radios.hub.publish, None, "scheduled", None)
+                return
+        self.radios.hub.publish(None, "scheduled", None)
 
     def list(self):
         return self.store._all("SELECT * FROM scheduled ORDER BY at")
@@ -23,7 +36,7 @@ class Scheduler:
         p = self.radios.proc(radio_id)
         if not text:
             raise RadioError("Nothing to send.")
-        if len(text.encode()) > (p.about.get("max_text") or 200):
+        if len(self.radios.identify(radio_id, text).encode()) > (p.about.get("max_text") or 200):     # as sent: with the call sign send_text adds
             raise RadioError("A scheduled message must fit in one packet.")
         every = int(body.get("every_s") or 0)
         if every and every < MIN_EVERY_S:
@@ -36,22 +49,30 @@ class Scheduler:
         peer = body.get("peer") or None
         self.store._run("INSERT INTO scheduled (radio_id, channel, peer, text, at, every_s, who, created) VALUES (?,?,?,?,?,?,?,?)",
                         (radio_id, None if peer else int(body.get("channel") or 0), peer, text, at, every, who, time.time()))
-        self.radios.hub.publish(None, "scheduled", None)
+        self._say()
         return self.list()
 
     def update(self, sid, body):
         if "enabled" in body:
+            row = self.store._one("SELECT * FROM scheduled WHERE id=?", (sid,))
+            if row and body["enabled"] and not row["enabled"] and row["every_s"] and row["at"] < time.time():
+                # enabled again after its time: it goes on from the next time, not "dropped" as if the server had been off
+                nxt, now = row["at"], time.time()
+                while nxt <= now:
+                    nxt += row["every_s"]
+                self.store._run("UPDATE scheduled SET at=? WHERE id=?", (nxt, sid))
             self.store._run("UPDATE scheduled SET enabled=? WHERE id=?", (1 if body["enabled"] else 0, sid))
-        self.radios.hub.publish(None, "scheduled", None)
+        self._say()
         return self.list()
 
     def remove(self, sid):
         self.store._run("DELETE FROM scheduled WHERE id=?", (sid,))
-        self.radios.hub.publish(None, "scheduled", None)
+        self._say()
         return self.list()
 
     def start(self):
-        self._task = asyncio.get_running_loop().create_task(self._loop())
+        self._loop_ref = asyncio.get_running_loop()
+        self._task = self._loop_ref.create_task(self._loop())
 
     async def close(self):
         if self._task:
@@ -65,6 +86,10 @@ class Scheduler:
     async def tick(self, now=None):
         now = now or time.time()
         for r in self.store._all("SELECT * FROM scheduled WHERE enabled=1 AND at<=?", (now,)):
+            # read again: an earlier send can take a while, and this one may have been removed or disabled meanwhile
+            r = self.store._one("SELECT * FROM scheduled WHERE id=? AND enabled=1 AND at<=?", (r["id"], now))
+            if r is None:
+                continue
             if now - r["at"] > LATE_S:
                 result = "dropped: the server was not running at the scheduled time"
             else:

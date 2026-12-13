@@ -15,8 +15,8 @@ Four big buttons, made for a phone first:
   and "Pick me up" ask once more, so a pocket press does not send them. Without the Safety plugin it says so.
 - **Find**: an arrow and the distance to a person or a place.
 
-Anyone can switch to it from the full view (the menu's "Simple view", or Settings, Appearance) and back with its "Full
-view" button. An administrator can make it the view an account starts in (Admin, Views), with or without the right to
+Anyone can switch to it from the full view (the menu's "Simple view", or Settings, Appearance and units) and back
+with its "Full view" button. An administrator can make it the view an account starts in (Admin, Views), with or without the right to
 switch to the full view.
 
 ## Find each other
@@ -48,7 +48,7 @@ Also for grandparents: three big buttons, **I'm OK**, **Come and get me** (Safet
 Family members see them on the map through the Safety board.
 
 Leaving it takes a PIN of 4 to 8 digits, kept hashed (scrypt) like a password. Five wrong PINs in a minute and it waits
-a minute. A person can put their own phone in it (Settings, Appearance: they choose the PIN), or an administrator can
+a minute. A person can put their own phone in it (Settings, Appearance and units: they choose the PIN), or an administrator can
 make it an account's start (Admin, Views, with the PIN).
 
 For an ordinary account these views make MeshFu simpler to use; they are not a lock on the server. For a lock, give the

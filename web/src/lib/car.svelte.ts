@@ -2,6 +2,7 @@
 // with the phone's own position and compass. Everything stays on this device and works with no internet.
 // The optional sunset warning compares the time to sunset (lib/sun.ts) with the time to walk back at a slow pace.
 import { say } from './state.svelte'
+import { t } from './i18n.svelte'
 import { bearing, distance, nextSunset } from './sun'
 
 const KEY = 'meshfu-car'
@@ -50,16 +51,16 @@ function sunsetCheck(fix: Fix, d: number) {
   const toSet = (set.getTime() - Date.now()) / 1000, walk = d / PACE
   if (toSet > 0 && toSet < walk + 1800 && Date.now() - car.warned > 12 * 3600 * 1000) {
     car.warned = Date.now(); keep()
-    say(`Sunset in ${spell(toSet)}, and the ${car.mark.name} is about ${spell(walk)} away at a slow walk.`)
+    say(t('Sunset in {0}. Walking back to "{1}" takes about {2} at a slow pace.', { 0: spell(toSet), 1: car.mark.name, 2: spell(walk) }))
     try { navigator.vibrate?.([300, 150, 300, 150, 300]) } catch {}
   }
 }
 
 export function spell(s: number) {
   const m = Math.round(s / 60)
-  if (m < 60) return m <= 1 ? 'a minute' : `${m} minutes`
+  if (m < 60) return m <= 1 ? t('a minute') : t('{0} minutes', { 0: m })
   const h = Math.floor(m / 60), r = m % 60
-  return (h === 1 ? 'an hour' : `${h} hours`) + (r >= 10 ? ` ${r} minutes` : '')
+  return (h === 1 ? t('an hour') : t('{0} hours', { 0: h })) + (r >= 10 ? ' ' + t('{0} minutes', { 0: r }) : '')
 }
 
 export function startWatch() {

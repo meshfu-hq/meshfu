@@ -101,7 +101,7 @@ def _service(self, msg):
     fn = _service_of(self).get(msg.get("svc"))
     try:
         if fn is None:
-            raise RuntimeError("No such service.")
+            raise RuntimeError("Service not found.")
         self.write({"re": msg["id"], "ok": True, "result": fn(**(msg.get("args") or {}))})
     except Exception as e:
         self.write({"re": msg["id"], "ok": False, "error": str(e)})
@@ -149,14 +149,32 @@ class RemoteCtx:
     def radios(self):
         return self._call("radios")
 
-    def nodes(self, radio=None):
-        return self._call("nodes", radio=radio)
+    def nodes(self, radio=None, heard_since=None):
+        return self._call("nodes", radio=radio, heard_since=heard_since)
 
     def serial_ports(self):
         return self._call("serial_ports")
 
     def channels(self, radio):
         return self._call("channels", radio=radio)
+
+    def tak_devices(self):
+        return self._call("tak_devices")
+
+    def tak_put(self, id, **spec):
+        return self._call("tak_put", id=id, spec=spec)
+
+    def tak_drop(self, id):
+        return self._call("tak_drop", id=id)
+
+    def tak_say(self, text, sender=None, to=None):
+        return self._call("tak_say", text=text, sender=sender, to=to)
+
+    def tak_file(self, path, name=None, public=True):
+        return self._call("tak_file", path=str(path), name=name, public=public)
+
+    def tak_file_drop(self, hash):
+        return self._call("tak_file_drop", hash=hash)
 
     def incidents(self, state=None):
         return self._call("incidents", state=state)
@@ -188,9 +206,9 @@ class RemoteCtx:
     def server_stats(self):
         return self._call("server_stats")
 
-    def offer(self, name, fn):
+    def offer(self, name, fn, needs=None):
         _service_of(self._link)[name] = fn
-        self._call("offer", name=name)
+        self._call("offer", name=name, needs=[needs] if isinstance(needs, str) else list(needs or []))
 
     def has(self, plugin):
         return self._call("has", plugin=plugin)
@@ -244,8 +262,8 @@ class RemoteCtx:
             self._db.row_factory = sqlite3.Row
         return self._db
 
-    def fetch(self, url, method="GET", data=None, headers=None, timeout=20, max_bytes=10 * 1024 * 1024):
-        r = self._call("fetch", url=url, method=method, data=base64.b64encode(data).decode() if data else None, headers=headers or {}, timeout=timeout, max_bytes=max_bytes)
+    def fetch(self, url, method="GET", data=None, headers=None, timeout=20, max_bytes=10 * 1024 * 1024, https_only=False):
+        r = self._call("fetch", url=url, method=method, data=base64.b64encode(data).decode() if data else None, headers=headers or {}, timeout=timeout, max_bytes=max_bytes, https_only=bool(https_only))
         return r["status"], r["headers"], base64.b64decode(r["body"])
 
     def download(self, url, name, max_bytes=4 * 1024 ** 3, progress=None, timeout=60):
@@ -278,6 +296,9 @@ class RemoteCtx:
 
     def place_near(self, lat, lon):
         return self._call("place_near", lat=lat, lon=lon)
+
+    def fill(self, text, radio=None, node=None, message=None, given=None, units="metric", blank="?"):
+        return self._call("fill", text=text, radio=radio, node=node, message=message, given=given, units=units, blank=blank)
 
     def layers(self):
         return self._call("layers")
