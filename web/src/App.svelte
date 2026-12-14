@@ -77,7 +77,7 @@
   const box = (id?: string) => (!id ? '' : bundleOf(id) ? 'bundle:' + bundleOf(id) : utility(id) ? 'utility' : 'own')
   // every pane there is: [name, title, icon]. Plugins that are switched on come after the built-in panes.
   const all = $derived([
-    ['map', t('Map'), '🗺️'], ['inbox', t('Inbox'), '💬'], ['incident', t('Incidents'), '🚨'], ['links', t('Connections'), '🔗'], ['contacts', t('Contacts'), '👥'], ['monitor', t('Monitor'), '📡'], ['radios', t('Radios'), '📻'], ['layers', t('Map layers'), '🗺️'],
+    ['map', t('Map'), '🗺️'], ['inbox', t('Inbox'), '💬'], ['incident', t('Incidents'), '🚨'], ['links', t('Connections'), '🔗'], ['contacts', t('Contacts'), '👥'], ['monitor', t('Monitor'), '📡'], ['radios', t('Radios'), '📻'], ['layers', t('Map Sources'), '🗺️'],
     ...(app.radios.some((r) => (r.about?.extras || []).includes('files')) ? [['reticulum', t('Reticulum files and pages'), '📚']] : []),
     ...app.plugins.filter((p) => p.enabled && (p.source === 'built' || p.page) && p.bundle && !SYSTEM_PLUGINS.includes(p.id)).map((p) => ['plugin:' + p.id, t(p.name), p.icon || '🧩']),
     ...app.plugins.filter((p) => p.enabled && (p.source === 'built' || p.page) && !p.bundle && !SYSTEM_PLUGINS.includes(p.id)).map((p) => ['plugin:' + p.id, t(p.name), p.icon || '🧩']),

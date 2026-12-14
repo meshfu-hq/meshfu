@@ -6,7 +6,7 @@ tokens, roles, live events, examples) is in [API.md](API.md).
 **Role** is the least an account needs: `viewer` < `operator` < `admin`; `simple`: only accounts of the simple view's
 and the kids' screen's levels (adult, kid); `none` means no sign-in. **Plugin**: the route answers 404 while that
 plugin is disabled. A description in italics is the handler's name: that route
-has no written description yet. 447 routes.
+has no written description yet. 448 routes.
 
 ## accounts
 
@@ -126,6 +126,12 @@ has no written description yet. 447 routes.
 | Method | Path | Role | Plugin | What it does |
 |---|---|---|---|---|
 | GET | `/api/diagnostics` | viewer |  | This server's state: version, machine, memory, radios, database and disk. |
+
+## districts
+
+| Method | Path | Role | Plugin | What it does |
+|---|---|---|---|---|
+| GET | `/api/districts` | viewer |  | Administrative districts a map can be downloaded for, from the boundary files kept here (Settings, Place names): no division given, the divisions; a division (VT, NH...), its towns and places, each with its bounds. |
 
 ## drawings
 
@@ -267,7 +273,7 @@ has no written description yet. 447 routes.
 | DELETE | `/api/layers/jobs/{job_id}` | admin |  | Stop fetching tiles ahead. |
 | PATCH | `/api/layers/{layer_id}` | admin |  | Change a map layer's settings. "auth" sets, changes or removes its sign-in (as when adding; {"kind": "none"} removes it). A secret left out or empty keeps the one stored, when the kind stays the same. |
 | DELETE | `/api/layers/{layer_id}` | admin |  | Remove a map layer. |
-| POST | `/api/layers/{layer_id}/ahead` | admin |  | Fetch a layer's tiles for an area ahead of time: {bounds, minzoom, maxzoom}. |
+| POST | `/api/layers/{layer_id}/ahead` | admin |  | Fetch a layer's tiles for an area ahead of time: {bounds, minzoom, maxzoom, label}. {refetch: true} fetches again what is kept already, however fresh. With {dry: true} nothing is fetched: the answer counts what the download would be, and says the source's limits. |
 | DELETE | `/api/layers/{layer_id}/cache` | admin |  | Empty a map layer's tile cache. |
 | GET | `/api/layers/{layer_id}/glyphs/{stack}/{span}.pbf` | viewer |  | Letters for a vector layer's labels. |
 | GET | `/api/layers/{layer_id}/shapes` | viewer |  | A layer's shapes as GeoJSON. For a live layer a plugin offers, give the view: w, s, e, n. |

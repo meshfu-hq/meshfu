@@ -7,7 +7,7 @@
   import { t } from '../lib/i18n.svelte'
   import { api } from '../lib/api'
   import { prefs, coords, filteredOut, trackKey, toggleTrack, dist as inUnits, showRadio, paneOpt, mapLook, resetMapLook, setModeChange } from '../lib/prefs.svelte'
-  import { MAP_MODES, modeOf, basePaint, redFilter } from '../lib/mapmodes'
+  import { MAP_MODES, modeOf, basePaint, redFilter, vectorPalette, recolorLayer } from '../lib/mapmodes'
   import { sorter } from '../lib/sorting.svelte'
   import SortPick from './SortPick.svelte'
   import BackToCar from './BackToCar.svelte'
@@ -170,14 +170,17 @@
           map.addSource(sid, src.tiles ? { ...src, tiles: src.tiles.map(abs) } : src)
           extra.sources.push(sid)
         }
+        // a base style in a night mode: water, roads and names get colors that stand out against that mode's ground (lib/mapmodes.ts)
+        const pal = l.role === 'base' ? vectorPalette(prefs.mapMode, prefs.mapLooks[prefs.mapMode] || {}) : null
         for (const ly of st.layers as any[]) {
-          if (ly.type === 'background') { if (ly.paint?.['background-color']) map.setPaintProperty('bg', 'background-color', ly.paint['background-color']); continue }
+          if (ly.type === 'background') { if (pal) map.setPaintProperty('bg', 'background-color', pal.land); else if (ly.paint?.['background-color']) map.setPaintProperty('bg', 'background-color', ly.paint['background-color']); continue }
           if (ly.type === 'symbol' && ((ly.layout?.['text-field'] && !st.glyphs) || (ly.layout?.['icon-image'] && !ly.layout?.['text-field'] && !st.sprite))) continue
           const lid = id + '-' + ly.id, layout = { ...(ly.layout || {}) }
           if (st.sprite && layout['icon-image']) layout['icon-image'] = icon(layout['icon-image']); else if (!st.sprite) delete layout['icon-image']
           const paint = { ...(ly.paint || {}) }
           for (const k of ['fill-pattern', 'line-pattern', 'fill-extrusion-pattern']) if (paint[k]) { if (st.sprite && typeof paint[k] === 'string') paint[k] = icon(paint[k]); else delete paint[k] }
-          try { map.addLayer({ ...ly, id: lid, source: id + '-' + ly.source, layout, paint }, above); extra.layers.push(lid) } catch { /* one layer the style library cannot draw does not stop the rest */ }
+          const tuned = pal ? recolorLayer(ly, pal) : null
+          try { map.addLayer({ ...ly, id: lid, source: id + '-' + ly.source, layout: { ...layout, ...(tuned?.layout || {}) }, paint: { ...paint, ...(tuned?.paint || {}) } }, above); extra.layers.push(lid) } catch { /* one layer the style library cannot draw does not stop the rest */ }
         }
         continue
       } else if (l.vector_layers?.length) {
@@ -248,6 +251,8 @@
   const flipHeights = (id: string, on: boolean) => { const h = (prefs.contourHeights || []).filter((x) => x !== id); prefs.contourHeights = on ? [...h, id] : h }
   const isContours = (l: any) => (l.vector_layers || []).includes('contours')
   const look2 = $derived(modeOf(prefs.mapMode).id)                                 // the mode whose settings are shown
+  const vpal = $derived(base?.type === 'style' ? vectorPalette(look2, prefs.mapLooks[look2] || {}) : null)      // a vector base in a night mode: the colors its water, roads and names get
+  const vset = (k: string) => (prefs.mapLooks[look2] as any)?.[k]
   const lookShown = $derived.by(() => { void JSON.stringify(prefs.mapLooks); return mapLook() })
   // red night vision: the whole map, markers drawn on it included, in red
   $effect(() => { const f = redFilter(lookShown); if (ready && map) map.getCanvas().style.filter = f })
@@ -1281,6 +1286,18 @@
             <label class="row pick"><span>Contour line color</span> <input type="color" value={lookShown.contourColor} oninput={(e) => setModeChange(look2, 'contourColor', e.currentTarget.value)} aria-label="Contour line color" style="width:3em;padding:0" />
               {#if prefs.mapLooks[look2]?.contourColor}<button class="mini" style="color:var(--accent)" onclick={() => setModeChange(look2, 'contourColor', undefined)}>Calculated</button>{/if}</label>
             <label class="row pick"><span>Contour line intensity</span> <input type="range" min="0.3" max="2.5" step="0.1" value={lookShown.contourStrength} oninput={(e) => setModeChange(look2, 'contourStrength', +e.currentTarget.value)} aria-label="Contour line intensity" style="width:7em" /></label>
+            {#if vpal}
+              <div class="head">Vector map</div>
+              <label class="row pick"><span>Water and rivers</span> <input type="color" value={vpal.water} onchange={(e) => setModeChange(look2, 'waterColor', e.currentTarget.value)} aria-label="Water color" style="width:3em;padding:0" />
+                {#if vset('waterColor')}<button class="mini" style="color:var(--accent)" onclick={() => setModeChange(look2, 'waterColor', undefined)}>Calculated</button>{/if}</label>
+              <label class="row pick"><span>Water intensity</span> <input type="range" min="0.3" max="2.5" step="0.1" value={vset('waterStrength') ?? 1} onchange={(e) => setModeChange(look2, 'waterStrength', +e.currentTarget.value)} aria-label="Water intensity" style="width:7em" /></label>
+              <label class="row pick"><span>Roads</span> <input type="color" value={vpal.roadMajor} onchange={(e) => setModeChange(look2, 'roadColor', e.currentTarget.value)} aria-label="Road color" style="width:3em;padding:0" />
+                {#if vset('roadColor')}<button class="mini" style="color:var(--accent)" onclick={() => setModeChange(look2, 'roadColor', undefined)}>Calculated</button>{/if}</label>
+              <label class="row pick"><span>Road intensity</span> <input type="range" min="0.3" max="2.5" step="0.1" value={vset('roadStrength') ?? 1} onchange={(e) => setModeChange(look2, 'roadStrength', +e.currentTarget.value)} aria-label="Road intensity" style="width:7em" /></label>
+              <label class="row pick"><span>Place names</span> <input type="color" value={vpal.text} onchange={(e) => setModeChange(look2, 'nameColor', e.currentTarget.value)} aria-label="Place name color" style="width:3em;padding:0" />
+                {#if vset('nameColor')}<button class="mini" style="color:var(--accent)" onclick={() => setModeChange(look2, 'nameColor', undefined)}>Calculated</button>{/if}</label>
+              <label class="row pick"><span>Name intensity</span> <input type="range" min="0.3" max="2.5" step="0.1" value={vset('nameStrength') ?? 1} onchange={(e) => setModeChange(look2, 'nameStrength', +e.currentTarget.value)} aria-label="Place name intensity" style="width:7em" /></label>
+            {/if}
             {#if lookShown.changed}<button class="mini" style="color:var(--accent);padding-left:0" onclick={() => resetMapLook(look2)}>Reset to calculated</button>{/if}
             <p class="soft" style="margin:0.3em 0 0">Contour lines start with a color and strength calculated for each mode. Changes are kept for each mode on this device and used whenever it is chosen.</p>
           </details>

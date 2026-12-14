@@ -11,7 +11,7 @@
   import OfflineMaps from './OfflineMaps.svelte'
 
   const admin = $derived(app.me.role === 'admin')
-  let info = $state<any>(null), pickCatalog = $state(''), kind = $state('xyz'), name = $state(''), url = $state(''), role = $state('base'), ahead = $state(false), refresh = $state(0)
+  let info = $state<any>(null), kind = $state('xyz'), name = $state(''), url = $state(''), role = $state('base'), ahead = $state(false), refresh = $state(0)
   let picker = $state<HTMLInputElement>(), fileRole = $state('overlay'), busy = $state(false)
   let job = $state<any>(null), aheadFor = $state(''), zmin = $state(6), zmax = $state(13)
   // sign-in to a secured map server: the secrets go to this server once and are never sent back
@@ -48,7 +48,7 @@
     on: { label: 'Enabled', get: (l) => !!l.enabled, kind: 'flag' },
   }, 'order')
 
-  async function addCatalog() { if (pickCatalog && (await attempt(() => api('/api/layers', 'POST', { catalog: pickCatalog })))) { say('Layer added.'); pickCatalog = ''; load() } }
+  async function addCatalogKey(key: string) { if (await attempt(() => api('/api/layers', 'POST', { catalog: key }))) { say('Layer added.'); load() } }
   async function addCustom(e: Event) {
     e.preventDefault()
     const body: any = { type: kind, name, url, role, ahead, refresh_s: refresh }
@@ -74,9 +74,35 @@
   const WIDTHS: [number, string][] = [[0.5, 'Thinner'], [0.75, 'Thin'], [1, 'Normal'], [1.5, 'Thick'], [2, 'Thicker'], [3, 'Thickest']]
   const edit = async (l: any, body: object) => { await attempt(() => api('/api/layers/' + l.id, 'PATCH', body)); load() }
   async function remove(l: any) { if (confirm(`Remove the layer "${l.name}" and its stored tiles?`)) { await attempt(() => api('/api/layers/' + l.id, 'DELETE')); load() } }
+  // the area of a download: the map's view, or an administrative district (a state, or a town or city in it) from the boundary files kept here
+  let areaMode = $state<'view' | 'district'>('view'), divisions = $state<any[]>([]), districts = $state<any[]>([]), divCode = $state(''), distPick = $state('')
+  let est = $state<any>(null), estErr = $state('')
+  async function loadDivisions() { if (!divisions.length) divisions = (await api('/api/districts').catch(() => null))?.divisions || [] }
+  async function pickDivision(l: any) {
+    distPick = ''; districts = []
+    if (divCode) districts = (await api('/api/districts?admin=' + encodeURIComponent(divCode)).catch(() => null))?.districts || []
+    refreshEst(l)
+  }
+  function areaBounds(): number[] | null {
+    if (areaMode === 'view') return app.mapView?.bounds || null
+    if (!divCode) return null
+    return distPick === '' ? divisions.find((d) => d.admin === divCode)?.bounds || null : districts[Number(distPick)]?.bounds || null
+  }
+  async function refreshEst(l: any) {
+    est = null; estErr = ''
+    const b = areaBounds()
+    if (!b) return
+    try { est = await api(`/api/layers/${l.id}/ahead`, 'POST', { bounds: b, minzoom: zmin, maxzoom: zmax, dry: true }) }
+    catch (e) { estErr = (e as Error).message || '' }
+  }
+  // an area fetched before (same box, same zooms): its second download is a Refetch, which fetches again however fresh the copies are
+  const sameArea = (l: any) => { const b = areaBounds(); return b ? (l.fetched || []).find((f: any) => f.bounds.every((v: number, i: number) => Math.abs(v - b[i]) < 1e-4) && f.z[0] === zmin && f.z[1] === zmax) : undefined }
+  const areaLabel = () => (areaMode !== 'district' || !divCode ? '' : distPick === '' ? divisions.find((d) => d.admin === divCode)?.name || '' : districts[Number(distPick)]?.name || '')
   async function startAhead(l: any) {
-    if (!app.mapView) { say('Open the map and move to the area first.'); return }
-    const started = await attempt(() => api(`/api/layers/${l.id}/ahead`, 'POST', { bounds: app.mapView!.bounds, minzoom: zmin, maxzoom: zmax }))
+    const bounds = areaBounds()
+    if (!bounds) { say(areaMode === 'view' ? 'Open the map and move to the area first.' : 'Choose a state first.'); return }
+    const again = !!sameArea(l)
+    const started = await attempt(() => api(`/api/layers/${l.id}/ahead`, 'POST', { bounds, minzoom: zmin, maxzoom: zmax, refetch: again, label: areaLabel() }))
     if (!started) return
     job = started
     if (tick) clearInterval(tick)              // one job is followed at a time: a second one would write to the same `job`
@@ -113,17 +139,7 @@
   {#if a.kind !== 'none'}<p class="small soft">Sign-in details are kept sealed on this server and never shown again.</p>{/if}
 {/snippet}
 
-<div class="page">
-  <h2>Map layers</h2>
-  <p class="small soft">All maps are fetched through this server and stored on it, so devices that can only reach this server still get them, and anything viewed once is available offline. Choose the base map and overlays from "Layers" on the map.</p>
-
-  <OfflineMaps layers={info?.layers || []} />
-
-  <div class="card">
-    <div class="row" style="margin-bottom:0.5em"><h3 class="grow" style="margin:0">Layers on this server</h3><SortPick s={layerSort} /></div>
-    {#if admin && !layerSort.natural() && info?.layers?.length}<p class="small soft">Sort by draw order to move items.</p>{/if}
-    {#each layerSort.sort(info?.layers || []) as l, i (l.id)}
-      <div class="lyr" class:off={!l.enabled}>
+{#snippet entry(l: any, i: number)}
         <div class="row">
           <strong class="grow ellipsis">{l.name}</strong>
           <span class="chip" style="background:var(--soft)">{l.role === 'base' ? 'Base map' : 'Overlay'}</span>{#if l.auth}<span class="chip" style="background:var(--accent)" title="This layer signs in to its server.">Sign-in</span>{/if}<span class="small soft">{TYPE[l.type]}{l.refresh_s ? ` · refreshes every ${Math.round(l.refresh_s / 60)} min` : ''}</span>
@@ -133,11 +149,11 @@
         {#if admin && l.auth?.plain_http}<div class="small soft">Sign-in details are sent unencrypted (http).</div>{/if}
         {#if admin && !l.fixed}
           <div class="row small tools">
-            <button onclick={() => edit(l, { enabled: !l.enabled })}>{l.enabled ? 'Disable' : 'Enable'}</button>
             {#if layerSort.natural()}<button onclick={() => edit(l, { move: -1 })} disabled={i === 0} aria-label="Move up">↑</button><button onclick={() => edit(l, { move: 1 })} aria-label="Move down">↓</button>{/if}
             {#if ['xyz', 'wms', 'mbtiles', 'pmtiles', 'geotiff', 'gpkg-tiles'].includes(l.type)}<select value={l.role} onchange={(e) => edit(l, { role: e.currentTarget.value })} style="width:auto" aria-label="Role"><option value="base">Base map</option><option value="overlay">Overlay</option></select>{/if}
             {#if l.online}<button onclick={() => (aheadFor = aheadFor === l.id ? '' : l.id)} disabled={!l.ahead} title={l.ahead ? '' : 'This source does not allow fetching areas ahead of time. Tiles you view are still stored.'}>Fetch area…</button>
-              <button onclick={() => clearTiles(l)}>Clear stored tiles</button>{/if}
+              <button onclick={() => clearTiles(l)}>Clear stored tiles</button>
+              <label class="row small" style="margin:0"><span>Fetch a tile again after</span> <input type="number" min="0" max="3650" value={l.max_age_d || 0} onchange={(e) => edit(l, { max_age_d: Number(e.currentTarget.value) })} style="width:5em" aria-label="Days before a stored tile is fetched again" /> <span>days</span></label>{/if}
             {#if l.url && !l.key}<button onclick={() => openSign(l)}>{l.auth ? 'Edit sign-in' : 'Add sign-in'}</button>{/if}
             <button class="danger" onclick={() => remove(l)}>Remove</button>
           </div>
@@ -153,12 +169,37 @@
             </div>
           {/if}
           {#if aheadFor === l.id}
-            <div class="row small ahead">
-              <span>Area: the main map's current view{app.mapView ? '' : ' (open the map first)'}.</span>
-              <label class="row" style="margin:0">Zoom <input type="number" min="0" max="19" bind:value={zmin} style="width:4.5em" /> to <input type="number" min="0" max="19" bind:value={zmax} style="width:4.5em" /></label>
-              <button class="primary" onclick={() => startAhead(l)} disabled={job?.state === 'working'}>Fetch</button>
-              {#if job && job.layer === l.id}<span>{job.state === 'working' ? t('Fetching: {done} of {total}', { done: job.done, total: job.total }) : job.state === 'done' ? t('Done: {n} of {total} tiles stored.', { n: job.total - job.failed, total: job.total }) : 'Stopped.'}</span>
-                {#if job.state === 'working'}<button onclick={() => attempt(() => api('/api/layers/jobs/' + job.id, 'DELETE'))}>Stop</button>{/if}{/if}
+            <div class="ahead">
+              <p class="small soft">Tiles you view are stored on this server as you go. To have an area ready before you need it, fetch it here.</p>
+              <div class="row small wrap" role="radiogroup" aria-label="Area to fetch">
+                <label class="row" style="margin:0"><input type="radio" name={'area-' + l.id} value="view" bind:group={areaMode} onchange={() => refreshEst(l)} style="width:auto" /> <span>The map's current view</span>{#if !app.mapView}<span class="soft">(open the map first)</span>{/if}</label>
+                <label class="row" style="margin:0"><input type="radio" name={'area-' + l.id} value="district" bind:group={areaMode} onchange={() => { loadDivisions(); refreshEst(l) }} style="width:auto" /> <span>An administrative district</span></label>
+              </div>
+              {#if areaMode === 'district'}
+                {#if divisions.length}
+                  <div class="row small wrap" style="margin-top:0.4em">
+                    <select bind:value={divCode} onchange={() => pickDivision(l)} aria-label="State" style="width:auto"><option value="">Choose a state…</option>
+                      {#each divisions as d (d.admin)}<option value={d.admin}>{d.name}</option>{/each}</select>
+                    {#if districts.length}<select bind:value={distPick} onchange={() => refreshEst(l)} aria-label="District" style="width:auto"><option value="">The whole state</option>
+                      {#each districts as d, i (i)}<option value={String(i)}>{d.name} ({d.kind || d.level})</option>{/each}</select>{/if}
+                  </div>
+                {:else}<p class="small soft">No district boundaries are on this server yet. Fetch them under Settings, Place names.</p>{/if}
+              {/if}
+              <div class="row small wrap" style="margin-top:0.4em">
+                <label class="row" style="margin:0">Zoom <input type="number" min="0" max="19" bind:value={zmin} onchange={() => refreshEst(l)} style="width:4.5em" /> to <input type="number" min="0" max="19" bind:value={zmax} onchange={() => refreshEst(l)} style="width:4.5em" /></label>
+                <button class="primary" onclick={() => startAhead(l)} disabled={job?.state === 'working' || !est || est.tiles === 0}>{#if sameArea(l)}Refetch{:else}Fetch{/if}</button>
+                {#if job && job.layer === l.id}<span>{job.state === 'working' ? t('Fetching: {done} of {total}', { done: job.done, total: job.total }) : job.state === 'done' ? t('Done: {n} of {total} tiles stored.', { n: job.total - job.failed, total: job.total }) : 'Stopped.'}</span>
+                  {#if job.state === 'working'}<button onclick={() => attempt(() => api('/api/layers/jobs/' + job.id, 'DELETE'))}>Stop</button>{/if}
+                  {#if job.note}<span class="soft">{job.note}</span>{/if}{/if}
+              </div>
+              {#if sameArea(l)}<p class="small soft">{t('Fetched {date}.', { date: new Date(sameArea(l).t * 1000).toLocaleString(locale()) })}</p>{/if}
+              {#if est}
+                {#if est.tiles === 0}<p class="small bad">There are no tiles for this area at those zooms.</p>
+                {:else}<p class="small">{t('{n} tiles to fetch.', { n: est.tiles })}</p>
+                  {#if est.limit_tiles}<p class="small soft">{t('This source allows {n} in one download.', { n: est.limit_tiles })}</p>{/if}{/if}
+              {:else if estErr}<p class="small bad">{estErr}</p>{/if}
+              {#if l.fetched?.length}<p class="small soft">Fetched before:</p>
+                {#each l.fetched.slice(0, 5) as f (f.t)}<div class="small soft">{f.label || t('The map view')}: {t('zoom {a} to {b}', { a: f.z[0], b: f.z[1] })}, {new Date(f.t * 1000).toLocaleDateString(locale())}</div>{/each}{/if}
             </div>
           {/if}
         {:else if l.fixed && !l.plugin}<div class="small soft">Configured when the server starts (MESHFU_TILES).</div>{/if}
@@ -173,17 +214,56 @@
             {#if l.look}<button onclick={() => edit(l, { look_reset: true })} title="Back to how this layer is drawn by default">Reset</button>{/if}
           </div>
         {/if}
+{/snippet}
+
+<div class="page">
+  <h2>{t('Map Sources')}</h2>
+  <p class="small soft">All maps are fetched through this server and stored on it, so devices that can only reach this server still get them, and anything viewed once is available offline. Choose the base map and overlays from "Layers" on the map.</p>
+
+  <OfflineMaps layers={info?.layers || []} />
+
+  <div class="card">
+    <div class="row" style="margin-bottom:0.5em"><h3 class="grow" style="margin:0">Layers on this server</h3><SortPick s={layerSort} /></div>
+    {#if admin && !layerSort.natural() && info?.layers?.length}<p class="small soft">Sort by draw order to move items.</p>{/if}
+  <h3>{t('Base maps')}</h3>
+    <p class="small soft">{t('One base map is shown on the map at a time: choose it under Layers on the map. Tick the ones you want to offer there.')}</p>
+    {#if (info?.layers || []).filter((l: any) => l.role === 'base' && l.enabled).length > 1}
+      <p class="small bad">{t('More than one base map is ticked. The map may slow down: keep one ticked unless you need to switch between them.')}</p>
+    {/if}
+    {#each layerSort.sort((info?.layers || []).filter((l: any) => l.role === 'base')) as l, i (l.id)}
+      <div class="lyr" class:off={!l.enabled}>
+        <div class="lyrgrid">
+          <input type="checkbox" class="tick" checked={!!l.enabled} onchange={(e) => edit(l, { enabled: e.currentTarget.checked })} aria-label={t('Enabled') + ': ' + l.name} />
+          <div class="lyrbody">{@render entry(l, i)}</div>
+        </div>
       </div>
-    {:else}<p class="soft">{admin ? 'No layers yet. Add one below.' : 'No layers yet.'}</p>{/each}
+    {:else}<p class="soft">{t('No base maps yet.')}</p>{/each}
+
+    <h3>{t('Overlays')}</h3>
+    {#each layerSort.sort((info?.layers || []).filter((l: any) => l.role !== 'base')) as l, i (l.id)}
+      <div class="lyr" class:off={!l.enabled}>
+        <div class="lyrgrid">
+          <input type="checkbox" class="tick" checked={!!l.enabled} onchange={(e) => edit(l, { enabled: e.currentTarget.checked })} aria-label={t('Enabled') + ': ' + l.name} />
+          <div class="lyrbody">{@render entry(l, i)}</div>
+        </div>
+      </div>
+    {:else}<p class="soft">{t('No overlays yet.')}</p>{/each}
     {#if info?.cache}<p class="small soft">Stored for offline use: {info.cache.tiles.toLocaleString(locale())} tiles, {size(info.cache.bytes)}.</p>{/if}
   </div>
 
   {#if admin}
     <div class="card">
       <h3>Add a common online source</h3>
-      <div class="row"><select bind:value={pickCatalog} aria-label="Source"><option value="">Select a source…</option>
-        {#each info?.catalog || [] as c}<option value={c.key} disabled={info.layers.some((l: any) => l.key === c.key)}>{c.name} · {c.role === 'base' ? 'base map' : 'overlay'}{c.refresh_s ? ' · live' : ''}{c.ahead ? '' : ' · view-only caching'}</option>{/each}</select>
-        <button class="primary" onclick={addCatalog} disabled={!pickCatalog}>Add</button></div>
+      {#each info?.catalog || [] as c (c.key)}
+        {@const have = info.layers.some((l: any) => l.key === c.key)}
+        <div class="row catrow">
+          <div class="grow" style="min-width:0">
+            <strong>{c.name}</strong> <span class="chip" style="background:var(--soft)">{c.role === 'base' ? 'Base map' : 'Overlay'}</span>{#if c.type === 'style'}<span class="chip" style="background:var(--soft)">Vector</span>{/if}{#if c.refresh_s}<span class="chip" style="background:var(--soft)">Live</span>{/if}{#if !c.ahead}<span class="chip" style="background:var(--soft)">View-only caching</span>{/if}
+            {#if c.about}<div class="small soft">{c.about}</div>{/if}
+          </div>
+          {#if have}<span class="small soft">Added</span>{:else}<button class="primary" onclick={() => addCatalogKey(c.key)}>Add</button>{/if}
+        </div>
+      {/each}
       <p class="small soft">"View-only caching" means the source's terms do not allow fetching whole areas ahead of time; tiles you actually view are still stored for offline use.</p>
     </div>
     <form class="card" onsubmit={addCustom}>
@@ -216,8 +296,12 @@
 
 <style>
   .page { flex: 1; overflow-y: auto; padding: 1em; display: flex; flex-direction: column; gap: 0.8em; max-width: 60em; min-width: 0; }
+  .lyrgrid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.6em; align-items: start; }
+  .tick { width: auto; margin-top: 0.35em; }
+  .lyrbody { min-width: 0; }
   .lyr { padding: 0.5em 0; border-bottom: 1px solid var(--line); } .lyr.off { opacity: 0.6; } .lyr:last-of-type { border: 0; }
   .tools, .ahead, .wrap { flex-wrap: wrap; } .tools { margin-top: 0.3em; } .tools button { padding: 0.2em 0.6em; }
+  .catrow { padding: 0.4em 0; border-bottom: 1px solid var(--line); align-items: center; }
   .ahead { margin-top: 0.4em; padding: 0.5em; background: var(--bg); border-radius: 6px; }
   .auth { min-width: 0; } .auth input { flex: 1 1 10em; min-width: 0; width: auto; } .auth label { flex-wrap: wrap; }
 </style>

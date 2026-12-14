@@ -84,6 +84,9 @@ if (saved.mapLooks) {
     const keep: ModeChanges = {}
     for (const k of ['brightness', 'contrast', 'contourStrength'] as const) if (typeof v[k] === 'number' && !(old[id] && k === 'contourStrength' && v[k] === old[id][1])) keep[k] = v[k]
     if (typeof v.contourColor === 'string' && v.contourColor && !(old[id] && v.contourColor === old[id][0])) keep.contourColor = v.contourColor
+    // the vector base map's own settings (water, roads, place names)
+    for (const k of ['waterStrength', 'roadStrength', 'nameStrength'] as const) if (typeof v[k] === 'number' && v[k] >= 0.3 && v[k] <= 2.5) keep[k] = v[k]
+    for (const k of ['waterColor', 'roadColor', 'nameColor'] as const) if (typeof v[k] === 'string' && /^#[0-9a-f]{6}$/i.test(v[k])) keep[k] = v[k]
     if (Object.keys(keep).length) out[id] = keep
   }
   saved.mapLooks = out

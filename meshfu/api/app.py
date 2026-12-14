@@ -38,7 +38,7 @@ from . import lock_routes
 from ..services.plugins import Plugins, PluginError, BUILT
 from ..services.dark import Dark
 from ..services.takserver import TakServer, TakServerError
-from ..services.places import Places
+from ..services.places import DIVISIONS, Places
 from ..services.variables import Variables
 from ..services.layers import Layers, LayerError, CATALOG, TYPES as LAYER_TYPES
 from ..services.offline_maps import OfflineMaps
@@ -3797,7 +3797,7 @@ def create_app(cfg, host_options=None):
         """The map layers (with the catalog and the cache for administrators)."""
         is_admin = who["role"] == "admin"
         return {"layers": layers.list(is_admin), "types": LAYER_TYPES, "cache": layers.cache_size() if is_admin else None,
-                "catalog": [{k: c.get(k) for k in ("key", "name", "role", "attribution", "ahead", "refresh_s")} for c in CATALOG] if is_admin else []}
+                "catalog": [{k: c.get(k) for k in ("key", "name", "type", "role", "attribution", "about", "ahead", "refresh_s", "ahead_tiles", "ahead_mb", "max_age_d")} for c in CATALOG] if is_admin else []}
 
     @app.post("/api/layers")
     def layers_add(body: dict = Body(...), who=admin):
@@ -3885,10 +3885,23 @@ def create_app(cfg, host_options=None):
 
     @app.post("/api/layers/{layer_id}/ahead")
     async def layers_ahead(layer_id: str, body: dict = Body(...), who=admin):
-        """Fetch a layer's tiles for an area ahead of time: {bounds, minzoom, maxzoom}."""
-        job = layer_job(lambda: layers.ahead(layer_id, body.get("bounds"), body.get("minzoom", 0), body.get("maxzoom", 12)))
-        store.audit(who["name"], "map area fetched ahead", "%s, %d tiles" % (layer_id, job["total"]))
+        """Fetch a layer's tiles for an area ahead of time: {bounds, minzoom, maxzoom, label}. {refetch: true} fetches again what is kept
+        already, however fresh. With {dry: true} nothing is fetched: the
+        answer counts what the download would be, and says the source's limits."""
+        dry = bool(body.get("dry"))
+        job = layer_job(lambda: layers.ahead(layer_id, body.get("bounds"), body.get("minzoom", 0), body.get("maxzoom", 12), dry=dry,
+                                            refetch=bool(body.get("refetch")), label=str(body.get("label") or "")))
+        if not dry:
+            store.audit(who["name"], "map area fetched ahead", "%s, %d tiles" % (layer_id, job["total"]))
         return job
+
+    @app.get("/api/districts")
+    def districts_list(admin: str = "", who=viewer):
+        """Administrative districts a map can be downloaded for, from the boundary files kept here (Settings, Place names): no
+        division given, the divisions; a division (VT, NH...), its towns and places, each with its bounds."""
+        if admin and (admin not in DIVISIONS):
+            raise HTTPException(404, "No boundaries for that division.")
+        return {"admin": admin, ("districts" if admin else "divisions"): places.districts(admin or None)}
 
     offline_routes.attach(app, offline_maps, viewer, admin, store.audit)
     voice_bridge_routes.attach(app, voice_bridges, viewer, admin, store.audit)

@@ -290,6 +290,20 @@ CREATE INDEX IF NOT EXISTS area_cells_cell ON area_cells (cell);""")
             db.commit()
         return len(rows)
 
+    def districts(self, admin=None):
+        """The administrative districts boundaries are here for, for downloading a map by district. No division asked for: the
+        divisions (a state is the union of its towns and places), each {admin, name, bounds [w, s, e, n], areas}. A division:
+        its districts, each {name, kind, level, bounds}, by name."""
+        with self._lock:
+            db = self._open()
+            if not db:
+                return []
+            if admin is None:
+                rows = db.execute("SELECT admin, MIN(w), MIN(s), MAX(e), MAX(n), COUNT(*) FROM areas WHERE country='US' GROUP BY admin ORDER BY admin").fetchall()
+                return [{"admin": a, "name": DIVISIONS.get(a, ("", a))[1], "bounds": [w, s, e, n], "areas": c} for a, w, s, e, n, c in rows]
+            rows = db.execute("SELECT name, kind, level, w, s, e, n FROM areas WHERE admin=? ORDER BY name, level", (admin,)).fetchall()
+            return [{"name": n, "kind": k or "", "level": lv, "bounds": [w, s, e, n_]} for n, k, lv, w, s, e, n_ in rows]
+
     def within(self, lat, lon):
         """The municipality a point is in, by its boundary: a city or village when the point is inside one, else the town
         or township. None when no boundary here holds the point (none fetched for that division, or open land)."""

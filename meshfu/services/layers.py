@@ -14,7 +14,11 @@ import asyncio, errno, io, json, math, os, re, shutil, sqlite3, time, urllib.err
 from . import mapfiles, netcheck
 from .mapfiles import MapFileError
 
-AGENT = "MeshFu (map layers)"
+try:
+    from .. import __version__ as _VERSION
+except ImportError:                       # run outside the package (a test of this file alone)
+    _VERSION = "dev"
+AGENT = "MeshFu/%s (map layers)" % _VERSION
 TYPES = {"xyz": "Tile server (XYZ: .../{z}/{x}/{y}.png)", "wms": "WMS server", "mbtiles": "MBTiles file", "geojson": "GeoJSON file",
          "kml": "KML or KMZ file", "gpx": "GPX file", "pmtiles": "PMTiles archive (file or web address)", "geotiff": "GeoTIFF or other georeferenced picture",
          "gpkg": "GeoPackage", "vector": "Shapefile (zipped), FlatGeobuf, GML, DXF or TopoJSON", "style": "Vector map style (MapLibre or Mapbox style JSON)"}
@@ -40,6 +44,18 @@ CATALOG = [
      "url": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}", "attribution": "USGS The National Map"},
     {"key": "osm", "name": "OpenStreetMap", "type": "xyz", "role": "base", "maxzoom": 19, "ahead": False,
      "url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png", "attribution": "© OpenStreetMap contributors"},
+    # OpenFreeMap: free vector tiles of OpenStreetMap (planet, OpenMapTiles schema), no key. Its terms for offline use: at most 3,000
+    # tiles and 50 MB in one download, at most 4 requests at once, a User-Agent that names the program (AGENT above).
+    {"key": "ofm-liberty", "name": "OpenFreeMap Liberty (vector)", "type": "style", "role": "base", "ahead": True, "ahead_tiles": 3000, "ahead_mb": 50, "max_age_d": 30,
+     "url": "https://tiles.openfreemap.org/styles/liberty", "attribution": "OpenFreeMap © OpenMapTiles Data from OpenStreetMap", "about": "full detail, buildings and place names"},
+    {"key": "ofm-bright", "name": "OpenFreeMap Bright (vector)", "type": "style", "role": "base", "ahead": True, "ahead_tiles": 3000, "ahead_mb": 50, "max_age_d": 30,
+     "url": "https://tiles.openfreemap.org/styles/bright", "attribution": "OpenFreeMap © OpenMapTiles Data from OpenStreetMap", "about": "strong colors"},
+    {"key": "ofm-positron", "name": "OpenFreeMap Positron (vector)", "type": "style", "role": "base", "ahead": True, "ahead_tiles": 3000, "ahead_mb": 50, "max_age_d": 30,
+     "url": "https://tiles.openfreemap.org/styles/positron", "attribution": "OpenFreeMap © OpenMapTiles Data from OpenStreetMap", "about": "quiet and light"},
+    {"key": "ofm-dark", "name": "OpenFreeMap Dark (vector)", "type": "style", "role": "base", "ahead": True, "ahead_tiles": 3000, "ahead_mb": 50, "max_age_d": 30,
+     "url": "https://tiles.openfreemap.org/styles/dark", "attribution": "OpenFreeMap © OpenMapTiles Data from OpenStreetMap", "about": "dark, for night use"},
+    {"key": "ofm-fiord", "name": "OpenFreeMap Fiord (vector)", "type": "style", "role": "base", "ahead": True, "ahead_tiles": 3000, "ahead_mb": 50, "max_age_d": 30,
+     "url": "https://tiles.openfreemap.org/styles/fiord", "attribution": "OpenFreeMap © OpenMapTiles Data from OpenStreetMap", "about": "dark blue-gray"},
     {"key": "opentopomap", "name": "OpenTopoMap", "type": "xyz", "role": "base", "maxzoom": 17, "ahead": False,
      "url": "https://tile.opentopomap.org/{z}/{x}/{y}.png", "attribution": "© OpenStreetMap contributors, SRTM; style © OpenTopoMap (CC BY-SA)"},
     {"key": "lidar-hillshade", "name": "Lidar terrain: hillshade (United States, USGS 3DEP)", "type": "wms", "role": "base", "maxzoom": 17, "ahead": True,
@@ -393,7 +409,8 @@ class Layers:
             self.refused[lid] = code
 
     def _public(self, r, admin):
-        row = {k: r.get(k) for k in ("id", "name", "type", "role", "attribution", "minzoom", "maxzoom", "opacity", "refresh_s", "enabled", "ahead", "key", "bounds", "color")}
+        row = {k: r.get(k) for k in ("id", "name", "type", "role", "attribution", "minzoom", "maxzoom", "opacity", "refresh_s", "enabled", "ahead", "key", "bounds", "color",
+                                  "max_age_d", "ahead_tiles", "ahead_mb", "fetched")}
         row["online"] = r["type"] in ("xyz", "wms") or bool(r.get("url"))
         if r.get("format") == "pbf":
             row["vector_layers"] = r.get("vector_layers") or []       # vector tiles: the page draws them itself
@@ -492,6 +509,23 @@ class Layers:
                 raise LayerError("That source is not in the catalog.")
             if any(r.get("key") == key for r in self._rows()):
                 raise LayerError("That source has already been added.")
+            if base.get("type") == "style":
+                if self.is_dark():
+                    raise LayerError("MeshFu is dark: nothing is fetched from outside.")
+                lid = uuid.uuid4().hex[:10]
+                row = {"id": lid, "key": key, "name": base["name"], "type": "style", "url": base["url"], "enabled": True,
+                       "attribution": base.get("attribution", ""), "ahead": bool(base.get("ahead"))}
+                for k in ("ahead_tiles", "ahead_mb", "max_age_d"):
+                    if base.get(k):
+                        row[k] = base[k]
+                try:
+                    data, _ = _fetch(base["url"], 30)
+                except Exception as e:
+                    raise LayerError("The style could not be reached: %s" % (str(e)[:120] or e.__class__.__name__))
+                self._style_row(row, data, base["url"])
+                self._tune(row, body)
+                self._save(self._rows() + [row])
+                return row
             if base.get("urls"):
                 if self.is_dark():
                     raise LayerError("MeshFu is dark: nothing is fetched from outside.")
@@ -682,7 +716,7 @@ class Layers:
             style["sprite"] = "/api/layers/%s/sprite" % lid
         return style
 
-    async def style_part(self, lid, what, *args):
+    async def style_part(self, lid, what, *args, fetch_only=False, force=False):
         """A tile, a font piece or the icon sheet of a style, fetched through here and kept. -> (bytes, content type)"""
         r = self.get(lid)
         if r["type"] != "style":
@@ -695,7 +729,7 @@ class Layers:
             if not (0 <= n < len(keep["remote"]) and "tiles" in keep["remote"][n] and 0 <= z <= 24 and 0 <= x < 2 ** z and 0 <= y < 2 ** z):
                 raise LayerError("Tile not found.")
             url = keep["remote"][n]["tiles"].replace("{z}", str(z)).replace("{x}", str(x)).replace("{y}", str(y)).replace("{ratio}", "").replace("{r}", "")
-            data, ctype = await self._kept(os.path.join(self.cache, lid, "s%d" % n, str(z), str(x), str(y)), url, STATIC_KEEP, self.is_dark(), any_kind=True, **signed)
+            data, ctype = await self._kept(os.path.join(self.cache, lid, "s%d" % n, str(z), str(x), str(y)), url, 0 if force else self._keep(r), self.is_dark(), fetch_only=fetch_only, any_kind=True, **signed)
             data = mapfiles.unzipped(data)
             return data, _kind(None, data) if data[:1] in (b"\x89", b"\xff", b"R") else VECTOR_TILE
         if what == "glyphs":
@@ -704,18 +738,24 @@ class Layers:
                 raise LayerError("Font not found.")
             url = keep["glyphs"].replace("{fontstack}", urllib.parse.quote(stack)).replace("{range}", rng)
             safe = re.sub(r"[^A-Za-z0-9 ,_-]", "_", stack)
-            return (await self._kept(os.path.join(self.cache, lid, "_glyphs", safe, rng), url, STATIC_KEEP, self.is_dark(), any_kind=True, **signed))[0], VECTOR_TILE
+            return (await self._kept(os.path.join(self.cache, lid, "_glyphs", safe, rng), url, 0 if force else self._keep(r), self.is_dark(), fetch_only=fetch_only, any_kind=True, **signed))[0], VECTOR_TILE
         suffix = args[0]
         if not keep.get("sprite") or suffix not in (".json", ".png", "@2x.json", "@2x.png"):
             raise LayerError("Picture not found.")
         parts = urllib.parse.urlsplit(keep["sprite"])
         url = urllib.parse.urlunsplit(parts._replace(path=parts.path + suffix))
-        data = (await self._kept(os.path.join(self.cache, lid, "_sprite", suffix.replace("@", "at")), url, STATIC_KEEP, self.is_dark(), any_kind=True, **signed))[0]
+        data = (await self._kept(os.path.join(self.cache, lid, "_sprite", suffix.replace("@", "at")), url, 0 if force else self._keep(r), self.is_dark(), fetch_only=fetch_only, any_kind=True, **signed))[0]
         return data, "application/json" if suffix.endswith(".json") else "image/png"
 
     @staticmethod
+    def _keep(r):
+        """How long a kept copy of this layer's tiles is used before it is fetched again: a layer that changes (weather) by its
+        refresh time, else the number of days chosen for it (max_age_d), else 60 days. A failed fetch still serves the old copy."""
+        return int(r.get("refresh_s") or 0) or int(r.get("max_age_d") or 0) * 86400 or STATIC_KEEP
+
+    @staticmethod
     def _tune(row, body):
-        for k, lo, hi, default in (("minzoom", 0, 22, 0), ("maxzoom", 0, 22, 19), ("refresh_s", 0, 86400, 0)):
+        for k, lo, hi, default in (("minzoom", 0, 22, 0), ("maxzoom", 0, 22, 19), ("refresh_s", 0, 86400, 0), ("max_age_d", 0, 3650, 0)):
             v = body.get(k, row.get(k, default))
             try:
                 row[k] = max(lo, min(hi, int(v)))
@@ -884,7 +924,7 @@ class Layers:
     def _cache_path(self, lid, z, x, y):
         return os.path.join(self.cache, lid, str(z), str(x), str(y))
 
-    async def tile(self, lid, z, x, y, fetch_only=False):
+    async def tile(self, lid, z, x, y, fetch_only=False, force=False):
         """One tile: (bytes, content type). Raises LayerError when there is none."""
         r = self.get(lid)
         if not (0 <= z <= 24 and 0 <= x < 2 ** z and 0 <= y < 2 ** z):
@@ -951,7 +991,7 @@ class Layers:
             if not os.path.isfile(path):
                 raise LayerError("This layer has no tiles at that zoom.")
         url = r["url"].replace("{z}", str(z)).replace("{x}", str(x)).replace("{y}", str(y)).replace("{bbox}", tile_bbox(z, x, y)).replace("{bbox-epsg-3857}", tile_bbox(z, x, y))
-        return await self._kept(self._cache_path(lid, z, x, y), url, int(r.get("refresh_s") or 0) or STATIC_KEEP, self.is_dark() and not r.get("local"), fetch_only,
+        return await self._kept(self._cache_path(lid, z, x, y), url, 0 if force else self._keep(r), self.is_dark() and not r.get("local"), fetch_only,
                                 auth=self._signed(r), owner=lid)
 
     async def _kept(self, path, url, keep, blocked, fetch_only=False, any_kind=False, auth=None, owner=None):
@@ -1017,9 +1057,33 @@ class Layers:
         return True
 
     # ---- downloading an area ahead of time
-    def ahead(self, lid, bounds, zmin, zmax):
+    def _style_steps(self, r, bounds, zmin, zmax):
+        """Everything a vector style needs for an area: its tiles (each tile source down to the source's own highest zoom), its icon
+        sheet and the first font pieces of every font it uses. Sources that are files on this server need nothing."""
+        with open(os.path.join(self.files, r["file"]), encoding="utf-8") as fh:
+            keep = json.load(fh)
+        steps, fonts = [], []
+        for src in keep["style"]["sources"].values():
+            if src.get("type") == "geojson" or not src.get("tiles"):
+                continue
+            n = src["tiles"][0]
+            if "tiles" not in keep["remote"][n]:
+                continue
+            top = min(zmax, int(src.get("maxzoom") or 14))
+            steps += [("s", n, z, x, y) for z, x, y in tiles_in(bounds, zmin, top)] if top >= zmin else []
+        if keep.get("sprite"):
+            steps += [("sprite", suffix) for suffix in (".json", ".png", "@2x.json", "@2x.png")]
+        if keep.get("glyphs"):
+            for layer in keep["style"]["layers"]:
+                f = (layer.get("layout") or {}).get("text-font")
+                if isinstance(f, list) and f and all(isinstance(x, str) for x in f) and ",".join(f) not in fonts and len(fonts) < 8:
+                    fonts.append(",".join(f))
+            steps += [("glyph", stack, rng) for stack in fonts for rng in ("0-255", "256-511")]
+        return steps
+
+    def ahead(self, lid, bounds, zmin, zmax, dry=False, refetch=False, label=""):
         r = self.get(lid)
-        if r["type"] not in ("xyz", "wms"):
+        if r["type"] not in ("xyz", "wms", "style"):
             raise LayerError("Only online layers can be fetched ahead; a file layer is already on this server.")
         if not r.get("ahead") and not r.get("local"):
             raise LayerError("This source does not allow fetching areas ahead of time. Tiles you view are still kept for offline use.")
@@ -1030,29 +1094,63 @@ class Layers:
             assert len(bounds) == 4 and bounds[0] < bounds[2] and bounds[1] < bounds[3]
         except (TypeError, ValueError, AssertionError):
             raise LayerError("Give the area as west, south, east, north.")
-        zmax = min(int(zmax), int(r.get("maxzoom") or 22))
-        todo = tiles_in(bounds, max(0, int(zmin)), zmax)
-        job = {"id": uuid.uuid4().hex[:10], "layer": lid, "total": len(todo), "done": 0, "failed": 0, "state": "working", "t": time.time()}
+        zmin = max(0, int(zmin))
+        if r["type"] == "style":
+            steps = self._style_steps(r, bounds, zmin, int(zmax))
+        else:
+            zmax = min(int(zmax), int(r.get("maxzoom") or 22))
+            steps = [("tile", z, x, y) for z, x, y in tiles_in(bounds, zmin, zmax)]
+        tiles = sum(1 for st in steps if st[0] in ("tile", "s"))
+        cap, mb = int(r.get("ahead_tiles") or 0), int(r.get("ahead_mb") or 0)
+        if cap and tiles > cap:
+            raise LayerError("That area is %d tiles at those zooms; this source allows %d in one download. Choose a smaller district, "
+                             "or a lower highest zoom." % (tiles, cap))
+        if dry:
+            return {"tiles": tiles, "requests": len(steps), "limit_tiles": cap or None, "limit_mb": mb or None}
+        job = {"id": uuid.uuid4().hex[:10], "layer": lid, "total": len(steps), "done": 0, "failed": 0, "bytes": 0, "state": "working", "t": time.time(), "refetch": bool(refetch)}
         self.jobs[job["id"]] = job
 
         async def run():
-            for z, x, y in todo:
+            for st in steps:
                 if job["state"] != "working" or self.is_dark():
                     job["state"] = "stopped"
                     return
                 try:
-                    data, _ = await self.tile(lid, z, x, y, fetch_only=True)
+                    if st[0] == "tile":
+                        data, _ = await self.tile(lid, st[1], st[2], st[3], fetch_only=True, force=refetch)
+                    elif st[0] == "s":
+                        data, _ = await self.style_part(lid, "tile", st[1], st[2], st[3], st[4], fetch_only=True, force=refetch)
+                    elif st[0] == "sprite":
+                        data, _ = await self.style_part(lid, "sprite", st[1], fetch_only=True, force=refetch)
+                    else:
+                        data, _ = await self.style_part(lid, "glyphs", st[1], st[2], fetch_only=True, force=refetch)
                     if data:
-                        await asyncio.sleep(0.15)                 # gentle on the source: a handful of tiles a second
+                        job["bytes"] += len(data)
+                        await asyncio.sleep(0.15)                 # gentle on the source: a handful of tiles a second, one at a time
                 except LayerError:
                     job["failed"] += 1
                 except OSError:                               # the disk is full: going on would only fetch and throw away
                     job["state"] = "stopped"
                     return
                 job["done"] += 1
+                if mb and job["bytes"] > mb * 1048576:
+                    job["state"], job["note"] = "stopped", "This source allows %d MB in one download: stopped there. Start another for the rest." % mb
+                    return
             job["state"] = "done"
+            self._fetched(lid, bounds, zmin, int(zmax), label)
         job["task"] = asyncio.get_running_loop().create_task(run())
         return self.job(job["id"])
+
+    def _fetched(self, lid, bounds, zmin, zmax, label=""):
+        """Remember that this area was fetched ahead (newest first, the last 20), so the page offers Refetch for it afterwards."""
+        rows = self._rows()
+        r = next((r for r in rows if r["id"] == lid), None)
+        if not r:
+            return
+        area = [round(b, 5) for b in bounds]
+        kept = [f for f in r.get("fetched") or [] if not (f["bounds"] == area and f["z"] == [zmin, zmax])]
+        r["fetched"] = ([{"bounds": area, "z": [zmin, zmax], "t": time.time(), "label": str(label or "")[:60]}] + kept)[:20]
+        self._save(rows)
 
     def job(self, jid):
         j = self.jobs.get(jid)
