@@ -12,7 +12,7 @@ the Get it dialog.
 arrives (Get it, or Install from file when the download fails), it must match "sha256". A wheel is unpacked into
 <data>/plugin-data/<plugin>/components, which is on the plugin's import path; a file is kept there as it is.
 """
-import hashlib, io, json, os, shutil, urllib.request, zipfile
+import hashlib, io, json, os, shutil, urllib.parse, urllib.request, zipfile
 
 MAX_BYTES = 128 * 1024 * 1024
 
@@ -55,13 +55,17 @@ def find(host, pid, cid):
     e = host.entries.get(pid)
     c = next((c for c in (e.manifest.get("components", []) if e else []) if c["id"] == cid), None)
     if not c:
-        raise ComponentError("No such component.")
+        raise ComponentError("Component not found.")
     return c
 
 
 def install(data_dir, pid, c, data):
     """Check the file against the tested version's checksum and put it in place."""
-    if c.get("sha256") and hashlib.sha256(data).hexdigest() != c["sha256"]:
+    if not c.get("sha256"):                              # nothing is installed that was not checked (the manifest requires one)
+        raise ComponentError("%s has no checksum (SHA-256) in its plugin, so it cannot be installed." % c["name"])
+    if len(data) > MAX_BYTES:
+        raise ComponentError("The file is too large.")
+    if hashlib.sha256(data).hexdigest() != c["sha256"]:
         raise ComponentError("That file is not %s %s (its checksum doesn't match). Get exactly that version from %s." % (c["name"], c["version"], c["site"]))
     dest = folder(data_dir, pid)
     os.makedirs(dest, exist_ok=True)
@@ -72,7 +76,7 @@ def install(data_dir, pid, c, data):
             raise ComponentError("That file is not a Python wheel (.whl).")
         for n in z.namelist():
             if n.startswith("/") or ".." in n.split("/"):
-                raise ComponentError("The file holds an unsafe path.")
+                raise ComponentError("The file contains an unsafe path.")
         top = {n.split("/")[0] for n in z.namelist()}
         for t in top:                                    # an earlier copy of the same parts goes first
             p = os.path.join(dest, t)
@@ -86,11 +90,22 @@ def install(data_dir, pid, c, data):
         json.dump({"version": c["version"], "sha256": hashlib.sha256(data).hexdigest()}, fh)
 
 
+class _HttpsOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+        if urllib.parse.urlsplit(newurl).scheme.lower() != "https":
+            raise ComponentError("A redirect to %s is not followed: only https addresses are fetched." % newurl)
+        return super().redirect_request(req, fp, code, msg, hdrs, newurl)
+
+
 def fetch(c):
     if not c.get("url"):
-        raise ComponentError("%s can't be downloaded automatically: its site needs you to sign in." % c["name"])
+        raise ComponentError("%s can't be fetched automatically: its site requires signing in." % c["name"])
+    # only https (never file: or the like, which would copy a file of this machine into the plugin's folder), and every
+    # redirect hop https too; the file must then match its SHA-256 in install()
+    if urllib.parse.urlsplit(str(c["url"])).scheme.lower() != "https":
+        raise ComponentError("%s is fetched only from an https address." % c["name"])
     req = urllib.request.Request(c["url"], headers={"User-Agent": "MeshFu (Get it)"})
-    with urllib.request.urlopen(req, timeout=120) as r:
+    with urllib.request.build_opener(_HttpsOnly).open(req, timeout=120) as r:
         data = r.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise ComponentError("The file is too large.")

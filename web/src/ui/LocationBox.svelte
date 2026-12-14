@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte'
+  import { sharePos, startSharing, stopSharing } from '../lib/sharepos.svelte'
   import { app, attempt, say, ago, radioLabel } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import IconPicker from './IconPicker.svelte'
   import { sorter } from '../lib/sorting.svelte'
   import SortPick from './SortPick.svelte'
+  import { t } from '../lib/i18n.svelte'
 
   const loc = $derived(app.location)
   const admin = $derived(app.me.role === 'admin'), can = $derived(app.me.role !== 'viewer')
@@ -16,7 +17,7 @@
     browser: ['This device', 'A signed-in phone or tablet shares its position while this page is open.'],
     fixed: ['Fixed location', 'Set manually below, or by another program.'],
   }
-  let place = $state(''), name = $state(''), sharing = $state(false), watch: number | null = null
+  let place = $state(''), name = $state('')
   let addr = $state<Record<string, string>>({})
   const put = async (body: object) => { const v = await attempt(() => api('/api/location', 'PUT', body)); if (v) app.location = v }
 
@@ -33,18 +34,10 @@
     ;[o[i], o[i + by]] = [o[i + by], o[i]]
     put({ order: o })
   }
-  function share(on: boolean) {
-    if (!on) { if (watch != null) navigator.geolocation.clearWatch(watch); watch = null; sharing = false; return }
-    if (!('geolocation' in navigator)) return say('This browser does not support location sharing.')
-    if (!window.isSecureContext) return say('Browsers share their location only with pages opened over HTTPS.')
-    sharing = true
-    watch = navigator.geolocation.watchPosition(
-      (p) => api('/api/location/offer', 'POST', { lat: p.coords.latitude, lon: p.coords.longitude, alt: p.coords.altitude, accuracy: p.coords.accuracy }).catch(() => {}),
-      (err) => { say('Could not get this device\'s position: ' + err.message); share(false) },
-      { enableHighAccuracy: true, maximumAge: 10000 })
-  }
-  onDestroy(() => { /* sharing goes on while the page is open, also with this box closed */ })
-  const fmt = (f: any) => `${f.lat.toFixed(5)}, ${f.lon.toFixed(5)}` + (f.alt != null ? `, ${Math.round(f.alt)} m` : '') + (f.accuracy ? ` (±${Math.round(f.accuracy)} m)` : '')
+  // the watch is the page's, not this box's (lib/sharepos.svelte.ts): it goes on with the box closed, and the box
+  // shows it and can stop it when it is opened again
+  const share = (on: boolean) => { if (on) startSharing(); else stopSharing() }
+  const fmt = (f: any) => `${f.lat.toFixed(6)}, ${f.lon.toFixed(6)}` + (f.alt != null ? `, ${Math.round(f.alt)} m` : '') + (f.accuracy ? ` (±${Math.round(f.accuracy)} m)` : '')
   // the sources sort by anything they show; their own order is the order they are tried, the only one the arrows change
   const sourceSort = sorter<any>('location-sources', {
     order: { label: 'Order tried', get: (s) => (loc?.sources || []).indexOf(s), kind: 'order' },
@@ -54,11 +47,11 @@
     t: { label: 'Last position', get: (s) => s.fix?.t, kind: 'time' },
   }, 'order')
   const radioSort = sorter<any>('location-radios', {
-    order: { label: 'Usual order', get: (r) => app.radios.indexOf(r), kind: 'order' },
+    order: { label: 'Default order', get: (r) => app.radios.indexOf(r), kind: 'order' },
     name: { label: 'Radio', get: (r) => r.label },
     follow: { label: 'Following the server', get: (r) => !!loc?.follow?.[r.id], kind: 'flag' },
   }, 'order')
-  const radioPos = (rid: string, mode: string) => attempt(async () => { app.location = await api(`/api/radios/${rid}/position`, 'POST', { mode }); say(mode === 'off' ? 'Stopped following.' : 'Position saved to the radio.') })
+  const radioPos = (rid: string, mode: string) => attempt(async () => { app.location = await api(`/api/radios/${rid}/position`, 'POST', { mode }); say(mode === 'off' ? 'Stopped following.' : mode === 'follow' ? "This radio follows the server's position now." : 'Position saved to the radio.') })
 </script>
 
 <div class="veil" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) app.showLocation = false }}>
@@ -76,13 +69,14 @@
         </div>
         <div class="small soft">{NAMES[s.kind][1]}</div>
         <div class="small">{#if s.fix}{fmt(s.fix)} · {s.kind === 'fixed' ? (s.fix.who || 'set manually') : ago(s.fix.t)}{:else if !s.on}<span class="soft">Disabled</span>{:else}<span class="soft">{s.note || 'No position yet'}</span>{/if}</div>
+        {#if s.on && s.fix && s.via}<div class="small soft">{t("Read at the computer's own address, {addr}.", { addr: s.via })}</div>{/if}
         {#if admin && (s.kind === 'gpsd' || s.kind === 'nmea')}
           <form class="row small" onsubmit={(e) => { e.preventDefault(); put({ [s.kind]: { addr: addr[s.kind] ?? s.addr, on: true } }) }}>
             <input value={addr[s.kind] ?? s.addr ?? ''} oninput={(e) => (addr[s.kind] = e.currentTarget.value)} placeholder={s.kind === 'gpsd' ? '127.0.0.1:2947' : 'tcp:HOST:PORT or /dev/ttyUSB1'} aria-label="Address" /><button>Set</button>
           </form>
         {/if}
         {#if s.kind === 'browser' && can && s.on}
-          <label class="row small" style="color:var(--ink)"><input type="checkbox" checked={sharing} onchange={(e) => share(e.currentTarget.checked)} style="width:auto" /> Share this device's position with the server while this page is open</label>
+          <label class="row small" style="color:var(--ink)"><input type="checkbox" checked={sharePos.on} onchange={(e) => { share(e.currentTarget.checked); e.currentTarget.checked = sharePos.on }} style="width:auto" /> Share this device's position with the server while this page is open</label>
         {/if}
         {#if s.kind === 'fixed' && admin}
           <form class="row small" onsubmit={setFixed}>
@@ -102,9 +96,11 @@
       {#each radioSort.sort(app.radios) as r (r.id)}
         <div class="row small" style="margin:0.3em 0">
           <span class="grow">{r.label}{loc?.follow?.[r.id] ? ' · following the server' : ''}</span>
-          <button onclick={() => radioPos(r.id, 'once')} disabled={!loc?.fix || r.status?.state !== 'connected'}>Set once</button>
+          <!-- "Keep updated" is a standing choice: it can be made for a radio that is not connected, or one that waits for a
+               position before it starts (an online aircraft source), and the position reaches it when it can take it -->
+          <button onclick={() => radioPos(r.id, 'once')} disabled={!loc?.fix || !['connected', 'connecting'].includes(r.status?.state)}>Set once</button>
           {#if loc?.follow?.[r.id]}<button onclick={() => radioPos(r.id, 'off')}>Stop following</button>
-          {:else}<button onclick={() => radioPos(r.id, 'follow')} disabled={!loc?.fix || r.status?.state !== 'connected'}>Keep updated</button>{/if}
+          {:else}<button onclick={() => radioPos(r.id, 'follow')} disabled={!loc?.fix}>Keep updated</button>{/if}
         </div>
       {/each}
     {/if}

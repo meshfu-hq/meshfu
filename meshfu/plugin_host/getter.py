@@ -11,7 +11,7 @@ Only files signed with the project's key are installed this way, each after its 
 its signatures check. Plugins it depends on come first. Nothing is switched on beyond what the plugin requires: its
 optional abilities stay off until an administrator allows them.
 """
-import hashlib, json, os, platform, time, urllib.request
+import hashlib, json, os, platform, re, time, urllib.request
 
 from . import package as P
 
@@ -57,8 +57,17 @@ class Getter:
 
     @staticmethod
     def _http(url):
+        import urllib.parse
+        if urllib.parse.urlsplit(url).scheme.lower() != "https":
+            raise GetError("Plugin files are fetched only from https addresses.")
+
+        class HttpsOnly(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+                if urllib.parse.urlsplit(newurl).scheme.lower() != "https":
+                    raise GetError("A redirect to %s is not followed: only https addresses are fetched." % newurl)
+                return super().redirect_request(req, fp, code, msg, hdrs, newurl)
         req = urllib.request.Request(url, headers={"User-Agent": "MeshFu plugin getter"})
-        with urllib.request.urlopen(req, timeout=120) as r:
+        with urllib.request.build_opener(HttpsOnly).open(req, timeout=120) as r:
             data = r.read(MAX_BYTES + 1)
         if len(data) > MAX_BYTES:
             raise GetError("The file at %s is too large." % url)
@@ -102,25 +111,32 @@ class Getter:
             return []                                    # already here
         row = self.catalog(remote=True).get(pid) or self.catalog(remote=False).get(pid)
         if not row:
-            raise GetError("The %s plugin is not on this machine%s. Get its file from the MeshFu project and add it under Plugins, Install from file."
+            raise GetError("The %s plugin is not on this machine%s. Get its file from the MeshFu project and add it in the Plugin manager under Install a plugin file."
                            % (pid, "" if not self.is_dark() else ", and MeshFu is dark, so it is not fetched from the internet"))
-        where = row["where"]
+        where = str(row["where"])
+        if not re.fullmatch(r"[0-9a-f]{64}", str(row.get("sha256") or "")):
+            raise GetError("The %s plugin has no SHA-256 in its list: it was not installed." % pid)
         try:
-            data = open(where, "rb").read() if not where.startswith("http") else self._fetch(where)
-        except (OSError, Exception) as e:
+            if where.startswith("http"):
+                data = self._fetch(where)
+            else:
+                if os.path.getsize(where) > MAX_BYTES:
+                    raise GetError("The file is too large.")
+                with open(where, "rb") as fh:
+                    data = fh.read()
+        except Exception as e:
             raise GetError("The %s plugin could not be fetched: %s" % (pid, str(e)[:160] or e.__class__.__name__))
-        if row.get("sha256") and hashlib.sha256(data).hexdigest() != row["sha256"]:
+        if len(data) > MAX_BYTES or hashlib.sha256(data).hexdigest() != row["sha256"]:
             raise GetError("The %s plugin file does not match its list (SHA-256): it was not installed." % pid)
         dest = os.path.join(self.data_dir, "plugins")
         os.makedirs(dest, exist_ok=True)
         try:
-            info = P.unpack(data, dest)
+            # checked before anything installed is replaced: an unsigned file never takes an installed copy's place
+            info = P.unpack(data, dest, official_only=True)
         except P.PackageError as e:
+            if "not signed by the MeshFu project" in str(e):
+                raise GetError("The %s plugin file is not signed by the MeshFu project: it was not installed." % pid)
             raise GetError("The %s plugin file was refused: %s" % (pid, e))
-        if info["trust"] != "official":
-            import shutil
-            shutil.rmtree(info["folder"], ignore_errors=True)
-            raise GetError("The %s plugin file is not signed by the MeshFu project: it was not installed." % pid)
         done = []
         for dep in info["manifest"].get("depends", []):
             done += self.get(dep, seen)

@@ -24,7 +24,14 @@ def wordy(s):
 
 def sentence(s):
     t = s.strip()
-    return wordy(t) and not SKIP.search(t) and (re.search(r"[A-Za-z] [A-Za-z(]", t) is not None and re.match(r"[A-Z\"'(»]", t) is not None or re.fullmatch(r"[A-Z][a-z]{2,}[a-z…:.!?]*", t) is not None)
+    if not wordy(t) or SKIP.search(t):
+        return False
+    if re.fullmatch(r"[A-Z][a-z]{2,}[a-z…:.!?]*", t):
+        return True
+    if re.match(r"\{\d+\}", t):                 # it starts with a value: "{0} could not be found: {1}"
+        # but not a piece of SQL ("{0} IS NOT NULL AND ..."), markup ("{0}<strokeColor ...") or an IRC reply ("{0} :No such room")
+        return re.search(r"[A-Za-z]{2,} [A-Za-z(]{2,}", t) is not None and not re.search(r"[<>=]|\bIS (NOT )?NULL\b|^\{\d+\} :", t)
+    return re.search(r"[A-Za-z] [A-Za-z(]", t) is not None and re.match(r"[A-Z\"'(»]", t) is not None
 
 
 def numbered(s):
@@ -133,7 +140,8 @@ def main():
         i = args.index("--plugins")
         plugins = args[i + 1]
         del args[i:i + 2]
-    out = set(json.load(open(args[0], encoding="utf-8"))) if args else set()
+    page = set(json.load(open(args[0], encoding="utf-8"))) if args else set()
+    out = set(page)
     if plugins:
         from_plugins_repo(os.path.abspath(plugins), out)
     for folder, _d, names in os.walk(os.path.join(ROOT, "meshfu")):
@@ -145,7 +153,8 @@ def main():
                 from_python(p, out)
             elif n.endswith(".html") and os.path.basename(folder) == "plugins":
                 from_plugin(p, out)
-    out = sorted(" ".join(s.split()) for s in out if 1 < len(s.strip()) < 700)
+    # one letter is kept only from the page's list, where it was handed to t() on purpose (compass points: N, E, S, W)
+    out = sorted(" ".join(s.split()) for s in out if (1 < len(s.strip()) or s in page) and len(s.strip()) < 700)
     json.dump(sorted(set(out)), sys.stdout, ensure_ascii=False, indent=1)
 
 

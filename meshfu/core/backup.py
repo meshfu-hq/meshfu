@@ -4,7 +4,7 @@ In it: the database (accounts, radios, messages, nodes, routes, settings), the k
 plugins, the radios' own backups and the transceiver settings file. Not in it: what can be made or fetched again
 (place-name files, printed maps, map segments). THE FILE HOLDS KEYS AND PASSWORD HASHES: keep it like a key.
 """
-import io, os, sqlite3, tarfile, tempfile, time
+import io, os, shutil, sqlite3, tarfile, tempfile, time
 
 PARTS = ("secret.key", "sticks.json")
 FOLDERS = ("plugins", "backups", "pictures", "lang")
@@ -56,10 +56,9 @@ def restore(cfg, in_path, replace=False):
                 continue
             dest = os.path.join(cfg.data_dir, n)
             os.makedirs(os.path.dirname(dest), exist_ok=True)
-            data = tar.extractfile(m).read()
             fd = os.open(dest + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(data)
+            with os.fdopen(fd, "wb") as fh, tar.extractfile(m) as src:
+                shutil.copyfileobj(src, fh, 1 << 20)                # in pieces: a large database need not fit in memory
             os.replace(dest + ".new", dest)
             done.append(n)
     for extra in ("meshfu.db-wal", "meshfu.db-shm"):          # leftovers of the old database would spoil the new one

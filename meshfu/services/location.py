@@ -10,7 +10,7 @@ Sources (each can be switched on or off; the order of preference can be changed)
   fixed    a place set by hand or by another program (PUT /api/location)
 
 Every fix carries its source, its time and how good it is. Nothing here asks the internet where the server is."""
-import asyncio, json, math, shutil, time
+import os, re, asyncio, json, math, shutil, time
 
 KINDS = ("gpsd", "nmea", "modem", "radio", "browser", "fixed")
 MAX_AGE = {"gpsd": 30, "nmea": 30, "modem": 90, "radio": 900, "browser": 120, "fixed": None}
@@ -28,6 +28,52 @@ def distance_m(a, b):
 
 def valid(lat, lon):
     return isinstance(lat, (int, float)) and isinstance(lon, (int, float)) and -90 <= lat <= 90 and -180 <= lon <= 180 and not (lat == 0 and lon == 0)
+
+
+def in_container():
+    """Whether MeshFu runs in a container (Docker or Podman)."""
+    return os.path.exists("/.dockerenv") or os.path.exists("/run/.containerenv")
+
+
+def own_network(netdev="/proc/net/dev"):
+    """Whether MeshFu runs in a container with a network of its own, where 127.0.0.1 is the container and not the
+    computer. A container on the computer's own network (network_mode: host, as compose.yaml has it) sees the
+    computer's interfaces (enp3s0, wlan0, docker0...); one with its own network sees only lo and eth0, eth1..."""
+    if not in_container():
+        return False
+    try:
+        with open(netdev) as f:
+            names = [line.split(":", 1)[0].strip() for line in f.readlines()[2:] if ":" in line]
+    except OSError:
+        return True
+    return all(n == "lo" or re.fullmatch(r"eth\d+", n) for n in names)
+
+
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+
+
+def the_computer(route="/proc/net/route", resolve=None):
+    """The addresses at which a container on a network of its own reaches the computer it runs on: the name Docker
+    gives it where the setup has one (host.docker.internal), then the container network's gateway."""
+    import socket
+    out = []
+    try:
+        for info in (resolve or socket.getaddrinfo)("host.docker.internal", None, socket.AF_INET):
+            if info[4][0] not in out:
+                out.append(info[4][0])
+    except OSError:
+        pass
+    try:
+        with open(route) as f:
+            for line in f.readlines()[1:]:
+                parts = line.split()
+                if len(parts) > 2 and parts[1] == "00000000" and parts[2] != "00000000":     # the default route: its gateway, low byte first
+                    gw = ".".join(str(int(parts[2][i:i + 2], 16)) for i in (6, 4, 2, 0))
+                    if gw not in out:
+                        out.append(gw)
+    except (OSError, ValueError):
+        pass
+    return out
 
 
 def parse_gpsd(line):
@@ -79,6 +125,17 @@ def parse_nmea(line):
     return out if valid(out["lat"], out["lon"]) else None
 
 
+MODEM_NOT_ALLOWED = ("ModemManager will not give MeshFu the modem's position: it answers root and people logged in at the computer. "
+                     "If gpsd on the computer reads the modem's GPS, use the GPS (gpsd) source instead and disable this one "
+                     "(see \"GPS and cellular modems\" in the container guide).")
+
+
+def not_allowed(text):
+    """Whether what a tool wrote says the computer's service refused the asker (polkit, the message bus)."""
+    text = (text or "").lower()
+    return any(w in text for w in ("not authorized", "unauthorized", "accessdenied", "access denied"))
+
+
 def parse_mmcli(text):
     """Output of `mmcli -m any --location-get -J` -> (fix fields or None, words about what the modem gave)."""
     try:
@@ -115,9 +172,11 @@ class Location:
         self.store, self.radios = store, radios
         self.conf = dict(DEFAULTS, **(store.pref("location") or {}))
         self.fixes, self.notes = {}, {}             # kind -> latest fix; kind -> words about the source's state
+        self.via = {}                               # kind -> the address it is read at, when not the one set
         self.best = None
         self._tasks, self._written = [], {}
         self._mmcli = mmcli or shutil.which("mmcli")
+        self.modem_timeout = 15                  # seconds an mmcli call may take before it is stopped
         self.follow_s = lambda: FOLLOW_S         # set by the server: how often, at most, a following radio is rewritten
         radios.hub.listeners.append(self._on_event)
         # what is known at once (a fixed position) is the position from the start, so pages loaded while the server
@@ -198,10 +257,20 @@ class Location:
             f = self._fresh(k, now)
             conf = self.conf.get(k) if isinstance(self.conf.get(k), dict) else {}
             sources.append({"kind": k, "on": k == "fixed" or bool(conf.get("on", True)), "addr": conf.get("addr"), "fix": f,
+                            "via": self.via.get(k, ""),      # the address it is read at, when that is not the one set (a container on a network of its own)
                             "note": self.notes.get(k, "") if not f else "", "in_use": bool(f and self.best and f["source"] == self.best["source"])})
         return {"fix": self.best, "sources": sources, "order": self.conf["order"], "fixed": self.conf.get("fixed"), "follow": self.conf.get("follow") or {}, "blur": self.conf.get("blur") or {}}
 
     def _on_event(self, radio_id, kind, data):
+        # a radio that follows the server and has not been given the position since MeshFu started (it was not ready
+        # then): given it when it says it is there. A source that waits for a position to begin (online aircraft and
+        # ships) says so while "connecting", and is stuck without this.
+        if kind == "status" and radio_id and (self.conf.get("follow") or {}).get(radio_id) and radio_id not in self._written \
+                and (data or {}).get("state") in ("connected", "connecting"):
+            try:
+                self._follow()
+            except RuntimeError:
+                pass                                 # not on the server's own loop: the next fix or state brings it
         # a radio's own position counts as a source when it comes from the radio itself, not from what this server wrote to it
         if kind == "node" and radio_id and data and data.get("lat") is not None:
             p = self.radios.host.get(radio_id)
@@ -220,7 +289,15 @@ class Location:
             if last and (time.time() - last[2] < max(60, self.follow_s()) or distance_m(here, last[:2]) < FOLLOW_M):
                 continue
             self._written[rid] = (here[0], here[1], time.time())
-            asyncio.get_running_loop().create_task(self.write(rid))
+            asyncio.get_running_loop().create_task(self._write_follower(rid))
+
+    async def _write_follower(self, rid):
+        """Give a following radio the server's position. One that cannot take it now (not started yet, not connected)
+        gets it when it is ready: its next word about its state brings it (see _on_event)."""
+        try:
+            await self.write(rid)
+        except Exception:
+            self._written.pop(rid, None)
 
     async def write(self, radio_id):
         """Tell a radio where the server is, once."""
@@ -230,6 +307,7 @@ class Location:
         self.conf["written"] = dict(self.conf.get("written") or {}, **{radio_id: [lat, lon]})
         self.save()
         await self.radios.proc(radio_id).call("set_position", lat=lat, lon=lon, alt=alt)
+        self._written[radio_id] = (self.best["lat"], self.best["lon"], time.time())
 
     def set_blur(self, radio_id, meters):
         """How coarsely the server's position is given to a radio: 0 for exact, otherwise a grid of about this many meters."""
@@ -274,16 +352,33 @@ class Location:
         """Read lines from tcp:HOST:PORT, HOST:PORT or a serial device, for as long as the source is on."""
         addr = addr[4:] if addr.startswith("tcp:") else addr
         while True:
+            via, connected, writer, pipe = None, False, None, None
             try:
                 if addr.startswith("/") or addr.startswith("serial:"):
-                    reader = await self._serial(addr.replace("serial:", "", 1))
-                    writer = None
+                    reader, pipe = await self._serial(addr.replace("serial:", "", 1))
                 else:
                     host, _, port = addr.rpartition(":")
-                    reader, writer = await asyncio.wait_for(asyncio.open_connection(host, int(port)), 8)
+                    try:
+                        reader, writer = await asyncio.wait_for(asyncio.open_connection(host, int(port)), 8)
+                    except (OSError, asyncio.TimeoutError):
+                        # a container on a network of its own: 127.0.0.1 here is the container, so the same port is
+                        # tried on the computer itself (where gpsd, or a relay to it, listens on the container network)
+                        reader = None
+                        if own_network() and host.strip("[]") in LOOPBACK:
+                            for there in the_computer():
+                                try:
+                                    reader, writer = await asyncio.wait_for(asyncio.open_connection(there, int(port)), 5)
+                                    via = there
+                                    break
+                                except (OSError, asyncio.TimeoutError):
+                                    continue
+                        if reader is None:
+                            raise
                     if hello:
                         writer.write(hello)
-                self.notes[kind] = "Connected, waiting for a fix"
+                connected = True
+                self.via[kind] = "%s:%s" % (via, port) if via else ""
+                self.notes[kind] = "Connected through the computer's address %s, waiting for a fix" % via if via else "Connected, waiting for a fix"
                 while True:
                     line = await asyncio.wait_for(reader.readline(), 60)
                     if not line:
@@ -294,22 +389,63 @@ class Location:
             except asyncio.CancelledError:
                 raise
             except Exception as e:
+                self.via.pop(kind, None)
                 self.notes[kind] = "Can't reach %s (%s)" % (addr, str(e)[:80] or e.__class__.__name__)
+                host = addr.rpartition(":")[0].strip("[]")
+                if connected:                    # it was reached, then went quiet or closed: tried again shortly
+                    self.notes[kind] = "The connection to %s stopped (%s). MeshFu will try again." % (via or addr, str(e)[:80] or e.__class__.__name__)
+                elif own_network() and host in LOOPBACK:
+                    # a container on a network of its own: gpsd runs on the computer, and 127.0.0.1 here is the container itself
+                    self.notes[kind] = ("Can't reach %s. MeshFu runs in a container with a network of its own, where 127.0.0.1 is the container itself, not the computer. "
+                                        "MeshFu also tried the computer's own address, where nothing answered on that port. "
+                                        "Have gpsd on the computer also listen on the container network's address, or run the relay beside MeshFu "
+                                        "(see \"GPS and cellular modems\" in the container guide)." % addr)
+                elif in_container() and (addr.startswith("/") or addr.startswith("serial:")) and not os.path.exists(addr.replace("serial:", "", 1)):
+                    self.notes[kind] = ("%s is not inside MeshFu's container. Pass the device into the container, or read it through gpsd on the computer "
+                                        "(see \"GPS and cellular modems\" in the container guide)." % addr.replace("serial:", "", 1))
+            finally:
+                for end in (writer, pipe):               # the old connection is closed before a new one is opened
+                    if end is not None:
+                        try:
+                            end.close()
+                        except Exception:
+                            pass
             await asyncio.sleep(20)
 
     async def _serial(self, device):
+        """A reader on the device, and the pipe to close when done with it."""
         loop = asyncio.get_running_loop()
         reader = asyncio.StreamReader()
         f = await loop.run_in_executor(None, lambda: open(device, "rb", buffering=0))
-        await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), f)
-        return reader
+        try:
+            pipe, _ = await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), f)
+        except BaseException:
+            f.close()
+            raise
+        return reader, pipe
 
     async def _modem(self):
         while True:
             try:
-                proc = await asyncio.create_subprocess_exec(self._mmcli, "-m", "any", "--location-get", "-J", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-                out, _ = await asyncio.wait_for(proc.communicate(), 15)
+                proc = await asyncio.create_subprocess_exec(self._mmcli, "-m", "any", "--location-get", "-J", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+                try:
+                    out, err = await asyncio.wait_for(proc.communicate(), self.modem_timeout)
+                except BaseException:
+                    # a hung mmcli (ModemManager stuck) is stopped, not left running beside the next one
+                    if proc.returncode is None:
+                        try:
+                            proc.kill()
+                        except ProcessLookupError:
+                            pass
+                    raise
                 fix, words = parse_mmcli(out.decode("utf-8", "replace")) if proc.returncode == 0 else (None, "No modem found")
+                if proc.returncode != 0 and not_allowed(err.decode("utf-8", "replace")):
+                    # the modem is there, but ModemManager answers only root and people logged in at the computer
+                    words = MODEM_NOT_ALLOWED
+                elif proc.returncode != 0 and in_container() and not os.path.exists("/run/dbus/system_bus_socket"):
+                    # ModemManager runs on the computer and answers over its system message bus, which the container has not got
+                    words = ("ModemManager on the computer can't be reached from inside MeshFu's container. If gpsd on the computer reads the "
+                             "modem's GPS, use the GPS (gpsd) source instead and disable this one (see \"GPS and cellular modems\" in the container guide).")
                 self.notes["modem"] = words
                 if fix:
                     self.offer("modem", fix["lat"], fix["lon"], fix.get("alt"))

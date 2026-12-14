@@ -76,7 +76,7 @@
   type Row = { t: ThemeDef; key: string; n: number }
   function rows<T extends ThemeDef>(list: T[], key: (t: T) => string): Row[] { return list.map((t, n) => ({ t, key: key(t), n })) }
   const themeSort = sorter<Row>('look-themes', {
-    order: { label: 'Usual order', get: (x) => x.n, kind: 'order' },
+    order: { label: 'Default order', get: (x) => x.n, kind: 'order' },
     name: { label: 'Name', get: (x) => (x.key === 'my:' + editing && before ? before.name : x.t.name) },     // a theme being renamed stays put until it is done
     use: { label: 'In use', get: (x) => prefs.theme === x.key, kind: 'flag' },
     dflt: { label: 'Server default', get: (x) => offered.dflt === x.key, kind: 'flag' },
@@ -100,7 +100,7 @@
       {#if prefs.theme !== key}<button class="mini" onclick={() => use(key)}>Use</button>{/if}
       <button class="mini" onclick={() => duplicate(t)} title="A copy of your own, to change">Duplicate</button>
       {#if kind === 'mine'}
-        <button class="mini" onclick={() => (editing === t.id ? undo() : startEdit(t.id))}>{editing === t.id ? 'Close' : 'Edit'}</button>
+        <button class="mini" onclick={() => { if (editing === t.id) { editing = ''; before = null } else startEdit(t.id) }} title={editing === t.id ? 'Close the editor and keep the changes' : undefined}>{editing === t.id ? 'Close' : 'Edit'}</button>
         <button class="mini" onclick={() => download(t)}>Export</button>
         {#if admin}<button class="mini" onclick={() => offer(t)} title="Everyone on this server can then choose it">Offer to everyone</button>{/if}
         <button class="mini danger" onclick={() => remove(t)}>Delete</button>
@@ -108,14 +108,14 @@
         <button class="mini" onclick={() => download(t)}>Export</button>
       {/if}
       {#if admin && kind === 'server'}<button class="mini" onclick={() => withdraw(t)}>Stop offering</button>{/if}
-      {#if admin && offered.dflt !== key}<button class="mini" onclick={() => setDefault(key)} title="The theme a device starts with until its user picks one">Make default</button>{/if}
+      {#if admin && kind !== 'mine' && offered.dflt !== key}<button class="mini" onclick={() => setDefault(key)} title="The theme a device starts with until its user picks one">Set as default</button>{/if}
     </span>
   </div>
   {#if kind === 'mine' && editing === t.id && editTheme}
     <div class="editor">
       <div class="row wrap">
         <label class="row" style="margin:0">Name <input value={editTheme.name} maxlength="40" oninput={(e) => change(t.id, { name: e.currentTarget.value })} style="max-width:14em" /></label>
-        <label class="row" style="margin:0">Underneath <select value={editTheme.base} onchange={(e) => change(t.id, { base: e.currentTarget.value === 'dark' ? 'dark' : 'light' })} style="width:auto">
+        <label class="row" style="margin:0">Base <select value={editTheme.base} onchange={(e) => change(t.id, { base: e.currentTarget.value === 'dark' ? 'dark' : 'light' })} style="width:auto">
           <option value="light">Light (dark text on light)</option><option value="dark">Dark (light text on dark)</option></select></label>
       </div>
       <div class="colors">
@@ -141,7 +141,7 @@
   <div class="head small">Built in</div>
   {#each themeSort.sort(rows(BUILTIN, (t) => t.key)) as x (x.key)}{@render row(x.t, x.key, 'builtin')}{/each}
   {#if offered.themes.length}
-    <div class="head small">Offered by this server</div>
+    <div class="head small">Provided by this server</div>
     {#each themeSort.sort(rows(offered.themes, (t) => 'srv:' + t.id)) as x (x.key)}{@render row(x.t, x.key, 'server')}{/each}
   {/if}
   <div class="head small">Yours, on this device</div>

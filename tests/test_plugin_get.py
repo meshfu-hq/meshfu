@@ -56,3 +56,27 @@ def test_get_from_the_store_switches_on_and_runs_at_once(tmp_path, monkeypatch):
         c.app.state.plugin_getter.is_dark = lambda: True
         r = c.post("/api/plugins/v2-get", json={"id": "hello"}, headers=H)
         assert r.status_code == 409 and "does not match" in r.json()["detail"]
+
+
+def test_an_unsigned_file_never_replaces_the_installed_copy_and_a_list_needs_sha256(tmp_path, monkeypatch):
+    from meshfu.plugin_host.getter import Getter, GetError
+    priv, pub = P.new_key()
+    monkeypatch.setattr(P, "official_keys", lambda: {})                 # nothing counts as signed: the file is unchecked
+    f = bundle(tmp_path, priv)
+    installed = tmp_path / "data" / "plugins" / "hello" / "1.0.0"
+    installed.mkdir(parents=True)
+    (installed / "kept.txt").write_text("x")
+
+    class Host:
+        entries = {}
+    rows = [{"id": "hello", "version": "1.0.0", "machine": "any", "file": f.name, "sha256": hashlib.sha256(f.read_bytes()).hexdigest()}]
+    (tmp_path / "store" / "plugins.json").write_text(json.dumps(rows))
+    monkeypatch.setenv("MESHFU_PLUGIN_STORE", str(tmp_path / "store"))
+    g = Getter(Host(), str(tmp_path / "data"), "0.99.0", is_dark=lambda: True)
+    with pytest.raises(GetError, match="not signed"):
+        g.get("hello")
+    assert (installed / "kept.txt").is_file()
+    del rows[0]["sha256"]
+    (tmp_path / "store" / "plugins.json").write_text(json.dumps(rows))
+    with pytest.raises(GetError, match="SHA-256"):
+        g.get("hello")

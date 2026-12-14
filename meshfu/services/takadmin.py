@@ -25,11 +25,16 @@ KINDS = {
                       "main": "opentakserver", "manage": False, "users": True, "login": True, "api": "http://127.0.0.1:8081"},
     "freetakserver": {"name": "FreeTAKServer", "containers": ["freetakserver"], "main": "freetakserver", "manage": False, "certs": True, "simple": True, "api": "http://127.0.0.1:19023"},
 }
-# voice and video beside the TAK servers: MeshFu can also make these two containers itself ("install")
-KINDS["mumble"] = {"name": "Mumble voice server", "containers": ["meshfu-mumble"], "main": "meshfu-mumble", "manage": False, "ports": {"stream_port": 64738},
-                   "install": {"image": "mumblevoip/mumble-server:latest", "publish": [("stream_port", 64738, "tcp"), ("stream_port", 64738, "udp")], "volume": ("meshfu-mumble-data", "/data"),
+# voice and video beside the TAK servers: MeshFu can also make these two containers itself ("install"), from their makers'
+# images as published. The containers carry the programs' own names, not MeshFu's (a server saved before 2026-12-12
+# keeps the names it was saved with, meshfu-mumble and meshfu-mediamtx, and its stored data). What tells MeshFu that a
+# container is one it made is a label on the container, so that it never starts, stops, removes or replaces another
+# program's container that happens to have the same name.
+MADE = "com.meshfu.made"
+KINDS["mumble"] = {"name": "Mumble voice server", "containers": ["mumble-server"], "main": "mumble-server", "manage": False, "ports": {"stream_port": 64738},
+                   "install": {"image": "mumblevoip/mumble-server:latest", "publish": [("stream_port", 64738, "tcp"), ("stream_port", 64738, "udp")], "volume": "/data",
                                "secrets": {"join": "MUMBLE_CONFIG_SERVER_PASSWORD", "superuser": "MUMBLE_SUPERUSER_PASSWORD"}, "env": {"MUMBLE_CONFIG_WELCOMETEXT": "Voice for the team. Served beside MeshFu."}}}
-KINDS["mediamtx"] = {"name": "Video relay (MediaMTX)", "containers": ["meshfu-mediamtx"], "main": "meshfu-mediamtx", "manage": False, "ports": {"stream_port": 8554, "api_port": 8888, "enroll_port": 8889},
+KINDS["mediamtx"] = {"name": "Video relay (MediaMTX)", "containers": ["mediamtx"], "main": "mediamtx", "manage": False, "ports": {"stream_port": 8554, "api_port": 8888, "enroll_port": 8889},
                      "install": {"image": "bluenviron/mediamtx:latest-ffmpeg", "publish": [("stream_port", 8554, "tcp"), ("api_port", 8888, "tcp"), ("enroll_port", 8889, "tcp")],
                                  "secrets": {}, "env": {"MTX_API": "yes", "MTX_APIADDRESS": ":9997"}}}
 NOT_CLIENTS = ("ca", "root-ca", "takserver", "truststore", "fed-truststore")
@@ -38,6 +43,11 @@ HOME = "/opt/tak"
 
 class TakAdminError(Exception):
     pass
+
+
+def _is_ours(name, label):
+    """A container MeshFu made carries its label; one made before 2026-12-12 has a name that begins with meshfu-."""
+    return label == "1" or name.startswith("meshfu-")
 
 
 def _name(value, what="name"):
@@ -81,7 +91,7 @@ class TakAdmin:
     def save_server(self, body):
         kind = body.get("kind")
         if kind not in KINDS:
-            raise TakAdminError("Choose the kind of server.")
+            raise TakAdminError("Choose a server type.")
         containers = [_name(n, "container name") for n in (body.get("containers") or KINDS[kind]["containers"])][:12]
         main = _name(body.get("main") or (KINDS[kind]["main"] if KINDS[kind]["main"] in containers else containers[-1]), "container name")
         if main not in containers:
@@ -151,10 +161,14 @@ class TakAdmin:
     def status(self, sid):
         s = self._server(sid)
         rows = []
+        makes = bool(KINDS[s["kind"]].get("install"))
         for n in s["containers"]:
-            out = self._d("ps", "-a", "--filter", "name=^/?%s$" % n, "--format", "{{.State}}|{{.Status}}|{{.Image}}", timeout=20).strip().splitlines()
-            state, status, image = (out[0].split("|") + ["", "", ""])[:3] if out else ("missing", "No such container", "")
-            rows.append({"name": n, "state": state, "status": status, "image": image, "cpu": "", "mem": ""})
+            out = self._d("ps", "-a", "--filter", "name=^/?%s$" % n, "--format", '{{.State}}|{{.Status}}|{{.Image}}|{{.Label "%s"}}' % MADE, timeout=20).strip().splitlines()
+            state, status, image, label = (out[0].split("|") + ["", "", "", ""])[:4] if out else ("missing", "Container not found", "", "")
+            row = {"name": n, "state": state, "status": status, "image": image, "cpu": "", "mem": ""}
+            if makes and out and not _is_ours(n, label):
+                row["other"] = True                         # a container of that name that MeshFu did not make: shown, never touched
+            rows.append(row)
         up = [r["name"] for r in rows if r["state"] == "running"]
         if up:
             for line in self._d("stats", "--no-stream", "--format", "{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}", *up, timeout=30, check=False).splitlines():
@@ -164,6 +178,19 @@ class TakAdmin:
                         r["cpu"], r["mem"] = f[1], f[2].split("/")[0].strip()
         return {"id": sid, "containers": rows, "running": len(up), "of": len(rows), "t": time.time()}
 
+    def _made(self, name):
+        """None: there is no such container. True: MeshFu made it. False: it is another program's."""
+        out = self._d("ps", "-a", "--filter", "name=^/?%s$" % name, "--format", '{{.Label "%s"}}|{{.State}}' % MADE, timeout=20).strip().splitlines()
+        return _is_ours(name, out[0].split("|", 1)[0]) if out else None
+
+    def _leave_alone(self, s, names):
+        """Raises when one of these containers exists and MeshFu did not make it. Only for the kinds MeshFu makes itself:
+        a TAK server's containers are its owner's, named by them, and managed as they are."""
+        if KINDS[s["kind"]].get("install"):
+            for n in names:
+                if self._made(n) is False:
+                    raise TakAdminError("A container named %s is on this machine, and MeshFu did not make it. MeshFu leaves it alone: remove or rename it yourself to use this name." % n)
+
     def control(self, sid, action, only=None):
         """start (in order), stop (in reverse order) or restart: all of a server's containers, or one."""
         s = self._server(sid)
@@ -172,6 +199,7 @@ class TakAdmin:
         names = [_name(only, "container name")] if only else list(s["containers"])
         if only and only not in s["containers"]:
             raise TakAdminError("That container is not part of this server.")
+        self._leave_alone(s, names)
         problems = []
         for step in (["stop", "start"] if action == "restart" else [action]):
             for n in (reversed(names) if step == "stop" else names):
@@ -193,7 +221,13 @@ class TakAdmin:
         if s["kind"] == "official" and container == s["main"]:
             text = self._exec(s, "sh", "-c", 'cd %s/logs && tail -n "$1" takserver-messaging.log takserver-api.log 2>/dev/null || tail -n "$1" takserver.log' % HOME, "_", str(lines), timeout=30, check=False)
         else:
-            p = subprocess.run(TOOLS[self.conf()["tool"]] + ["logs", "--tail", str(lines), container], capture_output=True, timeout=30)
+            cmd = TOOLS[self.conf()["tool"]] + ["logs", "--tail", str(lines), container]
+            try:                                         # not _d: a container writes its log to both outputs, and both are wanted
+                p = subprocess.run(cmd, capture_output=True, timeout=30)
+            except FileNotFoundError:
+                raise TakAdminError("The container tool (%s) is not installed on this machine." % cmd[0])
+            except subprocess.TimeoutExpired:
+                raise TakAdminError("The container tool did not answer in 30 seconds.")
             text = (p.stdout + p.stderr).decode("utf-8", "replace")
         return {"container": container, "text": text[-200000:]}
 
@@ -366,17 +400,18 @@ class TakAdmin:
         if not spec:
             raise TakAdminError("MeshFu does not install this kind of server.")
         name = s["main"]
-        if self._d("ps", "-a", "--filter", "name=^/?%s$" % name, "--format", "{{.State}}", timeout=20).strip():
+        self._leave_alone(s, [name])
+        if self._made(name):
             raise TakAdminError("The container %s already exists. Start it, or remove it first." % name)
         made = {key: rnd.token_urlsafe(12) for key in spec["secrets"]}
-        args = ["run", "-d", "--name", name, "--restart", "unless-stopped"]
+        args = ["run", "-d", "--name", name, "--label", MADE + "=1", "--restart", "unless-stopped"]
         for field, inside, proto in spec["publish"]:
             host_port = int(s.get(field) or 0)
             if not host_port:
                 continue
             args += ["-p", ("127.0.0.1:%d:%d" % (host_port, inside)) if proto == "local" else "%d:%d/%s" % (host_port, inside, proto)]
-        if spec.get("volume"):
-            args += ["-v", "%s:%s" % spec["volume"]]
+        if spec.get("volume"):                              # its stored data, named after the container: an older install keeps the volume it has
+            args += ["-v", "%s-data:%s" % (name, spec["volume"])]
         fd, path = tempfile.mkstemp(dir=self.data_dir, prefix="env-")
         try:
             with os.fdopen(fd, "w") as fh:
@@ -384,7 +419,11 @@ class TakAdmin:
                     fh.write("%s=%s\n" % (k, v))
                 for key, var in spec["secrets"].items():
                     fh.write("%s=%s\n" % (var, made[key]))
-            self._d(*args, "--env-file", path, spec["image"], timeout=600)
+            try:
+                self._d(*args, "--env-file", path, spec["image"], timeout=600)
+            except TakAdminError:
+                self._d("rm", "-f", name, timeout=60, check=False)      # a container made but not started (port taken) would block the next Install, with passwords nobody kept
+                raise
         finally:
             os.remove(path)
         c = self.conf()
@@ -399,6 +438,7 @@ class TakAdmin:
         s = self._server(sid)
         if not KINDS[s["kind"]].get("install"):
             raise TakAdminError("MeshFu does not remove this kind of server.")
+        self._leave_alone(s, [s["main"]])
         self._d("rm", "-f", s["main"], timeout=60)
         return self.status(sid)
 

@@ -132,9 +132,10 @@ def check(m):
     for c in comps:
         if not isinstance(c, dict) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", str(c.get("id", ""))) or not c.get("name") or not c.get("site") \
                 or not c.get("version") or not c.get("license") or c.get("install") not in ("wheel", "file") \
-                or (c.get("sha256") and not re.fullmatch(r"[0-9a-f]{64}", str(c["sha256"]))) \
+                or not re.fullmatch(r"[0-9a-f]{64}", str(c.get("sha256") or "")) \
+                or (c.get("url") and not str(c["url"]).startswith("https://")) \
                 or not isinstance(c.get("needed_by", []), list):
-            raise ManifestError("Each component needs an id, a name, a site, a version, a license, install (wheel or file) and a valid sha256.")
+            raise ManifestError("Each component needs an id, a name, a site, a version, a license, install (wheel or file), a valid sha256 and, if it has a url, an https one.")
     uses = m.setdefault("uses", [])                  # plugins whose services it uses when they are there (not needed to run)
     if not isinstance(uses, list) or any(not isinstance(t, str) or not ID.match(t) for t in uses):
         raise ManifestError("uses lists plugin ids.")
@@ -144,6 +145,8 @@ def check(m):
     m.setdefault("meshfu", "")
     m.setdefault("about", "")
     m.setdefault("icon", "")
+    if not isinstance(m.setdefault("bundle", ""), str) or (m["bundle"] and not ID.match(m["bundle"])):
+        raise ManifestError("bundle is the id of a bundle (services/plugins.py BUNDLES), for example \"tak\".")
     m.setdefault("project", "")
     m.setdefault("on", False)
     m.setdefault("lite", False)

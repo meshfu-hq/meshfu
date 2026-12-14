@@ -1,7 +1,7 @@
 """Route files: GPX, KML and TAK data packages, for a saved route (the TAK Server's packages use them). The routes
 themselves belong to the Plan and print plugin."""
 import io, uuid, zipfile
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, quoteattr
 
 
 def gpx(route):
@@ -24,9 +24,9 @@ def tak_package(name, files):
     buf = io.BytesIO()
     uid = str(uuid.uuid4())
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        contents = "".join('<Content ignore="false" zipEntry="%s"/>' % escape(n) for n in files)
-        z.writestr("MANIFEST/manifest.xml", '<MissionPackageManifest version="2"><Configuration><Parameter name="uid" value="%s"/><Parameter name="name" value="%s"/>'
-                   '</Configuration><Contents>%s</Contents></MissionPackageManifest>' % (uid, escape(name), contents))
+        contents = "".join('<Content ignore="false" zipEntry=%s/>' % quoteattr(n) for n in files)        # quoteattr: a quote in a name cannot break the XML
+        z.writestr("MANIFEST/manifest.xml", '<MissionPackageManifest version="2"><Configuration><Parameter name="uid" value="%s"/><Parameter name="name" value=%s/>'
+                   '</Configuration><Contents>%s</Contents></MissionPackageManifest>' % (uid, quoteattr(name), contents))
         for n, src in files.items():
             if isinstance(src, (bytes, bytearray)):
                 z.writestr(n, src)

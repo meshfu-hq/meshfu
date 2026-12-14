@@ -7,16 +7,15 @@
   import { app, say } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import { look, themeVars } from '../lib/prefs.svelte'
-  import { makeMeshfu, pluginRunning } from '../lib/pluginsdk.svelte'
+  import { makeMeshfu, pluginRunning, pluginList, pagePart, ownRoute } from '../lib/pluginsdk.svelte'
 
   let { id }: { id: string } = $props()
   let host = $state<HTMLDivElement>(), frame = $state<HTMLIFrameElement>(), error = $state(''), mode = $state<'module' | 'frame' | ''>('')
   let mod: any = null, info: any = null
 
-  // a plugin may call only its own routes
-  const mine = (path: string) => !!info && (path.startsWith('/api/p/' + id + '/') || path === '/api/p/' + id || (info.routes || []).some((r: string) => path === r || path.startsWith(r + '/') || path.startsWith(r + '?')))
+  // a plugin may call only its own routes (the path resolved first: see ownRoute)
   const bridge = () => ({
-    api: (path: string, method = 'GET', body?: any) => { if (!mine(path)) throw new Error('A plugin may call only its own routes.'); return api(path, method, body) },
+    api: (path: string, method = 'GET', body?: any) => { const p = info ? ownRoute(path, id, info.routes || []) : null; if (!p) throw new Error('A plugin may call only its own routes.'); return api(p, method, body) },
     me: () => ({ name: app.me.name, role: app.me.role }),
     theme: () => ({ mode: look.theme, vars: themeVars() }),
     say: (text: string) => say(String(text).slice(0, 200)),
@@ -34,15 +33,14 @@
 
   onMount(async () => {
     try {
-      const all = await api('/api/plugins/v2')
+      const all = await pluginList()
       info = all.plugins.find((p: any) => p.id === id)
-      if (!info || !info.enabled) { error = 'This plugin is switched off.'; return }
-      const routes = await api('/api/plugins/v2-routes/' + id).catch(() => ({ routes: [] }))
-      info.routes = routes.routes
+      if (!info || !info.enabled) { error = 'This plugin is disabled.'; return }
+      if (!info.routes) info.routes = (await api('/api/plugins/v2-routes/' + id).catch(() => ({ routes: [] }))).routes
       if (info.trust === 'official' && all.mode === 'standard') {
         mode = 'module'
         const run = pluginRunning(id)                // started with the page: the same module and the same `meshfu`
-        mod = run?.mod || await import(/* @vite-ignore */ `/plugins/${id}/${info.version}/index.js`)
+        mod = run?.mod || await import(/* @vite-ignore */ pagePart(info))
         mod.mount(host, run?.meshfu || makeMeshfu(info))
       } else {
         mode = 'frame'

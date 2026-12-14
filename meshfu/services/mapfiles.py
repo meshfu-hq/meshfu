@@ -6,7 +6,7 @@ refused with the name of what to install, and everything else keeps working.
   rio-tiler  GeoTIFF and other georeferenced pictures (through GDAL): cut into map tiles as they are asked for
   fiona      GeoPackage, shapefile (zipped), FlatGeobuf, GML, DXF, TopoJSON, MapInfo (through GDAL): read into GeoJSON
 """
-import gzip, json, os, sqlite3, urllib.request
+import gzip, json, os, sqlite3, threading, urllib.request
 
 MAX_FEATURES, MAX_SHAPES_BYTES = 200_000, 96 * 1024 ** 2
 PICTURE_KINDS = {1: "pbf", 2: "png", 3: "jpg", 4: "webp", 5: "avif"}        # PMTiles tile types
@@ -30,9 +30,10 @@ def unzipped(data):
 
 # ---- PMTiles
 _pieces = {}                                    # (source, offset, length) -> bytes: the directories of archives read over the web
+_pieces_lock = threading.Lock()
 
 
-def _reader(path=None, url=None, agent="MeshFu"):
+def _reader(path=None, url=None, agent="MeshFu", open_url=None):
     _need("pmtiles", "pmtiles")
     from pmtiles.reader import Reader
     if path:
@@ -45,25 +46,28 @@ def _reader(path=None, url=None, agent="MeshFu"):
 
     def get(offset, length):
         key = (url, offset, length)
-        if key not in _pieces:
-            req = urllib.request.Request(url, headers={"User-Agent": agent, "Range": "bytes=%d-%d" % (offset, offset + length - 1)})
-            with urllib.request.urlopen(req, timeout=20) as r:
+        data = _pieces.get(key)                 # one read: another thread may clear the cache between two
+        if data is None:
+            want = {"Range": "bytes=%d-%d" % (offset, offset + length - 1)}
+            # open_url(url, headers): a caller's own way to open it (a map layer's sign-in)
+            with (open_url(url, want) if open_url else urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": agent, **want}), timeout=20)) as r:
                 if r.status != 206:
-                    raise MapFileError("That server does not give out parts of a file, which a PMTiles address needs.")
+                    raise MapFileError("That server does not support range requests, which a PMTiles address needs.")
                 data = r.read()
             if length > 65536:
                 return data                     # a large tile: not kept here (the tile cache keeps it)
-            if len(_pieces) > 400:
-                _pieces.clear()
-            _pieces[key] = data
-        return _pieces[key]
+            with _pieces_lock:                  # tiles are read in several threads at once
+                if len(_pieces) > 400:
+                    _pieces.clear()
+                _pieces[key] = data
+        return data
     return Reader(get), None
 
 
-def pmtiles_about(path=None, url=None, agent="MeshFu"):
+def pmtiles_about(path=None, url=None, agent="MeshFu", open_url=None):
     """What a PMTiles archive holds: {format, minzoom, maxzoom, vector_layers, attribution, bounds}."""
     try:
-        reader, fh = _reader(path, url, agent)
+        reader, fh = _reader(path, url, agent, open_url)
         try:
             h, meta = reader.header(), reader.metadata() or {}
         finally:
@@ -82,8 +86,8 @@ def pmtiles_about(path=None, url=None, agent="MeshFu"):
             "bounds": [h.get("min_lon_e7", 0) / 1e7, h.get("min_lat_e7", 0) / 1e7, h.get("max_lon_e7", 0) / 1e7, h.get("max_lat_e7", 0) / 1e7]}
 
 
-def pmtiles_tile(z, x, y, path=None, url=None, agent="MeshFu"):
-    reader, fh = _reader(path, url, agent)
+def pmtiles_tile(z, x, y, path=None, url=None, agent="MeshFu", open_url=None):
+    reader, fh = _reader(path, url, agent, open_url)
     try:
         data = reader.get(z, x, y)
     finally:

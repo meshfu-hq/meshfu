@@ -202,3 +202,117 @@ def test_overlay_looks(client):
     assert "look" not in got and not got.get("color_set")
     assert client.patch("/api/layers/server", json={"color": "#112233"}, headers=H).status_code == 400   # a base map has no look
     assert client.patch("/api/layers/nope", json={"opacity": 0.5}, headers=H).status_code in (400, 404)
+
+
+def test_the_server_map_is_local_only_when_its_address_is(client, monkeypatch):
+    from meshfu.services import netcheck
+    monkeypatch.setattr(netcheck, "is_local", lambda host: host == "10.0.0.7")
+    lay = L.Layers(None, type("C", (), {"tiles": "https://tile.example.org/{z}/{x}/{y}.png", "tiles_attribution": "", "data_dir": str(client.tmp)})())
+    r = lay.get("server")
+    assert not r["local"] and not r["ahead"]
+    with pytest.raises(L.LayerError, match="does not allow"):
+        lay.ahead("server", [0, 0, 1, 1], 0, 3)
+    lay.is_dark = lambda: True
+    import asyncio
+    with pytest.raises(L.LayerError, match="dark"):
+        asyncio.run(lay.tile("server", 3, 1, 2))
+    lay.cfg.tiles = "http://10.0.0.7:8080/{z}/{x}/{y}.png"                          # a tile server on the local network
+    assert lay.get("server")["local"]
+
+
+def test_a_failed_file_upload_leaves_no_file(client, monkeypatch):
+    class PluginNeeded(Exception):
+        pass
+
+    def need(path):
+        raise PluginNeeded("Enable the Map files plugin first.")
+    monkeypatch.setattr(L.mapfiles, "raster_about", need)
+    lay = L.Layers(None, type("C", (), {"tiles": "", "data_dir": str(client.tmp / "x")})())
+    with pytest.raises(PluginNeeded):
+        lay.add_file("map.tif", b"II*\x00" + b"0" * 100, {})
+    assert L.os.listdir(lay.files) == []
+    db = client.tmp / "bad.mbtiles"
+    con = sqlite3.connect(db)
+    con.executescript("CREATE TABLE metadata (name TEXT, value TEXT); CREATE TABLE tiles (zoom_level INT, tile_column INT, tile_row INT, tile_data BLOB);"
+                      "INSERT INTO metadata VALUES ('minzoom', 'zero');")
+    con.close()
+    with pytest.raises(L.LayerError, match="not a readable MBTiles"):
+        lay.add_file("bad.mbtiles", db.read_bytes(), {})
+    assert L.os.listdir(lay.files) == []
+
+
+def test_fetched_tiles_are_not_kept_on_a_nearly_full_disk(client, monkeypatch):
+    import asyncio, collections
+    monkeypatch.setattr(L.shutil, "disk_usage", lambda p: collections.namedtuple("u", "total used free")(10, 10, 100 * 1024 ** 2))
+    lay = L.Layers(None, type("C", (), {"tiles": "", "data_dir": str(client.tmp / "y")})())
+    path = str(client.tmp / "y" / "tilecache" / "a" / "1" / "0" / "0")
+    data, _ = asyncio.run(lay._kept(path, "http://tiles.test/1/0/0.png", 3600, False))
+    assert data == PNG and not L.os.path.exists(path)                               # still served, not kept
+    with pytest.raises(OSError):                                                    # a download ahead is told, so it stops
+        asyncio.run(lay._kept(path, "http://tiles.test/1/0/0.png", 3600, False, fetch_only=True))
+
+
+def test_route_package_manifest_with_quotes_in_names():
+    import io, zipfile, xml.etree.ElementTree as ET
+    from meshfu.services import routefiles
+    pkg = routefiles.tak_package('My "best" route', {'a "b".gpx': b"<gpx/>"})
+    root = ET.fromstring(zipfile.ZipFile(io.BytesIO(pkg)).read("MANIFEST/manifest.xml"))
+    assert root.find(".//Parameter[@name='name']").get("value") == 'My "best" route' and root.find(".//Content").get("zipEntry") == 'a "b".gpx'
+
+
+def test_pmtiles_pieces_survive_another_thread_clearing_the_cache(monkeypatch):
+    from meshfu.services import mapfiles
+
+    class Cleared(dict):                     # as if another thread cleared the cache right after this one stored its piece
+        def __setitem__(self, k, v):
+            dict.__setitem__(self, k, v)
+            self.clear()
+
+    class Answer:
+        status = 206
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def read(self):
+            return b"piece"
+    monkeypatch.setattr(mapfiles, "_pieces", Cleared())
+    monkeypatch.setattr(mapfiles.urllib.request, "urlopen", lambda req, timeout=20: Answer())
+    monkeypatch.setattr(mapfiles, "_need", lambda *a: None)
+    import sys, types
+    monkeypatch.setitem(sys.modules, "pmtiles", types.ModuleType("pmtiles"))
+    reader = types.ModuleType("pmtiles.reader")
+    reader.Reader = lambda get: get
+    monkeypatch.setitem(sys.modules, "pmtiles.reader", reader)
+    get, _ = mapfiles._reader(url="https://example.org/a.pmtiles")
+    assert get(0, 100) == b"piece"
+
+
+def test_a_file_layer_from_an_upload_already_on_disk(client):
+    lay = L.Layers(None, type("C", (), {"tiles": "", "data_dir": str(client.tmp / "z")})())
+    L.os.makedirs(lay.files)
+    src = L.os.path.join(lay.files, ".upload-1")
+    open(src, "w").write(json.dumps({"type": "FeatureCollection", "features": []}))
+    lay._save = lambda rows: None
+    lay._rows = lambda: []
+    row = lay.add_file("a.geojson", None, {}, src=src)
+    assert row["type"] == "geojson" and not L.os.path.exists(src)
+    open(src, "wb").write(b"not a map")
+    with pytest.raises(L.LayerError):
+        lay.add_file("b.mbtiles", None, {}, src=src)
+    assert L.os.listdir(lay.files) == [row["file"]]                                 # the failed upload is gone
+
+
+def test_a_map_file_upload_is_capped_while_it_comes_in(client, monkeypatch):
+    import os
+    monkeypatch.setitem(L.MAX_FILE, "kml", 1000)
+    folder = os.path.join(client.app.state.store_dir, "layers")
+
+    def chunks():                                        # no Content-Length: only the stream itself shows the size
+        for _ in range(10):
+            yield b"<kml>" + b" " * 195
+    r = client.post("/api/layers/file?name=big.kml", content=chunks(), headers=H)
+    assert r.status_code == 413
+    assert not [f for f in os.listdir(folder) if f.startswith(".upload-")] if os.path.isdir(folder) else True
+    assert client.post("/api/layers/file?name=big.kml", content=b"x" * 2000, headers=H).status_code == 413
+    assert client.post("/api/layers/file?name=x.exe", content=b"MZ", headers=H).status_code == 400

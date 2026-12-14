@@ -128,3 +128,13 @@ def test_export_and_template(client):
     csv_ = client.get("/api/people/export?format=csv&ids=%d" % ids[0], headers=H).text
     assert csv_.lstrip("﻿").splitlines()[1].startswith("Ann,+15550100") and "Bo" not in csv_
     assert client.get("/api/people/template", headers=H).text.lstrip("﻿").startswith("name,mobile,home,work,satellite,email")
+
+
+def test_the_csv_export_runs_no_formulas_and_reads_back_the_same():
+    from meshfu.services import contacts as C
+    p = {"name": "=HYPERLINK(\"http://x\",\"click\")", "phones": [{"number": "+15550100", "label": "mobile"}], "emails": [], "calls": [], "lxmf": [],
+         "nodes": [], "pending": [], "notes": "@SUM(1)", "prefer": {"phone": "+15550100"}}
+    text = C.to_csv([p])
+    assert "'=HYPERLINK" in text and "'@SUM(1)" in text and ",+15550100," in text         # a phone number keeps its +
+    (back,) = C.parse("csv", text)
+    assert back["name"] == p["name"][:60] and back["notes"] == "@SUM(1)"

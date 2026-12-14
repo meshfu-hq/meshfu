@@ -5,10 +5,11 @@ starts (MESHFU_TILES with MESHFU_TILES_ATTRIBUTION, MESHFU_ROUTER, MESHFU_PRINTE
 administrator can set another in Settings, Server (kept in the preference "services"), and Reset brings the start-up
 value back. A change is in force at once: the values live on the one Config object everything reads.
 
-Network check: this server's addresses and its way out (read from /proc, so it works inside a container with no
+Network check: this server's addresses and its default route (read from /proc, so it works inside a container with no
 extra tools), and for each radio with a network address and each service set: whether it answers, from which of this
-server's addresses, and why not. In a container on more than one network the wrong one can become the way out, which
-is said plainly when a radio does not answer.
+server's addresses, and why not. In a container on more than one network the wrong one can become the default route,
+which is said plainly when a radio does not answer. While MeshFu is dark, only hosts on this machine or the local
+network are tried.
 """
 import ipaddress, os, re, socket, struct, time, urllib.error, urllib.parse, urllib.request
 
@@ -69,7 +70,7 @@ class Services:
 
     def set(self, name, value, attribution=None):
         if name not in NAMES:
-            raise ServiceError("No such service.")
+            raise ServiceError("Service not found.")
         s = self.saved()
         row = {"value": self.check(name, value)}
         if name == "tiles":
@@ -81,7 +82,7 @@ class Services:
 
     def reset(self, name=None):
         if name is not None and name not in NAMES:
-            raise ServiceError("No such service.")
+            raise ServiceError("Service not found.")
         s = self.saved()
         for n in ([name] if name else list(NAMES)):
             s.pop(n, None)
@@ -93,14 +94,14 @@ class Services:
         """Whether a service's address answers: {ok, ms, status, why}. Any HTTP answer counts (a route engine answers
         its root with an error, which still says it is there)."""
         if name not in NAMES:
-            raise ServiceError("No such service.")
+            raise ServiceError("Service not found.")
         v = self.check(name, getattr(self.cfg, name) if value is None else value)
         if not v:
             return {"ok": False, "tried": False, "ms": None, "status": None, "why": "No address is set."}
         url = v.replace("{z}", "0").replace("{x}", "0").replace("{y}", "0").replace("{s}", "a") if name == "tiles" else v + "/"
         host = urllib.parse.urlsplit(url).hostname or ""
         if dark and not is_local(host):
-            return {"ok": False, "tried": False, "ms": None, "status": None, "why": "MeshFu is dark: only services on this machine or the local network are tried."}
+            return {"ok": False, "tried": False, "ms": None, "status": None, "why": DARK}
         t0 = time.monotonic()
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "MeshFu service check"}), timeout=timeout) as r:
@@ -123,7 +124,7 @@ def plain(e):
     if "Name or service not known" in s or "nodename nor servname" in s or "Temporary failure in name resolution" in s or isinstance(e, socket.gaierror):
         return "That name is not known here."
     if "No route to host" in s or "Network is unreachable" in s:
-        return "No way from this server to that address."
+        return "No route from this server to that address."
     return s[:120] or e.__class__.__name__
 
 
@@ -241,8 +242,12 @@ def probe(host, port, timeout=3.0):
     return out
 
 
-def network_check(radios, services, timeout=3.0):
-    """Everything the page shows under Network check."""
+DARK = "MeshFu is dark: only services on this machine or the local network are tried."
+
+
+def network_check(radios, services, timeout=3.0, dark=False):
+    """Everything the page shows under Network check. While dark, a host on the internet is not even looked up further
+    or connected to: going dark stops every outside request."""
     table = routes()
     default = next((r for r in table if r["default"]), None)
     mine = addresses()
@@ -254,7 +259,7 @@ def network_check(radios, services, timeout=3.0):
         t = target_of(r.get("protocol"), r.get("conn"))
         if not t:
             continue
-        p = probe(t[0], t[1], timeout)
+        p = dict(probe(t[0], t[1], timeout), tried=True) if not dark or is_local(t[0]) else {"ok": False, "ms": None, "why": DARK, "source": "", "tried": False}
         out["radios"].append(dict(p, id=r["id"], label=r.get("label") or r["id"], protocol=r.get("protocol"), host=t[0], port=t[1],
                                   enabled=bool(r.get("enabled", 1)), iface=iface_of(p["source"], table) if p["source"] else ""))
     for name, row in services.items():
@@ -262,8 +267,8 @@ def network_check(radios, services, timeout=3.0):
             continue
         u = urllib.parse.urlsplit(row["value"].replace("{z}", "0").replace("{x}", "0").replace("{y}", "0"))
         port = u.port or (443 if u.scheme == "https" else 80)
-        p = probe(u.hostname or "", port, timeout)
+        p = dict(probe(u.hostname or "", port, timeout), tried=True) if not dark or is_local(u.hostname or "") else {"ok": False, "ms": None, "why": DARK, "source": "", "tried": False}
         out["services"].append(dict(p, name=name, title=row["title"], host=u.hostname or "", port=port, iface=iface_of(p["source"], table) if p["source"] else ""))
-    if any(not x["ok"] for x in out["radios"]) and out["container"] and out["networks"] > 1:
-        out["hint"] = "MeshFu is on more than one network, so one of them is its way out. If the radios can only be reached from MeshFu's own network, make that network its way out: with Docker Engine 28 or newer, give it the highest gw_priority in the compose file."
+    if any(not x["ok"] and x["tried"] for x in out["radios"]) and out["container"] and out["networks"] > 1:
+        out["hint"] = "MeshFu is connected to more than one network, and only one of them is its default route. If the radios can only be reached on MeshFu's own network, make that network the default route: with Docker Engine 28 or newer, give it the highest gw_priority in the compose file."
     return out

@@ -62,6 +62,9 @@ def test_reports_become_incidents_and_are_answered_and_closed(client):
     assert sum(i["drill"] for i in client.get("/api/incidents", headers=H).json()) == 1
     hear("MECP/2/R07")                                                                 # Alpha says all clear: Alpha's incidents close
     wait(lambda: all(i["state"] == "resolved" for i in client.get("/api/incidents", headers=H).json()))
+    time.sleep(0.5)                                                                    # our acknowledgement, seen again with its delivery mark:
+    rows = client.get("/api/incidents", headers=H).json()                              # counted once, and never an incident of its own
+    assert [i["codes"] for i in rows if i["codes"].startswith("R")] == [] and next(i for i in rows if i["id"] == inc["id"])["acks"] == 2
     assert client.post("/api/radios/%s/mecp" % rid, json={"severity": 1, "codes": ["S01"], "pax": 4, "channel": 1, "text": "x" * 300}, headers=H).status_code == 400
     m = client.post("/api/radios/%s/mecp" % rid, json={"severity": 1, "codes": ["S01"], "pax": 4, "channel": 1}, headers=H).json()
     assert m["text"] == "MECP/1/S01 4pax"
@@ -88,3 +91,34 @@ def test_an_unanswered_alarm_is_sent_again_until_answered_or_stopped(client):
     client.post("/api/incidents/%d/stop_retrying" % row["id"], headers=H)
     client.portal.call(lambda: inc.retry(now + 5000))
     assert sent() == 2 and "stopped" in client.get("/api/incidents", headers=H).json()[0]["note"]
+
+
+def test_a_new_report_sent_while_an_old_one_is_resent_becomes_an_incident():
+    """The resend of an old MAYDAY may wait on a slow radio; a new report the person sends meanwhile is still counted."""
+    import asyncio, types
+    from meshfu.core.store import Store
+    from meshfu.services.incidents import Incidents
+    st = Store(":memory:")
+    hub = types.SimpleNamespace(listeners=[], publish=lambda *a: None)
+    ids = iter(range(1, 100))
+
+    def event(rid, channel, text):
+        m = {"id": next(ids), "direction": "tx", "text": text, "channel": channel, "peer": None, "t": time.time(), "from_id": "!me"}
+        for fn in hub.listeners:
+            fn(rid, "message", m)
+
+    async def send_text(rid, text, channel=0, peer=None, **k):
+        event(rid, channel, text + " de W1AW")                       # the resend itself, with a call sign added
+        if text == "MECP/0/M01":
+            event("r2", 3, "MECP/1/F01")                             # meanwhile, a new report on another radio
+    inc = Incidents(st, types.SimpleNamespace(hub=hub, send_text=send_text))
+    event("r1", 1, "MECP/0/M01")
+    asyncio.run(inc.retry(time.time() + 40))
+    rows = st._all("SELECT radio_id, severity FROM incidents ORDER BY id")
+    assert [(r["radio_id"], r["severity"]) for r in rows] == [("r1", 0), ("r2", 1)]
+
+
+def test_an_absurd_people_count_still_reads_as_a_mayday():
+    p = mecp.parse("MECP/0/M01 " + "9" * 5000 + "pax")
+    assert p and p["severity"] == 0 and p["pax"] is None
+    assert mecp.parse("MECP/0/M01 999999pax")["pax"] == 999999 and mecp.parse("MECP/0/M01 1234567pax")["pax"] is None

@@ -3,7 +3,11 @@
   import { api } from '../lib/api'
   import { sorter } from '../lib/sorting.svelte'
   import SortPick from './SortPick.svelte'
+  import SortTh from './SortTh.svelte'
   import { t } from '../lib/i18n.svelte'
+  import Hint from './Hint.svelte'
+  import KeysCard from './KeysCard.svelte'
+  import { settingHelp } from '../lib/settingHelp'
 
   const rid = $derived(app.manage!)
   const radio = $derived(app.radios.find((r) => r.id === rid))
@@ -27,8 +31,31 @@
       if (!sections.includes(section)) section = sections[0] || ''
     } else if (part === 'backups') {
       backups = ((await attempt(() => api('/api/backups'))) || []).filter((b: any) => b.protocol === radio?.protocol)
+    } else if (part === 'tools' && identifies) {
+      sid = (await attempt(() => api(`/api/radios/${rid}/station-id`))) || null
+      sidDraft = sid ? { on: sid.on, call: sid.call, how: sid.how } : null
+      sidLog = app.me?.role === 'viewer' ? [] : (await attempt(() => api(`/api/radios/${rid}/station-log?days=30`))) || []
     }
   }
+
+  // station identification for a radio used under an amateur licence (meshfu/services/station_id.py); off to begin with.
+  // APRS radios name their call sign in every packet already; SMS, satellite and MQTT radios are not amateur radio.
+  const identifies = $derived(!!radio && !['aprs', 'sms', 'iridium', 'meshtastic-mqtt'].includes(radio.protocol))
+  const sidAdmin = $derived(app.me?.role === 'admin')
+  let sid = $state<any>(null), sidDraft = $state<{ on: boolean; call: string; how: string } | null>(null), sidLog = $state<any[]>([])
+  const sidChanged = $derived(!!sid && !!sidDraft && (sidDraft.on !== sid.on || sidDraft.call.trim().toUpperCase() !== sid.call || sidDraft.how !== sid.how))
+  async function saveSid() {
+    if (!sidDraft) return
+    const out = await attempt(() => api(`/api/radios/${rid}/station-id`, 'PUT', { on: sidDraft!.on, call: sidDraft!.call, how: sidDraft!.how }))
+    if (out) { sid = out; sidDraft = { on: out.on, call: out.call, how: out.how }; say(out.on ? t('Station identification is on.') : t('Station identification is off.')) }
+  }
+  const sidSort = sorter<any>('radio-station-log', {
+    t: { label: 'Time', get: (r) => r.t, kind: 'time' },
+    kind: { label: 'What', get: (r) => r.kind },
+    to: { label: 'Channel or node', get: (r) => r.peer || (r.channel ?? '') },
+    text: { label: 'Text', get: (r) => r.text || '' },
+  }, 't')
+  function sidWhat(k: string) { return k === 'message' ? t('Message') : k === 'identification' ? t('Identification') : k }
   $effect(() => { void part; void up; void rid; load() })
 
   const lengths = $derived((radio?.about?.key_lengths || [16]).filter((n: number) => n > 1) as number[])
@@ -102,7 +129,7 @@
   }
   async function removeChannel(c: any) {
     const shift = radio?.about?.slots_shift
-    if (!confirm(`Remove “${c.name || c.title || 'channel ' + c.index}” from the radio?` + (shift ? ' Its stored messages are deleted, and the channels in higher slots move down by one.' : ' Its stored messages are kept.'))) return
+    if (!confirm(`Remove “${c.name || c.title || 'channel ' + c.index}” from the radio?` + (shift ? ' Its stored messages are deleted, and the channels in higher slots move down by one.' : ' Its stored messages are retained.'))) return
     const out = await attempt(() => api(`/api/radios/${rid}/channels/${c.index}`, 'DELETE'))
     if (out) chans = out
   }
@@ -123,7 +150,9 @@
   let restoreFile = $state(''), restoreParts = $state<Record<string, boolean>>({})
   async function restore() {
     const parts = Object.keys(restoreParts).filter((k) => restoreParts[k])
-    if (!confirm(`Restore ${parts.join(', ')} from ${restoreFile} to the radio? This replaces what is currently on the radio.`)) return
+    // name the parts as their check boxes do, not by their internal ids
+    const titles = parts.map((id) => (radio?.about?.backup_parts || []).find((p: any) => p[0] === id)?.[1] || id)
+    if (!confirm(`Restore ${titles.join(', ')} from ${restoreFile} to the radio? This replaces what is currently on the radio.`)) return
     busy = true
     const out = await attempt(() => api(`/api/radios/${rid}/restore`, 'POST', { file: restoreFile, parts }))
     busy = false
@@ -219,7 +248,7 @@
         {/if}
         {#if radio?.protocol === 'meshtastic'}
           <label for="cp">Position precision shared by this radio on this channel</label>
-          <select id="cp" bind:value={edit.precision}><option value={null}>{edit.used ? 'Leave unchanged' : 'About 6 km (default)'}</option>{#each PREC as [v, w]}<option value={v}>{w}</option>{/each}</select>
+          <select id="cp" bind:value={edit.precision}><option value={null}>{edit.used ? 'Leave unchanged' : 'Not shared (default)'}</option>{#each PREC as [v, w]}<option value={v}>{w}</option>{/each}</select>
         {/if}
         <p class="row"><button class="primary" disabled={busy}>Save to radio</button><button type="button" onclick={() => (edit = null)}>Cancel</button></p>
       </form>
@@ -255,9 +284,9 @@
         {#each settings.filter((s) => s.section === section) as s (s.key)}
           <div class="setting">
             {#if s.kind === 'bool'}
-              <label class="row" style="color:var(--ink)"><input type="checkbox" checked={values[s.key] ?? s.value} disabled={!!s.off} onchange={(e) => (values[s.key] = e.currentTarget.checked)} style="width:auto" /> {s.label}</label>
+              <label class="row" style="color:var(--ink);flex-wrap:wrap"><input type="checkbox" checked={values[s.key] ?? s.value} disabled={!!s.off} onchange={(e) => (values[s.key] = e.currentTarget.checked)} style="width:auto" /> {s.label}{#if settingHelp(radio?.protocol, s)}<Hint text={settingHelp(radio?.protocol, s)} />{/if}</label>
             {:else}
-              <label for={'s-' + s.key}>{s.label}</label>
+              <label for={'s-' + s.key} style="display:flex;flex-wrap:wrap;align-items:center">{s.label}{#if settingHelp(radio?.protocol, s)}<Hint text={settingHelp(radio?.protocol, s)} />{/if}</label>
               {#if s.kind === 'choice'}
                 <select id={'s-' + s.key} value={values[s.key] ?? s.value} disabled={!!s.off} onchange={(e) => (values[s.key] = s.strings ? e.currentTarget.value : Number(e.currentTarget.value))}>
                   {#each s.choices as [v, w]}<option value={v}>{w}</option>{/each}
@@ -310,6 +339,35 @@
         {#each radio?.about?.actions || [] as a}<button class:danger={!!a[2]} onclick={() => act(a)} disabled={!up}>{a[1]}{a[2] ? '…' : ''}</button>{/each}
       </div>
     </div>
+    <KeysCard radio={rid} />
+    {#if identifies && sid && sidDraft}
+      <div class="card">
+        <h3 style="margin-top:0">{t('Station identification')}</h3>
+        <p class="small soft">{t('If you use this radio under an amateur license, MeshFu can identify your station: it adds your call sign to what it sends on this radio and keeps a log of what it sent.')}</p>
+        <label class="row" style="color:var(--ink)"><input type="checkbox" bind:checked={sidDraft.on} disabled={!sidAdmin} style="width:auto" /> {t('Identify this station')}</label>
+        <label for="sid-call">{t('Call sign')}</label>
+        <input id="sid-call" bind:value={sidDraft.call} maxlength="14" disabled={!sidAdmin} autocomplete="off" autocapitalize="characters" spellcheck="false" style="max-width:12em" />
+        <div style="margin-top:0.5em">
+          <label class="row" style="color:var(--ink)"><input type="radio" name="sid-how" value="each" bind:group={sidDraft.how} disabled={!sidAdmin} style="width:auto" /> {t('At the end of each message ("… de {0}")', { 0: sidDraft.call.trim().toUpperCase() || 'W1AW' })}</label>
+          <label class="row" style="color:var(--ink)"><input type="radio" name="sid-how" value="timer" bind:group={sidDraft.how} disabled={!sidAdmin} style="width:auto" /> {t('A short identification of its own: at least every 10 minutes while sending, and when sending stops')}</label>
+        </div>
+        <p class="small soft">{t('Only what MeshFu sends is identified. Packets the radio sends by itself (its position, telemetry and node details) follow the radio\'s own settings.')}</p>
+        <p class="small soft">{t('Amateur rules in many countries forbid encryption. Check that the channels you use on this radio are open.')}</p>
+        {#if sidAdmin}<div class="row"><span class="grow"></span><button class="primary" onclick={saveSid} disabled={!sidChanged}>{t('Save')}</button></div>{/if}
+      </div>
+      {#if sidLog.length || sid.on}
+        <div class="card">
+          <div class="row"><h3 class="grow" style="margin:0">{t('Sent on this radio (last 30 days)')}</h3><a href={`/api/radios/${rid}/station-log.csv`} download>{t('Download as CSV')}</a></div>
+          {#if sidLog.length}
+            {#if sidLog.length > 1}<div class="row phone"><span class="grow"></span><SortPick s={sidSort} /></div>{/if}
+            <table class="small">
+              <thead><tr><SortTh s={sidSort} key="t" /><SortTh s={sidSort} key="kind" /><SortTh s={sidSort} key="to" /><SortTh s={sidSort} key="text" /></tr></thead>
+              <tbody>{#each sidSort.sort(sidLog) as r (r.id)}<tr><td>{clock(r.t)}</td><td>{sidWhat(r.kind)}</td><td>{r.peer || (r.channel ?? '')}</td><td class="wrap">{r.text || ''}</td></tr>{/each}</tbody>
+            </table>
+          {:else}<p class="soft small">{t('Nothing sent since identification was enabled.')}</p>{/if}
+        </div>
+      {/if}
+    {/if}
   {/if}
 </div>
 
@@ -322,4 +380,7 @@
   .qr { max-width: 44em; max-height: 92vh; overflow: auto; } .code { width: 15em; } .code :global(svg) { width: 100%; height: auto; background: #fff; }
   .keys { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
   .meshfu-ch { border-left: 3px solid var(--accent); }
+  .tabs { flex-wrap: wrap; } .phone { display: none; } @media (max-width: 640px) { .phone { display: flex; } }
+  table { width: 100%; border-collapse: collapse; } td, table :global(th) { padding: 0.2em 0.4em; border-top: 1px solid var(--line); vertical-align: top; text-align: left; } td.wrap { overflow-wrap: anywhere; }
+  @media (max-width: 640px) { table thead { display: none; } table tr { display: block; border-top: 1px solid var(--line); padding: 0.3em 0; } table td { display: inline-block; border: 0; } table td.wrap { display: block; } }
 </style>

@@ -1,11 +1,14 @@
 # MeshFu API
 
 Everything the MeshFu page does, it does through this HTTP API, so a script can do it too: read radios, nodes,
-positions and messages, send messages, follow events live, manage plugins and more. Every route, with the role it
-needs, is listed in [API-REFERENCE.md](API-REFERENCE.md), which is generated from the code.
+positions and messages, send messages, follow events live, manage plugins and more. Every route of MeshFu itself,
+with the role it needs, is listed in [API-REFERENCE.md](API-REFERENCE.md), which is generated from the code. A
+plugin from the meshfu-plugins repository (Automation, Plan and print, Weather and the others) documents its
+own routes; `GET /api/plugins/v2-routes/{id}` lists the routes an enabled plugin owns.
 
-`GET /api/config` (no sign-in) gives the server's `version` and its API level `api`. The level goes up when routes or
-fields are added; existing paths, fields and event names keep their meaning.
+`GET /api/config` (no sign-in) gives the server's `version` and its API level `api`. The level is 3 and is not
+raised when routes or fields are added, so it does not tell a client whether a route exists: check `version`, or
+call the route and treat `404` as "not on this server". Existing paths, fields and event names keep their meaning.
 
 ## Signing in
 
@@ -35,6 +38,12 @@ Each route needs at least one role: `viewer` (read), `operator` (read and send, 
 working data), or `admin` (everything, including radios, accounts, plugins and settings). The reference lists the
 role of every route; a request without enough rights gets `403`, one without a valid sign-in `401`.
 
+Two more levels rank below `viewer`: `adult` (the simple view) and `kid` (the kids' screen). An account of either
+level may use only the `/api/simple` routes and the few others its screen needs (signing in and out, `/api/me`,
+`/api/config`, languages, base maps, place names, and for `adult` the Safety routes); every other route answers it
+with `403`. The `/api/simple` routes in turn refuse `viewer`, `operator` and `admin` accounts. The list is in
+[SIMPLE-VIEW.md](SIMPLE-VIEW.md) and `meshfu/api/simple_access.py`.
+
 ## Conventions
 
 - JSON in and out (`Content-Type: application/json`). Times are seconds since 1970 (UTC); positions are decimal
@@ -42,7 +51,9 @@ role of every route; a request without enough rights gets `403`, one without a v
 - Errors answer with a status code and `{"detail": "a sentence saying what is wrong"}`.
 - **Other websites are refused.** A request that carries an `Origin` header from another site gets `403`, so a web
   page elsewhere cannot use a signed-in browser's session. Scripts send no `Origin` header and are not affected.
-- **Plugin routes** answer `404` while their plugin is switched off (the reference names the plugin).
+- **Plugin routes** answer `404` while their plugin is disabled. For the plugins built into MeshFu (the TAK cluster,
+  Provisioner and the others) the reference names the plugin in its Plugin column; the routes of other plugins are
+  not in the reference (see above).
 - **Going dark** (`/api/dark`) stops everything that transmits; sending then fails with a message saying so.
 
 ## Examples
@@ -61,7 +72,7 @@ curl -s -H "$H" $API/radios/mt1/nodes
 
 # the messages of a channel, or of a direct conversation
 curl -s -H "$H" "$API/radios/mt1/messages?channel=0"
-curl -s -H "$H" "$API/radios/mt1/messages?peer=!a1b2c3d4"
+curl -s -H "$H" "$API/radios/mt1/messages?peer=%21a1b2c3d4"   # %21 is the "!" of the node ID
 
 # send to a channel, or to one node
 curl -s -H "$H" -H "Content-Type: application/json" -d '{"text": "Hello", "channel": 0}' $API/radios/mt1/messages
@@ -110,10 +121,14 @@ The kinds you will use most:
 | `channels` | a radio's channels changed: read them again |
 | `radios` | radios were added, removed or changed: read the list again |
 | `location` | this server's position changed |
-| `dark` | going dark was switched on or off |
+| `dark` | going dark was turned on or off |
+| `tool` | the answer to something asked of a node (`tool` names what was asked, with `node_id`, `ok` and the result) |
+| `alert` | an alert row: `{t, key, kind, level, title, text, radio, node_id}` |
+| `cleared` | stored messages were deleted; `data` names the conversation (`{channel, peer}`) or is empty: read the messages again |
 
-Other kinds (plugins, people, bridges, incidents, layers and more) say that the matching list changed; read it
-again from its route. A client that cannot keep up is disconnected (code 1013) and should connect again.
+Most other kinds (plugins, people, bridges, incidents, layers and more) say that the matching list changed; read it
+again from its route. A client that cannot keep up is disconnected (code 1013) and should connect again; a connection without a valid
+sign-in, or from another website, is closed with code 1008.
 
 ```python
 # pip install websockets
@@ -131,7 +146,12 @@ asyncio.run(follow())
 
 ## Other ways to connect
 
-- **Web hooks** (`/api/hooks`): MeshFu calls your URL on events, signed with a shared secret.
+- **Web hooks** (`/api/hooks`, administrators): MeshFu POSTs each chosen event (`message`, `node`, `status`, `tool`,
+  `alert`, `incident`) to your URL as the same JSON as `/ws`. With a secret set, the header `X-Multimesh-Signature`
+  carries `sha256=` and the HMAC-SHA256 of the body (the header keeps its older name so existing receivers go on
+  working).
 - **Data feed** plugin: messages, packets and node changes on an MQTT broker.
 - **Chat apps (IRC)** plugin: every channel as an IRC room.
-- **Plugins** run inside the page and use the `meshfu` object instead: see [PLUGINS.md](PLUGINS.md).
+- **Plugins** have their own interface: a plugin with a one-file screen (a folder with a manifest, kind `frame`)
+  runs in a locked frame in the page and uses the `meshfu` object (see [PLUGINS.md](PLUGINS.md)); every other kind
+  is in [PLUGIN-HOST.md](PLUGIN-HOST.md).

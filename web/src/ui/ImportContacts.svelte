@@ -7,7 +7,7 @@
   import { sorter } from '../lib/sorting.svelte'
   import SortTh from './SortTh.svelte'
 
-  let { close }: { close: () => void } = $props()
+  let { close, initial = null }: { close: () => void; initial?: { format: 'vcf' | 'csv'; text: string } | null } = $props()
   let fmt = $state<'vcf' | 'csv'>('vcf'), text = $state(''), rows = $state<any[] | null>(null), leave = $state<Record<number, boolean>>({}), busy = $state(false), error = $state('')
   const phonePicker = typeof navigator !== 'undefined' && 'contacts' in navigator && 'ContactsManager' in window
 
@@ -15,8 +15,11 @@
     fmt = f; text = t; error = ''; rows = null; leave = {}
     try { rows = (await api('/api/people/import', 'POST', { format: f, text: t })).rows } catch (e: any) { error = e?.message || String(e) }
   }
+  // a contact card received in a conversation: shown here first, like a file
+  $effect(() => { if (initial) preview(initial.format, initial.text) })
   async function fromFile(e: Event) {
-    const file = (e.currentTarget as HTMLInputElement).files?.[0]
+    const box = e.currentTarget as HTMLInputElement, file = box.files?.[0]
+    box.value = ''                              // so that choosing the same file again reads it again
     if (!file) return
     if (file.size > 4 * 1024 * 1024) { error = 'The file is too large (at most 4 MB).'; return }
     preview(/\.csv$/i.test(file.name) ? 'csv' : 'vcf', await file.text())
@@ -48,9 +51,10 @@
     row: { label: 'Row', get: (r) => r.row, kind: 'number' },
     name: { label: 'Name', get: (r) => r.name },
     action: { label: 'What happens', get: (r) => ACTION[r.action] ?? 3, kind: 'number' },
+    details: { label: 'Details', get: (r) => summary(r.adds).join(' · ') },
     problems: { label: 'Problems', get: (r) => (r.problems || []).length, kind: 'number' },
   }, 'row')
-  const what = (r: any) => r.action === 'new' ? 'New contact' : r.action === 'update' ? `Adds to ${r.match}` : r.reason === 'No name' ? 'Left out: no name' : r.reason === 'Nothing new' ? `Left out: nothing new for ${r.match}` : 'Left out'
+  const what = (r: any) => r.action === 'new' ? 'New contact' : r.action === 'update' ? `Adds to ${r.match}` : r.reason === 'No name' ? 'Skipped: no name' : r.reason === 'Nothing new' ? `Skipped: nothing new for ${r.match}` : 'Skipped'
   const summary = (a: any) => [a?.phones?.length ? (a.phones.length === 1 ? '1 phone' : `${a.phones.length} phones`) : '',
     a?.emails?.length ? (a.emails.length === 1 ? '1 email' : `${a.emails.length} emails`) : '',
     a?.calls?.length ? (a.calls.length === 1 ? '1 call sign' : `${a.calls.length} call signs`) : '',
@@ -61,6 +65,10 @@
 </script>
 
 <div class="card imp">
+  {#if initial}
+  <div class="row"><h3 class="grow" style="margin:0">A contact card</h3><button onclick={close}>Close</button></div>
+  <p class="small soft">What it would add is shown below. Nothing is saved until you choose to.</p>
+  {:else}
   <div class="row"><h3 class="grow" style="margin:0">Import contacts</h3><button onclick={close}>Close</button></div>
   <p class="small soft">A vCard file (.vcf, as phones and email programs export contacts) or a CSV in MeshFu's columns. You see what would happen before anything is saved; an import only adds, it never removes or replaces what is already kept.</p>
   <div class="row" style="flex-wrap:wrap">
@@ -69,12 +77,13 @@
     <a class="button" href="/api/people/template" download>Download the CSV template</a>
   </div>
   {#if !phonePicker}<p class="small soft">To bring in a phone's contacts, share or export them from the phone as a .vcf file and choose that file here.</p>{/if}
+  {/if}
   {#if error}<p class="small bad">{error}</p>{/if}
   {#if rows}
     {#if rows.length}
       <div class="list">
         <table class="small">
-          <thead><tr><th>Import</th><SortTh {s} key="row" /><SortTh {s} key="name" /><SortTh {s} key="action" /><th>Details</th><SortTh {s} key="problems" /></tr></thead>
+          <thead><tr><th>Import</th><SortTh {s} key="row" /><SortTh {s} key="name" /><SortTh {s} key="action" /><SortTh {s} key="details" /><SortTh {s} key="problems" /></tr></thead>
           <tbody>
             {#each s.sort(rows) as r (r.row)}
               <tr class:off={r.action === 'skip' || leave[r.row]}>

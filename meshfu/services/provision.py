@@ -15,7 +15,8 @@ link itself is the secret, and only what was put on that sheet is behind it.
 A Meshtastic QR code cannot carry a device's role (the app's own format has no place for it), so on a sheet the role is
 printed for the person to set; the direct write sets it.
 """
-import base64, os, re, secrets, time
+import base64, glob, os, re, secrets, time
+from urllib.parse import quote
 
 from .library import qr_svg
 
@@ -27,6 +28,9 @@ REGIONS = ["", "US", "EU_433", "EU_868", "CN", "JP", "ANZ", "KR", "TW", "RU", "I
 PRESETS = ["", "LONG_FAST", "LONG_SLOW", "LONG_MODERATE", "MEDIUM_FAST", "MEDIUM_SLOW", "SHORT_FAST", "SHORT_SLOW", "SHORT_TURBO"]
 MAX_KITS, MAX_CHANNELS, LINK_S = 40, 8, 24 * 3600
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,29}$")
+
+
+HERE = "sifutak"                                  # the "server" of a kit that is this server itself: SifuTAK's own (services/tak.py)
 
 
 class ProvisionError(Exception):
@@ -59,13 +63,43 @@ class Provision:
     def __init__(self, store, library, takadmin, maps, radios):
         self.store, self.library, self.takadmin, self.maps, self.radios = store, library, takadmin, maps, radios
         self.links = {}                             # token -> {"files": [(name, path, media type)], "until": t}
+        self._sweep()
+
+    def _sweep(self):
+        """Drop links that are over, and delete the TAK packages written for them: they hold a user's credentials and
+        the sheet promises them for a day only. At start-up (no links known yet) packages older than a day go too."""
+        now = time.time()
+        for v in [v for v in self.links.values() if v["until"] <= now]:
+            for _n, path, _k in v["files"]:
+                if re.fullmatch(r"provision-[0-9a-f]{12}\.zip", os.path.basename(path)):      # never a map file
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+        self.links = {k: v for k, v in self.links.items() if v["until"] > now}
+        folder = getattr(self.takadmin, "data_dir", "") if self.takadmin is not None else ""
+        if folder and isinstance(folder, str):
+            live = {p for v in self.links.values() for _n, p, _k in v["files"]}
+            for path in glob.glob(os.path.join(folder, "provision-*.zip")):
+                try:
+                    if path not in live and os.path.getmtime(path) < now - LINK_S:
+                        os.remove(path)
+                except OSError:
+                    pass
 
     # ---- kits
     def conf(self):
         return dict({"kits": []}, **(self.store.pref("provision") or {}))
 
+    def _here(self):
+        """This server as a TAK server for devices: there when TAK devices is enabled and lets them in over TLS."""
+        tak = getattr(self, "tak", None)
+        return bool(tak and tak.allowed() and tak.conf["serve"]["on"] and tak.conf["serve"].get("tls"))
+
     def view(self):
         servers = [{"id": s["id"], "name": s["name"], "kind": s["kind"]} for s in self.takadmin.conf()["servers"] if s["kind"] in ("official", "opentakserver", "freetakserver")]
+        if self._here():
+            servers.insert(0, {"id": HERE, "name": "This server (SifuTAK)", "kind": HERE})
         return {"kits": self.conf()["kits"], "library": [{"id": r["id"], "name": r["name"]} for r in self.library.list(keys=False)], "servers": servers,
                 "maps": [f for f in self.maps.exports() if f["kind"] == "mbtiles"], "mesh_roles": [list(r) for r in MESH_ROLES], "tak_teams": TAK_TEAMS, "tak_roles": TAK_ROLES,
                 "regions": REGIONS, "presets": PRESETS}
@@ -73,14 +107,14 @@ class Provision:
     def save_kit(self, body):
         name = " ".join(str(body.get("name") or "").split())[:40]
         if not name:
-            raise ProvisionError("Give the kit a name.")
+            raise ProvisionError("Enter a kit name.")
         known = {r["id"] for r in self.library.list(keys=False)}
         channels = [int(c) for c in (body.get("channels") or []) if str(c).lstrip("-").isdigit() and int(c) in known][:MAX_CHANNELS]
         role = body.get("mesh_role") if body.get("mesh_role") in dict(MESH_ROLES) else "CLIENT"
         region, preset = (body.get("region") if body.get("region") in REGIONS else ""), (body.get("preset") if body.get("preset") in PRESETS else "")
         tak = body.get("tak") if isinstance(body.get("tak"), dict) else {}
         server = str(tak.get("server") or "")
-        if server and server not in {s["id"] for s in self.takadmin.conf()["servers"]}:
+        if server and server != HERE and server not in {s["id"] for s in self.takadmin.conf()["servers"]}:
             raise ProvisionError("That TAK server is no longer in the list.")
         files = {f["file"] for f in self.maps.exports()}
         kit = {"id": str(body.get("id") or "") or "k" + secrets.token_hex(5), "name": name, "channels": channels, "mesh_role": role, "region": region, "preset": preset,
@@ -117,7 +151,7 @@ class Provision:
         kit = self._kit(kit_id)
         who = " ".join(str(who or "").split())
         if not NAME.match(who):
-            raise ProvisionError("Give the person or device a name: letters, digits, spaces, dots and dashes, up to 30.")
+            raise ProvisionError("Give the person or device a name of up to 30 letters, digits, spaces, dots, dashes or underscores.")
         base_url = str(base_url or "").rstrip("/")
         if not re.match(r"^https?://[A-Za-z0-9.\-\[\]:]+$", base_url):
             raise ProvisionError("The address of this MeshFu, as the device reaches it, is needed for the links.")
@@ -129,12 +163,12 @@ class Provision:
             url = channel_set_url(channels, kit["region"], kit["preset"])
             out["mesh"] = {"role": role, "region": kit["region"], "preset": kit["preset"].replace("_", " ").title() if kit["preset"] else "", "channels": [n for n, _k in channels],
                            "qr": qr_svg(url) if url else "", "replaces": True,
-                           "meshcore": [{"name": n, "qr": qr_svg("meshcore://channel/add?name=%s&secret=%s" % (n.replace(" ", "%20"), k.hex()))} for n, k in channels if len(k) == 16]}
+                           "meshcore": [{"name": n, "qr": qr_svg("meshcore://channel/add?name=%s&secret=%s" % (quote(n, safe=""), k.hex()))} for n, k in channels if len(k) == 16]}
         else:
             out["mesh"] = {"role": role, "region": "", "preset": "", "channels": [], "qr": "", "replaces": False, "meshcore": []}
         files = []
         if kit["tak"]["server"] and with_tak:
-            out["tak"] = self._tak(kit, who, files)
+            out["tak"] = self._tak(kit, who, files, base_url)
         for name in kit["maps"]:
             try:
                 files.append((name, self.maps.export_path(name), "application/vnd.mapbox-vector-tile" if False else "application/octet-stream"))
@@ -142,7 +176,7 @@ class Provision:
                 continue
         if files:
             token = secrets.token_urlsafe(18)
-            self.links = {k: v for k, v in self.links.items() if v["until"] > time.time()}
+            self._sweep()
             self.links[token] = {"files": files, "until": time.time() + LINK_S}
             for i, (name, _path, _kind) in enumerate(files):
                 url = "%s/provision/get/%s/%d" % (base_url, token, i)
@@ -154,11 +188,27 @@ class Provision:
             out["links_until"] = time.time() + LINK_S
         return out
 
-    def _tak(self, kit, who, files):
+    def _tak(self, kit, who, files, base_url=""):
         """The TAK part of a sheet: a user on the kit's server for this person, and how their device joins."""
         ta, sid = self.takadmin, kit["tak"]["server"]
-        s = ta._server(sid)
         user = re.sub(r"[^A-Za-z0-9_]", "_", who)[:30]
+        if sid == HERE:                              # this server itself: the device's own package, fetched by the sheet's code
+            if not self._here():
+                raise ProvisionError("This server does not let TAK devices connect with certificates now. Enable that under TAK devices first.")
+            from urllib.parse import urlsplit
+            try:
+                data = self.tak.package(user, urlsplit(base_url).hostname)
+            except ValueError as e:
+                raise ProvisionError(str(e))
+            path = os.path.join(ta.data_dir, "provision-%s.zip" % secrets.token_hex(6))
+            with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as fh:
+                fh.write(data)
+            name = "%s-tak.zip" % user
+            files.append((name, path, "application/zip"))
+            return {"server": "SifuTAK", "host": urlsplit(base_url).hostname or "", "team": kit["tak"]["team"], "role": kit["tak"]["role"], "user": user, "enroll": None, "package": None,
+                    "package_name": name, "how": "Scan the code, save the package and import it in the TAK app (ATAK: Import Manager). It holds this device's own certificate: "
+                                                 "hand it to nobody else. Then set the team color and role in the device's own settings."}
+        s = ta._server(sid)
         out = {"server": s["name"], "host": s.get("host") or "", "team": kit["tak"]["team"], "role": kit["tak"]["role"], "user": user, "enroll": None, "package": None, "how": ""}
         if s["kind"] == "official":
             made = ta.user_set(sid, user)
@@ -182,6 +232,7 @@ class Provision:
 
     def fetch(self, token, index):
         """A file behind a sheet's link: (name, path, media type), or None when the link is unknown or over."""
+        self._sweep()
         link = self.links.get(token)
         if not link or link["until"] < time.time() or not 0 <= index < len(link["files"]):
             return None

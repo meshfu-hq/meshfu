@@ -8,10 +8,14 @@ Events a driver emits:
           facts are what the packet says, for the core to store with it:
             {fact: node, node_id, long_name, short_name, hw, role, public_key, battery, voltage, snr, rssi, hops}
             {fact: position, node_id, lat, lon, alt, precision, t}
+                (a source that knows which way the node is going may add course: degrees from true north, speed:
+                metres a second, and motion: "reported" or "worked out"; given as None, they clear what was kept)
             {fact: message, direction, channel | peer, from_id, from_name, text, reply_to, emoji}
             {fact: metric, node_id, values: {key: number}}
             {fact: ack, packet_id, ack: sent|delivered|failed: why}
   tool    the answer to something asked of a node
+  alert   {key, kind, level: info|attention|urgent, title, text, node_id}: an alert the radio itself carries (a weather
+          radio's warning), put in MeshFu's list of alerts; the same key is said once
   log     {level, text}
 """
 
@@ -30,6 +34,8 @@ class Driver:
     protocol = ""
     title = ""
     capabilities = ()           # names of what this protocol and radio can do; the page shows only these
+                                # ("acks_always": the radio says what became of every text within minutes, so one it
+                                # never reported on is shown as not confirmed, with Resend; see core/radios.py)
     max_text = 200              # longest message in bytes
     mark = ""                   # two letters that stand for this network in a bridged message
 

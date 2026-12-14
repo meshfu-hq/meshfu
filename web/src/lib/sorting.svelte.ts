@@ -12,6 +12,8 @@
 // kind decides the words for the two ways and which way a first click takes: text (A to Z), number (lowest first),
 // time (newest first) and flag (the yes ones first, or at the end). A list whose order means something (a draw order, slots, a
 // route's stops) names that order as a column too, kind 'order', so it can always be put back.
+import { locale } from './prefs.svelte'
+
 export type Kind = 'text' | 'number' | 'time' | 'flag' | 'order'
 export type Col<T> = { label: string; get: (x: T) => unknown; kind?: Kind }
 export type Sorter<T> = {
@@ -34,7 +36,7 @@ export function compare(a: unknown, b: unknown): number {
   if (none(a) || none(b)) return none(a) && none(b) ? 0 : none(a) ? 1 : -1
   if (typeof a === 'boolean' || typeof b === 'boolean') return +!!a - +!!b
   if (typeof a === 'number' && typeof b === 'number') return a - b
-  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' })
+  return String(a).localeCompare(String(b), locale(), { numeric: true, sensitivity: 'base' })
 }
 
 /** The words for one column one way, for a Sort menu: "Name, A to Z", "Battery, highest first", "Unread first". */

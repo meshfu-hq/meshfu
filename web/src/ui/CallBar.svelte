@@ -34,8 +34,8 @@
     <span class="grow"><b class:ringing={c.status === 'ringing'}>{WORDS[c.status] || c.status}</b>
       {c.peer ? ' · ' + (c.name || nodeName(c.radio, c.peer)) : ''}{c.profile ? ' · ' + c.profile : ''}</span>
     {#if c.status === 'in call'}
-      <label class="mute"><input type="checkbox" checked={voiceAudio.muted} onchange={(e) => mute(e.currentTarget.checked)} /> mute</label>
-      <label class="mute"><input type="checkbox" bind:checked={voiceAudio.ptt} /> push to talk</label>
+      <label class="mute"><input type="checkbox" checked={voiceAudio.muted} onchange={(e) => mute(e.currentTarget.checked)} /> Mute</label>
+      <label class="mute"><input type="checkbox" bind:checked={voiceAudio.ptt} /> Push to talk</label>
       {#if voiceAudio.ptt}<button class="ptt" class:on={voiceAudio.held} onpointerdown={(e) => { e.preventDefault(); voiceAudio.held = true }} onpointerup={() => (voiceAudio.held = false)} onpointerleave={() => (voiceAudio.held = false)}>Hold to talk</button>{/if}
       <meter min="0" max="1" value={voiceAudio.level} title="Your microphone"></meter>
     {/if}
@@ -47,9 +47,9 @@
 
 <style>
   .callbar { position: fixed; bottom: 0.8em; right: 0.8em; z-index: 55; display: flex; gap: 0.6em; align-items: center; flex-wrap: wrap; max-width: min(40em, 94vw);
-    background: var(--card, #fff); color: var(--ink); border: 2px solid #1e8449; border-radius: 10px; padding: 0.5em 0.8em; box-shadow: 0 4px 18px rgba(0,0,0,.25); }
+    background: var(--panel); color: var(--ink); border: 2px solid var(--ok); border-radius: 10px; padding: 0.5em 0.8em; box-shadow: 0 4px 18px rgba(0,0,0,.25); }
   .grow { flex: 1; } .ringing { animation: pulse 1s infinite; } @keyframes pulse { 50% { opacity: .4 } }
   .go { background: #1e8449; color: #fff; border-color: #1e8449; } .stop { background: #c0392b; color: #fff; border-color: #c0392b; }
   .ptt { border-radius: 20px; padding: 0.4em 1.2em; user-select: none; touch-action: none; } .ptt.on { background: #c0392b; color: #fff; border-color: #c0392b; }
-  .mute { display: flex; gap: 0.2em; align-items: center; } .mute input { width: auto; } meter { width: 5em; } .err { color: #c0392b; } .small { font-size: 0.85em; }
+  .mute { display: flex; gap: 0.2em; align-items: center; } .mute input { width: auto; } meter { width: 5em; } .err { color: var(--bad); } .small { font-size: 0.85em; }
 </style>

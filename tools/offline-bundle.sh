@@ -22,6 +22,7 @@ for v in lite super; do
 done
 cp "$DIST/$MACHINE"/*.mfp "$DIST/$MACHINE/plugins-$MACHINE.json" "$B/plugin-store/" || exit 1
 cp "$SRC/install.sh" "$B/" && chmod +x "$B/install.sh"
+cp "$SRC/tools/host/meshfu-devices.py" "$B/" || exit 1            # the device helper install.sh offers
 cat > "$B/README.txt" <<EOF
 MeshFu $VERSION, offline bundle for $MACHINE (no internet needed)
 
@@ -29,7 +30,7 @@ Needs Docker with its Compose plugin already installed.
 
   ./install.sh                 MeshFu Lite (the Meshtastic and MeshCore radios) in ~/meshfu, port 8200
   ./install.sh --super         MeshFu Super: every official plugin
-  ./install.sh --full          also the TAK installer and server management (privileged, with the Docker socket)
+  ./install.sh --full          also the voice and video servers and TAK server management (privileged, with the Docker socket)
   ./install.sh --help          every option (--dir, --port, --listen, --yes)
 
 It checks the files against SHA256SUMS, loads the image, copies plugin-store/ into the install (so MeshFu can add a

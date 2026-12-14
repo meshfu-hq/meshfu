@@ -299,6 +299,32 @@ def test_services_between_plugins(setup):
         H.Ctx(host, "public").use("board.boards")                 # the provider is off
 
 
+def test_a_service_that_gives_out_what_a_permission_guards_needs_it_in_the_caller(setup):
+    """Positions through another plugin's service: only for a caller that holds the permission itself."""
+    tmp, priv, host, store, t = setup
+    make(tmp / "bundled", pid="board")
+    make(tmp / "bundled", pid="public", depends=["board"])
+    host.scan()
+    for pid in ("board", "public"):
+        host.enable(pid)
+    board = H.Ctx(host, "board")
+    board.offer("where", lambda: [{"node": "!a", "lat": 44.5, "lon": -72.5}], needs="positions:read@all?precision=exact")
+    board.offer("names", lambda: ["general"])
+    with pytest.raises(S.PermissionDenied, match="positions:read"):
+        H.Ctx(host, "public").use("board.where")                   # it depends on the board, but holds no positions itself
+    assert H.Ctx(host, "public").use("board.names") == ["general"]
+    store.set_grants("public", [("nodes:read", 1, 1), ("positions:read@all?precision=3km", 1, 1)])
+    with pytest.raises(S.PermissionDenied):
+        H.Ctx(host, "public").use("board.where")                   # blurred positions are not exact ones
+    store.set_grants("public", [("nodes:read", 1, 1), ("positions:read@all?precision=exact", 1, 1)])
+    assert H.Ctx(host, "public").use("board.where")[0]["lat"] == 44.5
+    store.set_grants("public", [("nodes:read", 1, 1), ("positions:read@all?precision=exact", 1, 1), ("positions:read@r2?precision=3km", 1, 1)])
+    with pytest.raises(S.PermissionDenied):
+        H.Ctx(host, "public").use("board.where")                   # exact on every radio but one is not exact
+    with pytest.raises(Exception):
+        board.offer("bad", lambda: 1, needs="no such:scope")      # a scope MeshFu does not know is refused when offered
+
+
 OPEN_SERVER = '''
 def setup(ctx):
     @ctx.router.get("/api/hello/open")
@@ -381,3 +407,307 @@ def test_routed_connections_follow_the_grant_on_this_thread_only(setup):
     with ctx.routed():
         assert urllib.request.urlopen(url, timeout=5).read() == b"fine"
     srv.shutdown()
+
+
+def test_live_events_are_filtered_as_the_matching_ctx_calls(setup):
+    tmp, priv, host, store, t = setup
+    make(tmp / "bundled")
+    host.scan()
+    host.enable("hello")
+    listeners, got = [], []
+    host.providers.update(listen=listeners.append)
+    ctx = H.Ctx(host, "hello")
+    for ev in ("location", "node", "message"):
+        ctx.on(ev, lambda radio, data, ev=ev: got.append((ev, data)))
+    with pytest.raises(ValueError):
+        ctx.on("plugins", lambda radio, data: None)              # only known events, each behind its scope
+    where = {"fix": {"lat": 44.123456, "lon": -72.654321, "source": "gps"}, "sources": [{"kind": "gps", "addr": "10.0.0.5", "fix": {"lat": 44.123456, "lon": -72.654321}}], "fixed": {"lat": 44.1, "lon": -72.6}}
+    node = {"node_id": "!a", "lat": 44.123456, "lon": -72.654321, "pin_lat": 44.2, "pin_lon": -72.7, "notes": "spare key under the mat", "public_key": "k"}
+
+    def fire():
+        got.clear()
+        for f in listeners:
+            f(None, "location", where); f("mt1", "node", node)
+            f("mt1", "message", {"id": 1, "channel": 3, "text": "three"}); f("mt1", "message", {"id": 2, "channel": 4, "text": "four"})
+            f("mt1", "message", {"id": 3, "peer": "!b", "text": "direct"})
+        return got
+    host.store.set_grants("hello", [("nodes:read", 1, 1), ("messages:read@mt1/channel/3", 1, 1)])
+    out = fire()
+    assert [e for e, _ in out] == ["node", "message"]                     # no location:read: no location event
+    assert not {"pin_lat", "pin_lon", "notes", "public_key", "lat"} & set(out[0][1])   # never the notes, pin or key; no position without positions:read
+    assert out[1][1]["text"] == "three"                                    # a channel grant: that channel's events, no other
+    host.store.set_grants("hello", [("nodes:read", 1, 1), ("location:read?precision=3km", 1, 1)])
+    out = [d for e, d in fire() if e == "location"]
+    assert len(out) == 1 and set(out[0]) == {"fix"}                        # the fix only: no sources, addresses or settings
+    assert out[0]["fix"]["lat"] != 44.123456 and abs(out[0]["fix"]["lat"] - 44.12) < 0.1
+
+
+def test_fill_reads_only_a_message_ctx_messages_would_give(setup):
+    tmp, priv, host, store, t = setup
+    make(tmp / "bundled")
+    host.scan()
+    host.enable("hello")
+    msgs = {1: {"id": 1, "radio_id": "mt1", "channel": 3, "text": "three"}, 2: {"id": 2, "radio_id": "mt2", "channel": 0, "text": "other radio"},
+            3: {"id": 3, "radio_id": "mt1", "peer": "!b", "text": "direct"}}
+    store.message = lambda mid: msgs.get(mid)
+    asked = []
+    host.providers["fill"] = lambda text, **kw: asked.append(kw) or {"text": text, "missing": []}
+    host.store.set_grants("hello", [("nodes:read", 1, 1), ("messages:read@mt1/channel/3", 1, 1)])
+    ctx = H.Ctx(host, "hello")
+    for mid, readable in ((1, True), (2, False), (3, False)):
+        ctx.fill("{text}", radio=None if mid == 2 else "mt1", message=mid)
+        assert (asked[-1]["message_id"] == mid) is readable and ("text" in asked[-1]["only"]) is readable
+    ctx.fill("{text}", radio="mt1", message=2)                            # a message of another radio than the one named
+    assert asked[-1]["message_id"] is None
+
+    class Locked:
+        kr = None
+
+        def need(self, what):
+            raise RuntimeError("locked")
+    store.lock = Locked()
+    ctx.fill("{text}", radio="mt1", message=1)                            # nothing while the lock keeps the history closed
+    assert asked[-1]["message_id"] is None and "text" not in asked[-1]["only"]
+
+
+def test_a_less_trusted_copy_under_the_same_id_starts_with_nothing_granted(setup):
+    tmp, priv, host, store, t = setup
+    P.sign_folder(str(make(tmp / "bundled")), priv)
+    host.scan()
+    host.enable("hello", ["positions:read@all?precision=3km"])
+    assert host.entries["hello"].trust == "official" and host.enabled("hello")
+    make(tmp / "data", version="9.0.0")                                  # an unchecked file that takes the official one's id
+    host.scan()
+    assert host.entries["hello"].trust == "unchecked" and store.grants("hello") == [] and not host.enabled("hello") and host.granted("hello") == []
+
+
+def test_routes_may_not_catch_meshfus_templated_routes_or_another_plugins(setup):
+    tmp, priv, host, store, t = setup
+    make(tmp / "bundled", pid="radio-grab", routes=["/api/radios/mt1"])
+    make(tmp / "bundled", pid="files-grab", routes=["/api/files/x"])
+    make(tmp / "bundled", pid="pgrab", routes=["/api/p/hello/x"])
+    make(tmp / "bundled", pid="weather", routes=["/api/weather/radar"])  # below a route of MeshFu's own: allowed
+    P.sign_folder(str(make(tmp / "bundled", pid="other")), priv)          # both declare /api/hello: the official one keeps it
+    make(tmp / "bundled")
+    host.scan()
+    host.core_paths = ("/api/files/{path:path}", "/api/login", "/api/radios/{radio_id}/messages", "/api/weather")
+    assert host.clashes("radio-grab") == ["/api/radios/mt1"] and host.clashes("files-grab") == ["/api/files/x"]
+    assert host.clashes("pgrab") == ["/api/p/hello/x"] and host.clashes("weather") == []
+    assert host.clashes("hello") == ["/api/hello"] and host.clashes("other") == []
+    gated = {p for p, _ in host.gates()}
+    assert "/api/radios/mt1" not in gated and "/api/files/x" not in gated and ("/api/hello", "other") in host.gates() and ("/api/hello", "hello") not in host.gates()
+
+
+def test_a_late_answer_or_a_bad_message_never_ends_the_reader(setup):
+    from meshfu.plugin_host import proc as PR
+    tmp, priv, host, store, t = setup
+    make(tmp / "bundled")
+    host.scan()
+    host.enable("hello")
+    host.key_plugin = lambda k: "hello"
+
+    async def go():
+        p = PR.PluginProcess(host, "hello", str(tmp / "run"))
+        loop = asyncio.get_running_loop()
+        late, live = loop.create_future(), loop.create_future()
+        late.cancel()                                          # MeshFu stopped waiting (timed out)
+        p.waiting = {1: late, 2: live}
+        r = asyncio.StreamReader()
+        r.feed_data(b'{"hello":"k"}\n{"re":1,"ok":true}\n[1]\n{"re":{"x":1}}\n{"re":2,"ok":true,"result":5}\n')
+        r.feed_eof()
+
+        class W:
+            def write(self, b): pass
+            def close(self): pass
+        await p._connected(r, W())
+        return live.result(), p.waiting
+    res, waiting = asyncio.run(go())
+    assert res["result"] == 5 and waiting == {}
+
+
+def test_a_restarted_process_subscribes_once_and_a_disabled_one_gets_nothing(setup):
+    from meshfu.plugin_host import proc as PR
+    tmp, priv, host, store, t = setup
+    make(tmp / "bundled")
+    host.scan()
+    host.enable("hello")
+    listeners, wrote = [], []
+    host.providers.update(listen=listeners.append)
+
+    async def go():
+        p = PR.PluginProcess(host, "hello", str(tmp / "run"))
+        p._write = wrote.append
+        for i in range(3):                                     # setup() of each restart subscribes again
+            await p._answer({"call": "subscribe", "args": {"event": "message"}, "id": i})
+        host.disable("hello")
+        await p._answer({"call": "options", "args": {}, "id": 9})
+    asyncio.run(go())
+    assert len(listeners) == 1 and wrote[-1]["ok"] is False and "disabled" in wrote[-1]["error"]
+
+
+def test_the_data_folder_is_given_when_the_socket_folder_moves(setup):
+    from meshfu.plugin_host import proc as PR
+    tmp, priv, host, store, t = setup
+    data = str(tmp / ("long" * 30))
+    procs = PR.Processes(host, os.path.join(data, "run", "plugins"))
+    assert procs.data_dir == data and not procs.run_dir.startswith(data)       # sockets in a temporary folder, hardening still on the data folder
+    assert PR.PluginProcess(host, "hello", procs.run_dir, procs.data_dir).data_dir == data
+
+
+def test_documents_a_plugin_serves_get_a_sandbox():
+    from meshfu.plugin_host.proc import sandbox_headers
+    for kind in ("text/html; charset=utf-8", "image/svg+xml", "application/xml", "text/xml", "application/xhtml+xml", "", "text/markdown"):
+        assert sandbox_headers(kind)["Content-Security-Policy"].startswith("sandbox allow-scripts"), kind
+    for kind in ("text/javascript", "application/json", "text/css", "image/png", "font/woff2"):
+        assert "Content-Security-Policy" not in sandbox_headers(kind) and sandbox_headers(kind)["X-Content-Type-Options"] == "nosniff"
+
+
+def test_fetch_under_a_broad_grant_never_reaches_this_machine_or_a_private_network(setup, monkeypatch):
+    """Bare internet:fetch (or @all) refuses loopback/private addresses at the first request and at every redirect hop,
+    and connects to the address it checked (one lookup); a grant naming the host still reaches it."""
+    tmp, priv, host, store, t = setup
+    import http.server, socket, threading
+    port = {}
+
+    class Srv(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.startswith("/to/"):
+                self.send_response(302); self.send_header("Location", "http://%s:%d/end" % (self.path[4:], port["n"])); self.end_headers()
+            else:
+                self.send_response(200); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"ok")
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.HTTPServer(("127.0.0.1", 0), Srv)
+    port["n"] = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    real, lookups = socket.getaddrinfo, []
+
+    def fake(name, *a, **kw):                    # intranet.test: a name that resolves to a private address
+        lookups.append(name)
+        return real("127.0.0.1" if name == "intranet.test" else name, *a, **kw)
+    monkeypatch.setattr(socket, "getaddrinfo", fake)
+    make(tmp / "bundled", requires=("internet:fetch",), on=True)
+    P.sign_folder(str(tmp / "bundled" / "hello" / "1.0.0"), priv)
+    host.scan()
+    ctx = H.Ctx(host, "hello")
+    base = "http://127.0.0.1:%d" % port["n"]
+    for grants in (["internet:fetch"], ["internet:fetch@all"]):
+        host.store.set_grants("hello", [(g, 1, 1) for g in grants])
+        with pytest.raises(S.PermissionDenied):
+            ctx.fetch(base + "/end")                                  # loopback at the first request
+        with pytest.raises(S.PermissionDenied):
+            ctx.fetch("http://intranet.test:%d/end" % port["n"])      # a name that resolves to a private address
+        with pytest.raises(S.PermissionDenied):
+            ctx.download(base + "/end", "x.bin")
+    # the first host named (reached on purpose), the redirect hop only under the broad grant
+    host.store.set_grants("hello", [("internet:fetch", 1, 1), ("internet:fetch@127.0.0.1", 0, 1)])
+    assert ctx.fetch(base + "/end")[2] == b"ok"
+    for to in ("127.0.0.2", "localhost", "intranet.test"):
+        with pytest.raises(S.PermissionDenied):
+            ctx.fetch(base + "/to/" + to)
+        with pytest.raises(S.PermissionDenied):
+            ctx.download(base + "/to/" + to, "x.bin")
+    assert not (tmp / "plugin-data" / "hello" / "x.bin").exists()
+    host.store.set_grants("hello", [("internet:fetch", 1, 1), ("internet:fetch@127.0.0.1", 0, 1), ("internet:fetch@intranet.test", 0, 1)])
+    lookups.clear()
+    assert ctx.fetch(base + "/to/intranet.test")[2] == b"ok"            # named: reached wherever it is
+    assert lookups.count("intranet.test") == 1                         # resolved once, connected to that address
+    assert H._inside("100.64.1.1") and H._inside("::ffff:10.0.0.1") and H._inside("169.254.1.1") and not H._inside("93.184.216.34")
+    srv.shutdown()
+
+
+def test_an_upload_to_a_plugin_process_is_bounded(setup, monkeypatch):
+    """The body goes to the process in one base64 message: over BODY_MAX it is refused with 413, never held whole."""
+    import base64
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from meshfu.plugin_host import proc as PR
+    tmp, priv, host, store, t = setup
+    monkeypatch.setattr(PR, "BODY_MAX", 1000)
+    procs = PR.Processes(host, str(tmp / "run" / "plugins"))
+
+    class Fake:
+        async def http(self, req):
+            return {"status": 200, "headers": [["content-type", "text/plain"]], "body": base64.b64encode(str(len(base64.b64decode(req["body"]))).encode()).decode()}
+    procs.procs["hello"] = Fake()
+    app = FastAPI()
+    procs.route(app, "hello", "/api/p/hello/", lambda r: {"name": "t", "role": "admin"}, lambda r: True)
+    c = TestClient(app)
+    assert c.post("/api/p/hello/up", content=b"x" * 1000).text == "1000"
+    assert c.post("/api/p/hello/up", content=b"x" * 1001).status_code == 413
+    assert c.post("/api/p/hello/up", content=iter([b"x" * 600, b"x" * 600])).status_code == 413     # no length given: counted as it comes
+
+
+def test_fetch_https_only_refuses_http_at_every_hop(setup):
+    """A plugin that fetches an address a person typed can ask for https alone: plain http is refused, first hop or redirect."""
+    tmp, priv, host, store, t = setup
+    import http.server, threading
+    asked = []
+
+    class Hn(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.HTTPServer(("127.0.0.1", 0), Hn)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    make(tmp / "bundled", requires=("internet:fetch@127.0.0.1",), on=True)
+    P.sign_folder(str(tmp / "bundled" / "hello" / "1.0.0"), priv)
+    host.scan()
+    from meshfu.plugin_host.host import Ctx
+    ctx = Ctx(host, "hello")
+    url = "http://127.0.0.1:%d/x" % srv.server_address[1]
+    with pytest.raises(S.PermissionDenied, match="https"):
+        ctx.fetch(url, https_only=True)
+    assert asked == [] and ctx.fetch(url)[2] == b"ok"            # nothing was asked of the server; without the option it is as before
+    hop, _opener = ctx._opener(True)
+    with pytest.raises(S.PermissionDenied, match="https"):
+        hop("http://127.0.0.1/next")                             # the same check a redirect goes through
+    srv.shutdown()
+
+
+def test_nodes_heard_since_and_alerts_heard_with_the_read_permission(setup):
+    tmp, priv, host, store, t = setup
+    make(tmp / "bundled", requires=("nodes:read", "alerts:read"), optional=(), on=True)
+    P.sign_folder(str(tmp / "bundled" / "hello" / "1.0.0"), priv)
+    host.scan()
+    from meshfu.plugin_host.host import Ctx
+    store.record_packet("r1", {"t": 1000.0, "dir": "rx", "src": "!old", "facts": [{"fact": "node", "node_id": "!old", "long_name": "Old"}]})
+    store.record_packet("r1", {"t": 5000.0, "dir": "rx", "src": "!new", "facts": [{"fact": "node", "node_id": "!new", "long_name": "New"}]})
+    ctx = Ctx(host, "hello")
+    assert {n["node_id"] for n in ctx.nodes("r1")} == {"!old", "!new"} and [n["node_id"] for n in ctx.nodes("r1", heard_since=2000)] == ["!new"]
+    fns, heard = [], []
+    host.providers["listen"] = fns.append
+    ctx.on("alert", lambda radio, data: heard.append(data))
+    fns[0](None, "alert", {"kind": "weather", "text": "Storm"})
+    assert heard == [{"kind": "weather", "text": "Storm"}]                       # heard with alerts:read alone
+    with pytest.raises(S.PermissionDenied):
+        ctx.alert("weather", "made up")                                           # reading alerts does not allow raising one
+    host.store.set_grants("hello", [("nodes:read", 1, 1)])
+    fns[0](None, "alert", {"kind": "weather", "text": "Second"})
+    assert len(heard) == 1                                                       # and without either permission nothing is heard
+
+
+def test_a_place_inside_a_packets_reading_is_blurred_to_the_grant(setup):
+    """A packet event carries what the driver read from it (info): a TAK packet's position is in there, deep down. It
+    follows the plugin's positions:read grant like every other place it is given, or is taken out without one."""
+    tmp, priv, host, store, t = setup
+    make(tmp / "bundled", requires=("packets:read",), optional=("positions:read@all?precision=3km",), on=True)
+    P.sign_folder(str(tmp / "bundled" / "hello" / "1.0.0"), priv)
+    host.scan()
+    ctx = H.Ctx(host, "hello")
+    fns, heard = [], []
+    host.providers["listen"] = fns.append
+    ctx.on("packet", lambda radio, data: heard.append(data))
+    pkt = {"id": 1, "kind": "tak", "info": {"tak": {"callsign": "Alpha", "uid": "ANDROID-a", "position": {"lat": 44.512345, "lon": -72.512345, "alt": 410, "speed": 1.2}}}}
+    store.set_grants("hello", [("packets:read", 1, 1), ("positions:read@all?precision=3km", 1, 1)])
+    fns[0]("r1", "packet", pkt)
+    got = heard[-1]["info"]["tak"]["position"]
+    assert (got["lat"], got["lon"]) != (44.512345, -72.512345) and abs(got["lat"] - 44.51) < 0.1 and got["speed"] == 1.2
+    store.set_grants("hello", [("packets:read", 1, 1)])
+    fns[0]("r1", "packet", pkt)
+    assert "lat" not in heard[-1]["info"]["tak"]["position"] and heard[-1]["info"]["tak"]["callsign"] == "Alpha"
+    assert pkt["info"]["tak"]["position"]["lat"] == 44.512345                    # the event itself is not changed for others

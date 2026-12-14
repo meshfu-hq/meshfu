@@ -1,7 +1,7 @@
 <script lang="ts">
   // The Node groups plugin: personal and team (each optional, named and colored) and tags given a color, and which nodes
   // are in each. Stored on the server, the same for everyone; administrators change them.
-  import { app, attempt, groups, tagsOf, STANDARD_TAGS, nodeName, radioLabel, type NodeGroups } from '../lib/state.svelte'
+  import { app, attempt, say, groups, tagsOf, STANDARD_TAGS, nodeName, radioLabel, type NodeGroups } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import { sorter } from '../lib/sorting.svelte'
   import SortPick from './SortPick.svelte'
@@ -28,6 +28,14 @@
     color: { label: 'Color', get: (l) => hue(l.color), kind: 'number' },
     nodes: { label: 'Nodes', get: (l) => members(l.tag).length, kind: 'number' },
   }, 'priority')
+  // the server keeps at most 20 tags and drops one that is already there in another case, without a word: say it here
+  function addTag() {
+    const tag = newTag.trim(), labels = groups().labels
+    if (!tag) return
+    if (labels.some((x) => x.tag.toLowerCase() === tag.toLowerCase())) return say('A tag with that name is already in the list.')
+    if (labels.length >= 20) return say('At most 20 tags can have a color.')
+    save({ labels: [...labels, { tag, color: newColor }] }); newTag = ''
+  }
   const unmark = (n: any, key: string) => attempt(async () => {
     const body = key === 'personal' ? { owned: 0 } : key === 'team' ? { team: 0 } : { tags: tagsOf(n).filter((t) => t.toLowerCase() !== key.toLowerCase()) }
     await api(`/api/radios/${encodeURIComponent(n.radio_id)}/nodes/${encodeURIComponent(n.node_id)}`, 'PATCH', body)
@@ -42,7 +50,7 @@
       {#if m.length > 1}<div class="row"><span class="grow"></span><SortPick s={memberSort} /></div>{/if}
       {#each memberSort.sort(m) as n (n.radio_id + '|' + n.node_id)}
         <div class="row small"><span class="grow ellipsis">{nodeName(n.radio_id, n.node_id)} <span class="soft">· {radioLabel(n.radio_id)}</span></span>
-          {#if admin || app.me?.role === 'operator'}<button class="mini" onclick={() => unmark(n, key)}>Take out</button>{/if}</div>
+          {#if admin || app.me?.role === 'operator'}<button class="mini" onclick={() => unmark(n, key)}>Remove</button>{/if}</div>
       {/each}
     </div>
   {/if}
@@ -50,7 +58,7 @@
 
 <div class="page">
   <h2>Node groups</h2>
-  <p class="small soft">Put nodes in groups from their details (on the map, or anywhere a node's name is shown). A node takes the color of its first group: personal, then team, then a tag with a color, unless it was given a color of its own. A group that is off is not offered in node details and gives no color; its nodes keep their mark for when it is turned on again. The same for everyone on this server.</p>
+  <p class="small soft">Put nodes in groups from their details (on the map, or anywhere a node's name is shown). A node takes the color of its first group: personal, then team, then a tag with a color, unless it was given a color of its own. A disabled group is not offered in node details and gives no color; its nodes keep their mark for when it is enabled again. The same for everyone on this server.</p>
 
   <div class="card">
     <h3>Personal and team</h3>
@@ -59,10 +67,10 @@
       <div class="grp" class:off={!g.on}>
         <span class="dot" style="background:{g.color || 'transparent'};{g.color ? '' : 'border:1px dashed var(--soft)'}"></span>
         {#if admin}
-          <label class="row" style="margin:0" title={g.on ? 'Turn this group off' : 'Turn this group on'}><input type="checkbox" checked={g.on} onchange={(e) => save({ [k]: { ...g, on: e.currentTarget.checked } })} style="width:auto" aria-label={'Use the group ' + g.name} /> On</label>
+          <label class="row" style="margin:0" title={g.on ? 'Disable this group' : 'Enable this group'}><input type="checkbox" checked={g.on} onchange={(e) => save({ [k]: { ...g, on: e.currentTarget.checked } })} style="width:auto" aria-label={'Use the group ' + g.name} /> Enabled</label>
           <input value={g.name} maxlength="24" onchange={(e) => save({ [k]: { ...g, name: e.currentTarget.value } })} style="max-width:10em" aria-label="Name of the group" />
         {:else}<strong>{g.name}</strong>{/if}
-        <span class="grow small soft">{k === 'personal' ? 'Nodes you carry or run' : 'Nodes of your team'}{g.on ? '' : ' · off'}</span>
+        <span class="grow small soft">{k === 'personal' ? 'Nodes you carry or run' : 'Nodes of your team'}{g.on ? '' : ' · disabled'}</span>
         {@render list(k)}
         {#if admin}
           <input type="color" value={g.color || '#0b8a6f'} onchange={(e) => (k === 'personal' ? paintPersonal(e.currentTarget.value) : save({ team: { ...g, color: e.currentTarget.value } }))} aria-label={'Color of ' + g.name} />
@@ -92,7 +100,7 @@
         <input list="ng-tags" bind:value={newTag} placeholder="Tag, for example Repeater" maxlength="24" style="max-width:14em" aria-label="Tag" />
         <datalist id="ng-tags">{#each tagsInUse as x}<option value={x}></option>{/each}</datalist>
         <input type="color" bind:value={newColor} aria-label="Color for the tag" />
-        <button class="primary" onclick={() => { if (newTag.trim()) { save({ labels: [...groups().labels, { tag: newTag.trim(), color: newColor }] }); newTag = '' } }} disabled={!newTag.trim()}>Add</button>
+        <button class="primary" onclick={addTag} disabled={!newTag.trim() || groups().labels.length >= 20}>Add</button>
       </div>
     {:else}<p class="small soft">Only administrators can change groups.</p>{/if}
   </div>

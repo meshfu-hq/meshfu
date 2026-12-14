@@ -5,13 +5,17 @@
   import NodeLink from './NodeLink.svelte'
   import LinkNodes from './LinkNodes.svelte'
   import ImportContacts from './ImportContacts.svelte'
+  import ContactCode from './ContactCode.svelte'
+  import ShareContact from './ShareContact.svelte'
   import { app, attempt, radioLabel, radioColor, nodeName, findNode, say } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import { sorter } from '../lib/sorting.svelte'
   import SortPick from './SortPick.svelte'
+  import { lock, needLock } from '../lib/lock.svelte'
+  needLock()
 
   const can = $derived(app.me.role !== 'viewer')
-  let person = $state(''), linking = $state<number | null>(null), importing = $state(false), selected = $state<Record<number, boolean>>({})
+  let person = $state(''), linking = $state<number | null>(null), importing = $state(false), coding = $state(false), selected = $state<Record<number, boolean>>({}), sharing = $state<number | null>(null)
   const LABELS: [string, string][] = [['mobile', 'Mobile'], ['home', 'Home'], ['work', 'Work'], ['satellite', 'Satellite'], ['other', 'Other']]
   const labelOf = (l: string) => LABELS.find(([k]) => k === l)?.[1] || 'Phone'
   const heard = (radio: string, id: string) => findNode(radio, id)?.last_heard || 0
@@ -104,13 +108,16 @@
 <div class="page">
   <div class="row" style="flex-wrap:wrap"><h2 class="grow" style="margin:0">Contacts</h2>{#if app.people.length > 1}<SortPick s={peopleSort} />{/if}{#if app.people.some((p) => p.nodes.length > 1)}<SortPick s={nodeSort} label="Sort nodes" />{/if}</div>
   <p class="small soft">A contact brings together a person's nodes on every radio, their phones, email addresses, call signs and Reticulum addresses. The dot shows whether any of their nodes was heard in the last 15 minutes. “Message” uses the way they prefer, else the best one available, and says which it used.</p>
+  {#if lock.locked}<p class="small locknote">🔒 Contacts are locked. Their names and details show again once an administrator unlocks them under Settings, History.</p>{/if}
   {#if can}
     <div class="row tools" style="flex-wrap:wrap">
-      <button onclick={() => (importing = !importing)}>Import…</button>
+      <button onclick={() => { coding = !coding; importing = false }}>Add from a code…</button>
+      <button onclick={() => { importing = !importing; coding = false }}>Import…</button>
       <a class="button" href={exportUrl('vcf')} download>{ticked.length ? `Export ${ticked.length} as vCard` : 'Export all as vCard'}</a>
       <a class="button" href={exportUrl('csv')} download>{ticked.length ? `Export ${ticked.length} as CSV` : 'Export all as CSV'}</a>
       {#if ticked.length}<button onclick={() => (selected = {})}>Clear the selection</button>{/if}
     </div>
+    {#if coding}<ContactCode close={() => (coding = false)} />{/if}
     {#if importing}<ImportContacts close={() => (importing = false)} />{/if}
   {/if}
   {#each peopleSort.sort(app.people) as p (p.id)}
@@ -118,18 +125,20 @@
       <div class="row" style="flex-wrap:wrap">
         {#if can}<input type="checkbox" bind:checked={selected[p.id]} aria-label={'Select ' + p.name} title="Select for export" />{/if}
         <span class="dot" style="background:{present(p) ? 'var(--ok)' : '#8a94a0'}" title={present(p) ? 'Heard in the last 15 minutes' : 'Not heard recently'}></span>
-        <strong class="grow" translate="no">{p.name}</strong>
+        {#if p.locked}<strong class="grow soft">🔒 Locked contact</strong>{:else}<strong class="grow" translate="no">{p.name}</strong>{/if}
         {#if can && reachable(p)}<button class="primary" onclick={() => reach(p)}>Message…</button>{/if}
         {#if can && p.nodes.length > 1}<button onclick={() => messageAll(p)}>Message all…</button>{/if}
-        {#if can}<button onclick={() => (edit?.id === p.id ? (edit = null) : startEdit(p))}>{edit?.id === p.id ? 'Close' : 'Edit'}</button>
+        {#if !p.locked}<button onclick={() => (sharing = sharing === p.id ? null : p.id)}>Share…</button>{/if}
+        {#if can}{#if !p.locked}<button onclick={() => (edit?.id === p.id ? (edit = null) : startEdit(p))}>{edit?.id === p.id ? 'Close' : 'Edit'}</button>{/if}
           <button class="danger" onclick={() => confirm(`Remove ${p.name}? Their nodes are kept.`) && attempt(() => api('/api/people/' + p.id, 'DELETE'))}>Remove</button>{/if}
       </div>
       {#if p.networks?.length}<div class="nets">{#each p.networks as net}<span class="net">{net}</span>{/each}</div>{/if}
+      {#if sharing === p.id}<ShareContact person={p} close={() => (sharing = null)} />{/if}
       {#if edit?.id === p.id}
         <form class="editor" onsubmit={saveEdit}>
           <label for={'pn' + p.id}>Name</label><input id={'pn' + p.id} bind:value={edit.name} required maxlength="60" />
           <span class="lbl">Phones</span>
-          {#each edit.phones as ph, i}<div class="row"><select bind:value={ph.label} style="width:auto" aria-label="Kind of phone">{#each LABELS as [k, t]}<option value={k}>{t}</option>{/each}</select>
+          {#each edit.phones as ph, i}<div class="row"><select bind:value={ph.label} style="width:auto" aria-label="Phone type">{#each LABELS as [k, t]}<option value={k}>{t}</option>{/each}</select>
             <input bind:value={ph.number} placeholder="+1 555 0100" aria-label="Phone number" class="grow" /><button type="button" onclick={() => edit.phones.splice(i, 1)} aria-label="Remove this phone">×</button></div>{/each}
           <button type="button" class="add" onclick={() => edit.phones.push({ number: '', label: 'mobile' })}>Add a phone</button>
           {#each LISTS as [key, title, hint, more] (key)}
@@ -137,7 +146,7 @@
             {#each edit[key] as _, i}<div class="row"><input bind:value={edit[key][i]} placeholder={hint} aria-label={title} class="grow" /><button type="button" onclick={() => edit[key].splice(i, 1)} aria-label="Remove">×</button></div>{/each}
             <button type="button" class="add" onclick={() => edit[key].push('')}>{more}</button>
           {/each}
-          <label for={'pp' + p.id}>Preferred way to reach them</label>
+          <label for={'pp' + p.id}>Preferred contact method</label>
           <select id={'pp' + p.id} bind:value={edit.prefer}><option value="">The best one available</option>{#each preferChoices(edit) as [v, t]}<option value={v}>{t}</option>{/each}</select>
           <label for={'po' + p.id}>Notes</label><textarea id={'po' + p.id} bind:value={edit.notes} rows="3" maxlength="2000"></textarea>
           <div class="row" style="margin-top:0.6em"><span class="grow"></span><button type="button" onclick={() => (edit = null)}>Cancel</button><button class="primary">Save</button></div>

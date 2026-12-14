@@ -20,7 +20,7 @@
     <div class="row"><h3 class="grow">Suggest a feature</h3><button class="plain" onclick={close} aria-label="Close">✕</button></div>
     <p class="small soft">Ideas are collected on GitHub, where anyone can read them, add to them and follow them. This opens GitHub's form with what you write here filled in; you check it there and submit it with your own GitHub account.</p>
     <div class="form">
-      <label for="ip">Which part is it about?</label>
+      <label for="ip">Which part of MeshFu?</label>
       <select id="ip" bind:value={part}>{#each PARTS as p}<option value={p}>{p}</option>{/each}</select>
       <label for="it">A short title</label>
       <input id="it" bind:value={title} maxlength="120" placeholder="Show the battery of every node on the map" />

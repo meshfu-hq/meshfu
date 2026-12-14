@@ -160,7 +160,7 @@ def test_optional_permissions_changed_while_on(tmp_path):
     with TestClient(app(tmp_path)) as c:
         c.post("/api/plugins/v2/file", json={"name": "echo.mfp", "data": mfp()}, headers=H)
         r = c.put("/api/plugins/v2/echo/permissions", json={"optional": [opt]}, headers=H)
-        assert r.status_code == 409 and "on first" in r.json()["detail"]                  # off: nothing to change yet
+        assert r.status_code == 409 and "Enable the plugin first" in r.json()["detail"]                  # off: nothing to change yet
         c.put("/api/plugins/v2/echo", json={"enabled": True, "optional": []}, headers=H)
         p = c.put("/api/plugins/v2/echo/permissions", json={"optional": [opt, "radios:control"]}, headers=H).json()
         assert p["enabled"] and p["granted"] == ["nodes:read", opt]                        # one it never asked for is ignored
@@ -204,3 +204,165 @@ def setup(ctx):
             time.sleep(0.1)
         assert r.status_code == 200, r.text
         assert r.json()["n"] == len(png) and base64.b64decode(r.json()["head"]) == png[:8] and "png" in r.json()["kind"]
+
+
+def test_a_plugin_takes_its_map_layer_back_out_of_layers(tmp_path):
+    """ctx.overlay_remove (map:draw): a layer a plugin offered leaves Layers at once, for a plugin in its own process."""
+    server = '''
+def setup(ctx):
+    ctx.overlay("radar", "Radar", "shapes", shapes=lambda view: {"type": "FeatureCollection", "features": []})
+
+    @ctx.router.post("/api/p/echo/drop")
+    async def drop(who=ctx.need("admin")):
+        return {"gone": ctx.overlay_remove("radar"), "again": ctx.overlay_remove("radar")}
+'''
+    with TestClient(app(tmp_path / "srv")) as c:
+        c.post("/api/plugins/v2/file", json={"name": "echo.mfp", "data": mfp(server, requires=("map:draw",))}, headers=H)
+        c.put("/api/plugins/v2/echo", json={"enabled": True, "optional": []}, headers=H)
+        listed = lambda: [l["id"] for l in c.get("/api/layers", headers=H).json()["layers"]]
+        for _ in range(100):
+            if "echo.radar" in listed():
+                break
+            time.sleep(0.1)
+        assert "echo.radar" in listed()
+        r = c.post("/api/p/echo/drop", headers=H)
+        assert r.status_code == 200, r.text
+        assert r.json() == {"gone": True, "again": False}
+        assert "echo.radar" not in listed()
+
+
+def test_a_plugin_sets_a_channel_through_meshfus_own_path(tmp_path):
+    """ctx.call(radio, "set_channel" | "clear_channel") (radios:control): the channel list MeshFu shows is current at once,
+    for a plugin in its own process."""
+    server = '''
+import base64
+def setup(ctx):
+    @ctx.router.post("/api/p/echo/chan/{rid}/{index}")
+    async def chan(rid: str, index: int, who=ctx.need("admin")):
+        return await ctx.call(rid, "set_channel", index=index, name="Echo", key_b64=base64.b64encode(bytes(range(16))).decode())
+
+    @ctx.router.delete("/api/p/echo/chan/{rid}/{index}")
+    async def unchan(rid: str, index: int, who=ctx.need("admin")):
+        return await ctx.call(rid, "clear_channel", index=index)
+'''
+    with TestClient(app(tmp_path / "srv")) as c:
+        rid = c.post("/api/radios", json={"protocol": "demo", "conn": "x", "options": {"period": 3600}}, headers=H).json()["id"]
+        for _ in range(100):
+            if (c.app.state.host.get(rid).status or {}).get("state") == "connected":
+                break
+            time.sleep(0.1)
+        c.post("/api/plugins/v2/file", json={"name": "echo.mfp", "data": mfp(server, requires=("radios:control",))}, headers=H)
+        c.put("/api/plugins/v2/echo", json={"enabled": True, "optional": []}, headers=H)
+        for _ in range(100):
+            r = c.post("/api/p/echo/chan/%s/3" % rid, headers=H)
+            if r.status_code == 200:
+                break
+            time.sleep(0.1)
+        assert r.status_code == 200, r.text
+        assert any(x["name"] == "Echo" for x in r.json()) and not any("key" in x or "key_b64" in x for x in r.json())     # no keys handed back
+        assert any(x["name"] == "Echo" and x["index"] == 3 for x in c.app.state.radios.channels(rid))
+        assert c.delete("/api/p/echo/chan/%s/3" % rid, headers=H).status_code == 200
+        assert not any(x["name"] == "Echo" for x in c.app.state.radios.channels(rid))
+
+
+EVENTS = '''
+import asyncio
+def setup(ctx):
+    seen, started = [], {}
+
+    def heard(radio, m):                       # a listener that asks MeshFu something, as Safety, Teams and Games do
+        seen.append([len(ctx.nodes(radio)), asyncio.get_running_loop() is not None])
+    ctx.on("message", heard)
+
+    def start():                               # a start hook that takes the running loop, as Automation and Feed do
+        started["loop"] = asyncio.get_running_loop() is not None
+    ctx.on_start(start)
+
+    @ctx.router.get("/api/p/echo/seen")
+    def seen_so_far(who=ctx.need("viewer")):
+        return {"seen": seen, "started": started}
+
+    @ctx.router.get("/api/p/echo/folder/")
+    def folder(who=ctx.need("viewer")):
+        return {"ok": True}
+
+    @ctx.router.get("/api/p/echo/big")
+    def big(n: int, who=ctx.need("viewer")):
+        return {"data": "x" * n}
+'''
+
+
+def test_a_plugin_in_its_own_process_hears_events_and_starts_on_its_own_loop(tmp_path):
+    """In its own process a plugin's start hooks and event listeners run on the plugin's event loop, as they do on
+    MeshFu's loop for a plugin inside MeshFu. A listener that asks MeshFu something must not stop the plugin (it ran
+    on the thread that reads MeshFu's answers, and waited for itself); a start hook must find a running loop."""
+    with TestClient(app(tmp_path)) as c:
+        c.post("/api/plugins/v2/file", json={"name": "echo.mfp", "data": mfp(EVENTS, requires=("nodes:read", "messages:read"))}, headers=H)
+        c.put("/api/plugins/v2/echo", json={"enabled": True, "optional": []}, headers=H)
+        rid = c.post("/api/radios", json={"protocol": "demo", "conn": "x", "options": {"period": 3600}}, headers=H).json()["id"]
+        for _ in range(100):
+            if len(c.get("/api/radios/%s/nodes" % rid, headers=H).json()) >= 5 and c.get("/api/p/echo/seen", headers=H).status_code == 200:
+                break
+            time.sleep(0.1)
+        assert c.get("/api/p/echo/seen", headers=H).json()["started"] == {"loop": True}
+        host = c.app.state.host
+        for text in ("one", "two"):
+            c.portal.call(lambda t=text: host.get(rid).call("hear", text=t, channel=0, name="Alpha"))
+        for _ in range(100):
+            r = c.get("/api/p/echo/seen", headers=H)
+            if r.status_code == 200 and len(r.json()["seen"]) >= 2:
+                break
+            time.sleep(0.1)
+        assert r.status_code == 200 and r.json()["seen"] == [[5, True], [5, True]], r.text
+        r = c.get("/api/p/echo/folder", headers=H, follow_redirects=False)       # a redirect from the plugin's process stays on MeshFu's address
+        assert r.status_code == 307 and r.headers["location"] == "/api/p/echo/folder/"
+        for n in (300_000, 3_000_000):                                           # a long answer (a map picture) arrives whole,
+            r = c.get("/api/p/echo/big?n=%d" % n, headers=H)                     # and the plugin goes on answering after it
+            assert r.status_code == 200 and len(r.json()["data"]) == n, r.text[:200]
+        assert c.get("/api/p/echo/seen", headers=H).status_code == 200
+
+
+PAGE_SERVER = '''
+from fastapi.responses import HTMLResponse, JSONResponse
+
+def setup(ctx):
+    @ctx.router.get("/api/p/echo/page")
+    def page(who=ctx.need("viewer")):
+        return HTMLResponse("<script>fetch('/api/accounts')</script>", headers={"Content-Security-Policy": "default-src *"})
+
+    @ctx.router.get("/api/p/echo/data")
+    def data(who=ctx.need("viewer")):
+        return JSONResponse({"ok": True})
+'''
+
+
+def test_plugin_documents_never_run_with_meshfus_origin_and_disabling_stops_the_process(tmp_path):
+    m = {"manifest": 2, "id": "echo", "name": "Echo", "version": "1.0.0", "api": 2, "author": "A third party", "license": "MIT",
+         "kind": ["server", "frame"], "requires": ["nodes:read"]}
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("meshfu-plugin.json", json.dumps(m))
+        z.writestr("server/__init__.py", PAGE_SERVER)
+        z.writestr("page/index.html", "<script>fetch('/api/accounts')</script>")
+        z.writestr("page/pic.svg", "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>")
+        z.writestr("page/index.js", "export function mount() {}")
+    with TestClient(app(tmp_path)) as c:
+        assert c.post("/api/plugins/v2/file", json={"name": "echo.mfp", "data": base64.b64encode(buf.getvalue()).decode()}, headers=H).status_code == 200
+        assert c.put("/api/plugins/v2/echo", json={"enabled": True, "optional": []}, headers=H).json()["enabled"]
+        for name in ("index.html", "pic.svg"):                  # a link straight to a plugin's document: an origin of its own
+            r = c.get("/plugins/echo/1.0.0/" + name, headers=H)
+            assert r.status_code == 200 and r.headers["content-security-policy"].startswith("sandbox allow-scripts") and r.headers["x-content-type-options"] == "nosniff"
+        r = c.get("/plugins/echo/1.0.0/index.js", headers=H)      # a script module the page imports: unchanged
+        assert r.status_code == 200 and "content-security-policy" not in r.headers
+        for _ in range(100):
+            r = c.get("/api/p/echo/page", headers=H)
+            if r.status_code == 200:
+                break
+            time.sleep(0.1)
+        assert r.status_code == 200 and r.headers["content-security-policy"] == "sandbox allow-scripts allow-forms"     # the plugin's own header is replaced
+        assert "content-security-policy" not in c.get("/api/p/echo/data", headers=H).headers
+        assert "echo" in c.app.state.plugin_procs.procs
+        c.put("/api/plugins/v2/echo", json={"enabled": False}, headers=H)
+        assert "echo" not in c.app.state.plugin_procs.procs     # disabled: its process stops at once
+        p = c.put("/api/plugins/v2/echo", json={"enabled": True, "optional": []}, headers=H).json()
+        assert p["enabled"] and "echo" in c.app.state.plugin_procs.procs      # enabled again: a new process

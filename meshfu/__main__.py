@@ -3,10 +3,11 @@ meshfu break-glass [--role operator|admin] [--minutes N]   generate a one-time e
 meshfu add-admin NAME         create an administrator account (prompts for the password)
 meshfu migrate [STEP]         migrate the database to a schema step (default: the latest)
 meshfu import-multimesh DIR   import a Multimesh data folder into a new installation (the folder is not modified)
-meshfu places fetch us|world  download and import place-name files (us: Census Gazetteer; world: GeoNames cities)
+meshfu places fetch us|world  fetch and import place-name files (us: Census Gazetteer; world: GeoNames cities)
 meshfu places add FILE        import a place-name file already on this machine (.txt or .zip, either format)
+meshfu places bounds XX       fetch the municipal boundaries of one US administrative division (VT, NY...), so a position's municipality is named exactly
 meshfu places                 show which place names are stored
-meshfu translate fetch LANG...  download translation models to and from English (for example: es fr) for the Translation plugin
+meshfu translate fetch LANG...  fetch translation models to and from English (for example: es fr) for the Translation plugin
 meshfu translate add FILE     install a translation model file already on this machine (.argosmodel)
 meshfu translate              show which translation models are installed
 meshfu backup FILE            back up this entire installation to one file (it contains keys: keep it safe)
@@ -29,6 +30,22 @@ def plugin_module(pid, name, cfg):
     sys.exit("The Translation plugin is not installed on this server.")
 
 
+def hold_folder(cfg):
+    """The data folder's server.lock, held (fcntl, released when the process ends), or exit when it cannot be held: one
+    server per data folder, and nothing replaces its database while a server has it open."""
+    import fcntl
+    os.makedirs(cfg.data_dir, exist_ok=True)
+    try:
+        guard = open(os.path.join(cfg.data_dir, "server.lock"), "a")
+    except OSError as e:
+        sys.exit("MeshFu cannot write to its data folder (%s): %s. If it was last run as another user (in a container, say), give the folder back to this one." % (cfg.data_dir, e.strerror or e))
+    try:
+        fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit("A MeshFu server is running on this data folder (%s). Stop it first." % cfg.data_dir)
+    return guard
+
+
 def plugin_folder(cfg, pid):
     return os.path.join(cfg.data_dir, "plugin-data", pid)
 
@@ -46,7 +63,7 @@ def main(argv=None):
     i = sub.add_parser("import-multimesh")
     i.add_argument("folder")
     pl = sub.add_parser("places")
-    pl.add_argument("what", nargs="?", choices=("fetch", "add"))
+    pl.add_argument("what", nargs="?", choices=("fetch", "add", "bounds"))
     pl.add_argument("arg", nargs="?")
     tr = sub.add_parser("translate")
     tr.add_argument("what", nargs="?", choices=("fetch", "add"))
@@ -79,10 +96,18 @@ def main(argv=None):
                 if not args.arg:
                     sys.exit("Specify a file.")
                 print("%d places added." % places.add_file(args.arg))
-        except OSError as e:
+            elif args.what == "bounds":
+                from .services.places import BOUNDS_CREDIT, DIVISIONS
+                code = (args.arg or "").upper()
+                if code not in DIVISIONS:
+                    sys.exit("Specify an administrative division by its two letters: " + " ".join(sorted(DIVISIONS)))
+                print("%d boundaries kept for %s (%s)." % (places.fetch_bounds(code), DIVISIONS[code][1], BOUNDS_CREDIT))
+        except (OSError, ValueError, StopIteration) as e:
             sys.exit("Failed: %s" % e)
         st = places.status()
         print("%d places stored%s" % (st["places"], "".join("\n  %s: %d%s" % (x["name"], x["rows"], (" (" + x["credit"] + ")") if x["credit"] else "") for x in st["sources"])))
+        if st.get("bounds"):
+            print("municipal boundaries: " + ", ".join("%s (%d)" % (b["admin"], b["areas"]) for b in st["bounds"]))
         return
 
     if args.cmd == "translate":
@@ -95,10 +120,10 @@ def main(argv=None):
                 print("Installed: " + ", ".join("%s to %s" % p for p in t.fetch(args.args)))
             elif args.what == "add":
                 if not args.args:
-                    sys.exit("Give the model file.")
+                    sys.exit("Specify a model file.")
                 print("Installed: %s to %s" % t.add_file(args.args[0]))
         except (OSError, TranslateError) as e:
-            sys.exit("That did not work: %s" % e)
+            sys.exit("Failed: %s" % e)
         st = t.status()
         print("Engine %s. Models: %s" % ("installed" if st["engine"] else "NOT installed (pip install ctranslate2 sentencepiece py3langid)", ", ".join(p["name"] for p in st["pairs"]) or "none"))
         return
@@ -171,6 +196,7 @@ def main(argv=None):
             if args.cmd == "backup":
                 print("Backup written to %s. It contains keys and password hashes: protect it like a key." % backup.make(cfg, args.file))
             else:
+                guard = hold_folder(cfg)  # noqa: F841  (replacing the database under a running server would spoil it)
                 print("Restored: " + ", ".join(backup.restore(cfg, args.file, args.replace)))
         except (OSError, ValueError) as e:
             sys.exit(str(e))
@@ -216,16 +242,7 @@ def main(argv=None):
         cfg.tls_cert, cfg.tls_key, _ca = webcert.ensure(cfg.data_dir, cfg.host, cfg.tls_names)
     # one server per data folder: a second one on the same database (the same folder started twice, by hand and by a
     # container, say) would have both writing it and both holding the radios
-    import fcntl
-    os.makedirs(cfg.data_dir, exist_ok=True)
-    try:
-        guard = open(os.path.join(cfg.data_dir, "server.lock"), "a")
-    except OSError as e:
-        sys.exit("MeshFu cannot write to its data folder (%s): %s. If it was last run as another user (in a container, say), give the folder back to this one." % (cfg.data_dir, e.strerror or e))
-    try:
-        fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        sys.exit("Another MeshFu server is already running on this data folder (%s). Stop it first." % cfg.data_dir)
+    guard = hold_folder(cfg)  # noqa: F841  (held while the server runs)
     uvicorn.run(create_app(cfg), host=cfg.host, port=cfg.port, ssl_certfile=cfg.tls_cert or None, ssl_keyfile=cfg.tls_key or None, log_level="info",
                 timeout_graceful_shutdown=10)       # a stop does not wait for ever on pages that stay open
 

@@ -1,5 +1,8 @@
 // What can be customized per panel, from its right-click menu (or the "⋯" button). Kept per device.
 // Every panel gets the appearance choices; a panel adds its own function choices here.
+import { t } from './i18n.svelte'
+import { dist } from './prefs.svelte'
+
 export type PaneOption = { key: string; label: string; type: 'bool' | 'select'; choices?: [string, string][]; default: boolean | string; group: 'Appearance' | 'Behavior' }
 
 export const COMMON: PaneOption[] = [
@@ -9,7 +12,8 @@ export const COMMON: PaneOption[] = [
 ]
 export const PANES: Record<string, PaneOption[]> = {
   map: [
-    { key: 'span', label: 'Default view', type: 'select', choices: [['10', '10 km across'], ['25', '25 km across'], ['50', '50 km across'], ['100', '100 km across'], ['250', '250 km across'], ['500', '500 km across'], ['fit', 'Fit every node']], default: '50', group: 'Behavior' },
+    // stored in km; shown in the chosen units (read when the menu is drawn, so a change of units shows at once)
+    { key: 'span', label: 'Default view', type: 'select', get choices(): [string, string][] { return [...['10', '25', '50', '100', '250', '500'].map((km): [string, string] => [km, t('{0} across', { 0: dist(Number(km) * 1000) })]), ['fit', t('Fit every node')]] }, default: '50', group: 'Behavior' },
     { key: 'list', label: 'Show the node list', type: 'bool', default: true, group: 'Behavior' },
     { key: 'only', label: 'List only nodes with a position', type: 'bool', default: false, group: 'Behavior' },
   ],

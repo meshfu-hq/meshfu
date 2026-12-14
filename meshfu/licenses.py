@@ -30,7 +30,7 @@ EXTRA_TEXT = {"rns": _RETICULUM.replace("YEARS", "2016-2026"), "lxmf": _RETICULU
 
 # Terms a person using MeshFu should know about before relying on a part of it. Shown above the lists.
 CONDITIONS = [
-    {"name": "Reticulum Network Stack and LXMF", "applies": "Reticulum and LXMF are in MeshFu's standard build but stay switched off, and unused, until an administrator switches the Reticulum kind of radio on (Settings, Server, Radio types) and accepts these conditions.",
+    {"name": "Reticulum Network Stack and LXMF", "applies": "Reticulum and LXMF are in MeshFu's standard build but stay disabled, and unused, until an administrator enables the Reticulum kind of radio (Settings, Server, Radio types) and accepts these conditions.",
      "terms": "Reticulum License", "home": "https://github.com/markqvist/Reticulum/blob/master/LICENSE",
      "text": "Their license is not the GPL and adds two conditions of use, quoted in full: \u201cThe Software shall not be used in any kind of system which includes amongst its functions the ability to purposefully do harm to human beings.\u201d "
              "and \u201cThe Software shall not be used, directly or indirectly, in the creation of an artificial intelligence, machine learning or language model training dataset, including but not limited to any use that contributes to the training or development of such a model or algorithm.\u201d "
@@ -54,9 +54,6 @@ CREDITS = [
 FETCHED = [
     {"name": "BRouter-Web", "what": "The route planner's page, served from a build placed in the data folder.", "terms": "MIT", "home": "https://github.com/nrenner/brouter-web"},
     {"name": "BRouter", "what": "The route engine MeshFu is pointed at.", "terms": "MIT", "home": "https://github.com/abrensch/brouter"},
-    {"name": "FreeTAKServer", "what": "Installed by the TAK installer, on request, as its makers' container image.", "terms": "Eclipse Public License 2.0", "home": "https://github.com/FreeTAKTeam/FreeTakServer"},
-    {"name": "OpenTAKServer", "what": "Installed by the TAK installer, on request, from its makers' container project and released program.", "terms": "GNU General Public License, version 3", "home": "https://github.com/brian7704/OpenTAKServer"},
-    {"name": "TAK Server", "what": "Built by the TAK installer from a release file the user obtains from the TAK Product Center.", "terms": "Its makers' terms, accepted by the user at tak.gov", "home": "https://tak.gov/"},
     {"name": "Mumble server", "what": "Installed by the Voice plugin, on request, as its makers' container image.", "terms": "BSD 3-Clause", "home": "https://www.mumble.info/"},
     {"name": "MediaMTX", "what": "Installed by the Video relay plugin, on request, as its makers' container image.", "terms": "MIT", "home": "https://github.com/bluenviron/mediamtx"},
     {"name": "Argos Translate models", "what": "Translation models, fetched on request with \"meshfu translate fetch\".", "terms": "Each model's own terms (most are MIT or CC0)", "home": "https://www.argosopentech.com/argospm/index/"},

@@ -1,6 +1,10 @@
 # MeshFu: design of a web-native mesh client
 
-Status: agreed in outline, 2026-12-04 (section 11).
+> **Status, 2026-12-12.** The design of 2026-12-04, agreed in outline (section 11), with dated additions to
+> 2026-12-06, kept for the record. Since 0.99 the radio drivers and most features are plugins in the meshfu-plugins
+> repository, and interface version 1 (a plugin as one HTML file) is removed; module paths below are as they were
+> then. The API and the settings names are MeshFu's own. The present is described in [PLUGIN-HOST.md](PLUGIN-HOST.md),
+> [PLUGINS.md](PLUGINS.md), [API.md](API.md) and [CONTAINER.md](CONTAINER.md).
 
 ## 1. What this is
 
@@ -65,7 +69,7 @@ Reticulum or MeshCom later is a new driver and its capability list, not a change
 
 **3.4 Event bus and services.** Everything after the drivers is a service that reads events and may ask a
 driver to send: chat (with a stored outbox, retries and schedules), bridges, MQTT, the TAK gateway, alerts,
-web hooks, diagnostics. A service can be switched off whole. A service that sends on the air goes through one
+web hooks, diagnostics. A service can be disabled whole. A service that sends on the air goes through one
 airtime gate per radio, so no feature can flood a mesh.
 
 **3.5 One store.** SQLite, one file, with numbered schema steps that can be undone one step (Mesh Client's
@@ -84,7 +88,7 @@ hold. It installs to a phone's home screen and works on a narrow screen. Browser
 today.
 
 **3.8 Stack (recommended).** Server: Python 3.11+, asyncio, FastAPI and uvicorn, as Multimesh, because the
-`meshtastic` and `meshcore` Python libraries and the Bluetooth code are already proven here on real radios.
+`meshtastic` and `meshcore` libraries and Multimesh's Bluetooth code are written in Python.
 Page: TypeScript, Svelte, MapLibre GL (the planner's tiles are vector tiles), charts with uPlot. Tests: pytest
 for the server with a replay of recorded packet logs; Playwright for the page.
 
@@ -142,6 +146,8 @@ built-in gateway replaces it.
 
 ## 7. API
 
+(Superseded 2026-12-05: the API is MeshFu's own, see section 12 and [API.md](API.md).)
+
 - `/api/...` paths, the row shapes and the `/ws` event names of Multimesh's `docs/API.md` are version 1 and
   are kept. Where the new design cannot honor one, the difference is listed in the API document.
 - New features add paths in the same style. Mesh Client's small local API is not copied.
@@ -151,12 +157,12 @@ built-in gateway replaces it.
 
 ## 8. Feature map and order of building
 
-Each phase ends with something usable and tested on real radios before the next starts.
+Each phase ends with something usable before the next starts.
 
 | Phase | Contents | Mesh Client areas covered |
 |---|---|---|
 | 0. Foundation | Repository, driver host, packet log, store, accounts, kept API, page shell, Meshtastic and MeshCore drivers, importer. Ends at what Multimesh does today. | Connections, multi-radio |
-| 1. Chat | Reactions, replies, mentions, outbox with resend, long-message splitting, drafts, mute, pin/star/archive, search, scheduled sends and broadcasts, macros, export, word filter | Chat |
+| 1. Chat | Reactions, replies, mentions, outbox with resend, long-message splitting, drafts, mute, pin/star/archive, search, scheduled sends and broadcasts, quick responses, export, word filter | Chat |
 | 2. Nodes and radio tools | Node detail, health score, filters, groups, watch, block, exports; telemetry and environment charts; Meshtastic remote admin, store-and-forward, key verification, waypoints, channel links; MeshCore rooms, repeaters, remote command line, trace, flood scope, contact settings; full settings pages for both | Nodes, telemetry, configuration, protocol tools |
 | 3. Location and maps | Location service (section 4); map sources, layers, overlays, measuring, grid, line of sight; planner | Map, position |
 | 4. Print and export | Print worker, paper printing, map segments, TAK data packages | (ours) |
@@ -191,7 +197,8 @@ of their own (MeshCom needs an amateur license; summaries need a local model; we
 ## 11. Decisions (2026-12-04)
 
 1. **Name:** MeshFu; package and command `meshfu`. The settings keep Multimesh's
-   `MULTIMESH_` names so an existing settings file still works.
+   `MULTIMESH_` names so an existing settings file still works. (Superseded 2026-12-05: settings are written
+   `MESHFU_<NAME>`; the `MULTIMESH_` names are still read.)
 2. **Stack:** agreed (Python server; TypeScript, Svelte and MapLibre page).
 3. **Accounts:** three levels, agreed, plus **break glass**: when no administrator or operator can be reached,
    a person at the machine runs `meshfu break-glass`, which prints a one-time code (valid 15 minutes). Typed at
@@ -199,13 +206,12 @@ of their own (MeshCom needs an amateur license; summaries need a local model; we
    both in the audit list, and administrators see a notice until they mark it reviewed.
 4. **Phase order:** agreed. Summaries and translation are the very last step and lowest priority; the only
    way to run them here is an outside AI service through its API, so they stay off until that is decided.
-5. **Home:** a small field server (a Raspberry Pi 5 class machine) that runs the radios, this program and a
+5. **Home:** a small server (a Raspberry Pi 5 class machine) that runs the radios, this program and a
    TAK server together.
 
 ## 12. Built so far
 
-A working prototype (2026-12-04). 40 automated tests pass without hardware; each part of the page was driven in
-a headless browser against the simulated radio.
+A working prototype (2026-12-04).
 
 Decided 2026-12-05: **the API is MeshFu's own.** It started from Multimesh's paths, but it no longer has to stay
 compatible with them; programs written for Multimesh are brought across as plugins instead. Settings are written
@@ -225,28 +231,38 @@ Added 2026-12-05, second round:
 - **Built-in plugins** with a part on the server that answers only while the plugin is on. **Plan and print** is
   now one (routes, paper maps, map segments, sharing to users and TAK). **Weather** is another: rain radar on the
   map (United States NEXRAD or a world radar) and the US warnings in force, fetched by the server so that devices
-  which reach only the server still get them. It starts off; it is the only part that asks the internet.
+  which reach only the server still get them. It starts off; it was then the only part that fetched from the
+  internet. (Since 0.99 both are plugins in the meshfu-plugins repository, `plan` and `weather`.)
 - **Place names** kept on the machine (`services/places.py`): Census Gazetteer for the United States, GeoNames
-  cities for the world, brought in once with `meshfu places fetch`. The **Town locator** plugin uses them.
+  cities for the world, fetched once from the Admin pane (Place names) or with `meshfu places fetch`. The **Municipalities**
+  plugin (the municipality locator) uses them, and a quick response's `{municipality}` and `{admin}` are filled from them.
+  The nearest place's center is the wrong answer near a boundary, so the service also keeps **municipal boundaries**,
+  one administrative division at a time (the US Census Bureau's cartographic boundary files, read without any
+  library; Admin, Place names, or `meshfu places bounds VT`). Where they are here, "where is this point"
+  (`GET /api/places/at`) answers with the municipality the point is inside, and says which of the two it did.
   Plugins got `places` and `map` (draw on the main map).
 - **Phone app:** the page installs to a home screen (manifest, icons, a worker that keeps the page's own files so
   it opens without the server and says so). Needs https, as browsers demand. Two-finger zoom works on the map and
   the Radar plugin; the page itself may be zoomed.
 - **Backup of the install:** `meshfu backup FILE`, `meshfu restore FILE`, and a download under Admin.
-- **Reticulum files and pages** (a built-in plugin; the driver's part is in `drivers/reticulum_driver.py`): files
+- **Reticulum Navigation** (was Reticulum files and pages; a built-in plugin; the driver's part is in `drivers/reticulum_driver.py`; since 0.99
+  a core screen, and the driver is in the meshfu-plugins repository, `radio-reticulum`): files
   sent and received as message attachments (512 KB at most, saved as they came, never opened by the page); the text
   pages that Nomad Network nodes serve, read through a small reader that keeps only headings, emphasis, colors and
   links to other pages and files; and a node that holds messages for peers that are away (choose one, collect
-  now, messages that cannot be handed over directly are left there). Tried against a loopback peer only. Voice is
-  not built.
+  now, messages that cannot be handed over directly are left there). Voice was not built then.
 - Still to do from the list: Reticulum voice; languages; link previews; a cell-tower file;
-  sending a route file to a handheld from the browser; MeshCom; translation and summaries (last).
+  sending a route file to a handheld from the browser; MeshCom; translation and summaries (last). (Since built:
+  Reticulum voice, languages, MeshCom.)
 
 Added 2026-12-05:
-- **Plugins** (`services/plugins.py`, `plugins/`, `docs/PLUGINS.md`): small apps in one HTML file each, shown in a
+- **Plugins** (`services/plugins.py`, `plugins/`, `docs/PLUGINS.md`; the `plugins/` folder is gone): small apps in one HTML file each, shown in a
   locked frame with no network; what a plugin may read or send is listed in its header and checked by the page.
   Five ship with MeshFu: Nearby, Radar, Trip, Signal log, Stopwatch and timer. An administrator adds, switches and
   removes them under Admin. A plugin has no part that runs on the server.
+  (Since 0.99 a plugin is a folder with a manifest, loaded by `plugin_host/`, and may have a server part; these five,
+  with Municipalities, are plugins of kind `frame` in the meshfu-plugins repository, shipped in the Super pack. The
+  single-file form described here is no longer loaded: `docs/PLUGINS.md`.)
 - **Page layout:** the main navigation is a bar on the left that folds to icons (a drawer on a phone); the top bar
   keeps the items the user pinned there, the position, alerts and the account, always in view.
 - **Appearance** (kept per browser): light, dark, night (red on black) and high-contrast themes, a highlight
@@ -255,9 +271,9 @@ Added 2026-12-05:
 - **Tracking:** nodes can be marked as tracked; their trails (1 hour to 30 days) are drawn in the node's color with
   distance and point count, a tracked node can be followed on the map, and its trail saved as GPX. Trails of every
   node can be shown at once.
-- Not checked with real plugins from others, a screen reader, or a touch device.
 
-Server (`meshfu/`):
+Server (`meshfu/`, as it was then; since 0.99 the Meshtastic and MeshCore drivers and `maps.py` are in the
+meshfu-plugins repository, `radio-meshtastic`, `radio-meshcore` and `plan`):
 - `core/`: the database with schema steps that go both ways and the packet log; accounts at three levels with
   break glass and an audit list; sending through the airtime gate; channel lists.
 - `drivers/`: one process per radio, watched and restarted; Meshtastic and MeshCore; a simulated radio. Messages
@@ -275,26 +291,20 @@ server's marker and TAK users; inbox and chat with replies, reactions, search an
 (bridges, TAK, people); packet monitor; radio management (channels, key library, settings, backups, buttons);
 node details with corrections, questions and charts; location; accounts and audit; alerts.
 
-Tried against real things: Meshtastic through a shared network port (connect, nodes, channels, live packets, a
-delivered and a refused direct message, reading settings); route planning against a BRouter server; a route map
-from the print worker; an MBTiles cut from a tile server.
-
-Not tried on real hardware: MeshCore, writing channels or settings to a radio, backup and restore, asking a
-node, receiving a direct message, gpsd, NMEA and modem positions, a paper printer, any TAK client.
-
-Added since (53 tests): Bluetooth scan and pairing, USB transceiver switching, serial device list; health
+Added since: Bluetooth scan and pairing, USB transceiver switching, serial device list; health
 findings, statistics and hop rings from the packet log; channel keys, web hook secrets and radio options sealed
-at rest; messages sent later or repeating, quick lines, drafts; Meshtastic over MQTT as a kind of radio; TAK over
+at rest; messages sent later or repeating, quick responses, drafts; Meshtastic over MQTT as a kind of radio; TAK over
 TLS with certificates made here, a package per device, clients relayed to each other, chat with the shared room;
 waypoints; store-and-forward catch-up; MeshCore repeaters and room servers (sign-in, state, neighbors, command
 line, clock, flood scope); emergency reports (MECP) with the incident list, alarms and map markers.
 
-Then (56 tests): side-by-side panes with any pane in its own browser tab; another Meshtastic node's settings read
+Then: side-by-side panes with any pane in its own browser tab; another Meshtastic node's settings read
 and written through a radio; a route's stops shared as waypoints; an unanswered MAYDAY or URGENT sent again for
 about an hour; presence and "message all" for linked people; a first Reticulum driver (LXMF messages and
-announces through a Reticulum node's TCP port), tried against a loopback peer.
+announces through a Reticulum node's TCP port).
 
-Not built, and why:
+Not built, and why (2026-12-05; since built: MeshCom, weather layers, languages, and Reticulum voice, files, pages and
+propagation nodes):
 - MeshCom: needs an amateur radio license to use and a callsign to test with.
 - Firmware flashing: the existing browser flashers already do this; it is not repeated here.
 - Sending a route file to a handheld over a cable or Bluetooth from the browser: belongs with the firmware work.
@@ -304,16 +314,12 @@ Not built, and why:
 - Translation and summaries: last, and only through an outside AI service once one is chosen.
 - From Mesh Client's Reticulum side: voice, files, Nomad Network pages, propagation nodes.
 
-None of the parts added since the first prototype has been tried on real hardware or against a real broker or
-TAK client; they are tested against the simulated radio, recorded formats and loopback connections.
-
 ### Added 2026-12-05: drawings to TAK, more map formats
 
 - **Drawings and TAK.** What is drawn on the map (areas, lines, marks, and a pin shared with everyone) is sent
   to TAK as drawings (`u-d-f`) and spot markers (`b-m-p-s-m`), sent again every ten minutes so that it does not
   expire, and deleted in TAK when it is deleted here. Drawings, rectangles, circles and markers made by TAK users
   are kept while current and shown on the map, read-only. One switch under Sharing turns the sending off.
-  Tested against a stand-in client only.
 - **Map formats.** Read with existing tools (optional packages, extra `maps`): PMTiles as a file or from a web
   address (`pmtiles`), GeoTIFF and GeoPackage tiles (`rio-tiler`, GDAL), GeoPackage shapes, zipped shapefiles,
   FlatGeobuf, GML, DXF and TopoJSON (`fiona`, GDAL). Vector tiles (MBTiles or PMTiles) are drawn plainly from the
@@ -326,14 +332,20 @@ TAK client; they are tested against the simulated radio, recorded formats and lo
   translator. `tools/lang/strings.py` (with `web/tools/svelte-strings.mjs`) lists every sentence for a
   translator; `tools/lang/pack.py` makes a language file from a translated list. What people wrote (messages,
   names) is marked `translate="no"` and left alone. Dates stay YYYY-MM-DD in every language.
+  English (UK), English (Canada) and English (Australia) (2026-12-11) hold only the sentences spelled differently
+  (colour, centre, licence; -ise in the UK and Australia, -ize in Canada) and fall back to US English for the rest;
+  `tools/lang/english_variants.py` makes them from the sentence list with a reviewed word list that never touches
+  names, `{fields}`, addresses or code (`tools/lang/english_variants_review.md` lists every sentence with meter,
+  center, license, program, dialog or tire and why). Until a language is picked under Look, the browser's own
+  languages choose one. Numbers, sorting and zone names follow the chosen language; units are chosen separately.
 - **TAK management plugin (2026-12-05).** `services/takadmin.py`, off by default, administrators only: for TAK
   servers that run on the same machine in containers, service controls (status, start, stop, restart, logs),
   onboarding (users with a password and an enrollment QR code; client certificates and their data packages;
   administrator rights; revoke), and maintenance (version, connected devices, sizes, backup). The official TAK
   Server is managed through its own tools inside its container; OpenTAKServer is started, stopped and watched.
   Names are checked against a strict pattern and passed as separate arguments, the container tool is one of a
-  fixed list, and passwords go in on standard input. MeshFu's TAK Server client was proven against a real
-  official TAK Server 5.7 on this day: enrollment, stream, groups, missions, and drawings stored by the server.
+  fixed list, and passwords go in on standard input. MeshFu's TAK Server client covers enrollment, the stream,
+  groups, missions, and drawings stored by the server.
 
 ### Plan (2026-12-05)
 
@@ -357,7 +369,7 @@ self-update belong to a desktop app and have no counterpart here.
 
 ## Games (2026-12-05)
 
-Three plugins on one service (`services/games.py`) and one screen: tic-tac-toe, checkers, chess, each a game between this
+Three plugins on one service (`services/games.py`; since 0.99 the `games` plugin in the meshfu-plugins repository) and one screen: tic-tac-toe, checkers, chess, each a game between this
 radio and one other node by direct message. Tic-tac-toe follows the published message format of the Mesh-Tac-Toe app
 (SpecFive.com, GPL-3.0) so either side may use that app. The same maker's checkers and chess apps have published no
 format, so those two use MeshFu's own lines (`CHESS 3 g1f3`, `CHECKERS 1 11-15`) and play MeshFu to MeshFu; if a format
@@ -374,12 +386,11 @@ drives a RockBLOCK-family modem; it has one conversation, with the gateway, and 
 credit by itself unless a timer is set. A MeshSat-style gateway is a bridge between a private mesh channel and one of
 these: the Iridium gateway channel and the SMS group channel (the allowed numbers as one channel) can each be one end of
 a bridge. APRS is not offered as a bridge end: passing other people's traffic onto amateur frequencies is the licensee's
-responsibility and is left out. Each was written against the protocol and tested against a stand-in, not
-against real hardware or the live APRS-IS.
+responsibility and is left out. (Since 0.99 each is a radio plugin in the meshfu-plugins repository.)
 
 ## Plan and print in three modes (2026-12-05)
 
-- **Route planner:** BRouter-Web itself, served by MeshFu at `/planner/` behind the sign-in (`services/planner.py`). The
+- **Route planner:** BRouter-Web itself, served by MeshFu at `/planner/` behind the sign-in (`services/planner.py`; since 0.99 in the `plan` plugin). The
   build is a folder in the data folder, not part of MeshFu. Its configuration is written by MeshFu for each visit, and
   every request it makes (route engine, tiles, routing profiles, place search, its print button) goes through MeshFu, so
   nothing in it reaches another host by itself and go dark covers it.
@@ -394,14 +405,14 @@ against real hardware or the live APRS-IS.
 ## Public page (2026-12-05)
 
 A plugin, off by default: one read-only page at `/public/<link>/` for people with no account, to link to or to frame in
-another site (`services/public.py`). It shows only what an administrator chose (nodes: none, ours, all; positions rounded,
+another site (`services/public.py`; since 0.99 the `public` plugin in the meshfu-plugins repository). It shows only what an administrator chose (nodes: none, ours, all; positions rounded,
 1 km unless changed; names or not; chosen bulletin boards) and never messages, channels, the home base, notes or signal
 details. The link is a long random word; a new link ends the old one. The page is a single file with no outside parts and
 a strict content policy; the map behind the nodes is the server's own, handed out only through the link.
 
 ## Automation (2026-12-05)
 
-A plugin, off by default (`services/automation.py`): rules of the form "when ... then ...", named circular areas
+A plugin, off by default (`services/automation.py`; since 0.99 the `automation` plugin in the meshfu-plugins repository): rules of the form "when ... then ...", named circular areas
 (geofences) and notification addresses for the outside world through Apprise (optional extra `notify`). It covers what
 the MeshDash directory offers as separate plugins: automatic replies, welcome messages, geofence alerts, battery alerts
 and forwarding to phones. The limits are part of the design: no rule fires on MeshFu's own traffic or on another
@@ -416,22 +427,28 @@ alerts; both feed rules through "the server raises an alert".
 `/data`; `compose.yaml` is the example to edit and `docs/CONTAINER.md` says what each feature needs from the machine
 (host networking, serial devices, the host's message bus for Bluetooth and SMS, the Docker socket for TAK management).
 The installer mode (choosing a TAK server by the machine's resources, fetching and configuring it) is the next step and
-is not built.
+is not built. (Built 2026-12-05 and 2026-12-06, see below. Since 0.99 `compose.yaml` runs MeshFu as root inside the
+container, with most capabilities dropped; see CONTAINER.md.)
 
 ## TAK installer, and one folder that moves (2026-12-05)
+
+(The TAK installer was removed on 2026-12-12, see "No TAK installer" below. This section is kept for the record.)
 
 `services/installer.py`: after first-run setup an administrator is asked once whether they want a TAK server; the same
 screen ("TAK installer") is there later. It reads the machine (cores, memory, disk, container tool, ports in use),
 suggests the fullest kind of server the machine carries, and installs FreeTAKServer with one press. OpenTAKServer and the
 official TAK Server are listed with what they need and lead to their management screens; installing those two from here
-is not built. "A server I already have" leads to the TAK Server client screen.
+is not built. (Built 2026-12-06, see the next section.) "A server I already have" leads to the TAK Server client screen.
 
 The usual container setup is now privileged, on the host's network, with `/dev`, the message bus and the Docker socket
-handed in, and the same `compose.yaml` on every machine. A server installed here keeps its data under `data/tak/`, and
+handed in, and the same `compose.yaml` on every machine. (Since 0.99 `compose.yaml` is the Standard setup, not privileged and without
+the Docker socket; `compose.full.yaml` adds both for the TAK installer and server management.) A server installed here keeps its data under `data/tak/`, and
 MeshFu remembers how it was installed, so the folder holding `compose.yaml` and `data/` is the whole install: copied to
 another machine and started there, MeshFu offers to start the TAK server again on its carried data.
 
 ## TAK installer: all three servers (2026-12-06)
+
+(Removed on 2026-12-12, see "No TAK installer" below. Kept for the record.)
 
 - **OpenTAKServer:** its makers' container project at a fixed commit, with what it needs to run added by the installer (one
   image of a released version for its four programs, the web server's settings mounted, the device certificate header),
@@ -444,6 +461,126 @@ another machine and started there, MeshFu offers to start the TAK server again o
   images and starts them. A settings layout it does not recognize is refused rather than half-changed.
 - Each install is registered with its management plugin, lives under `data/tak/`, and can be removed or, after a move,
   started again from the installer.
+
+## No TAK installer (2026-12-12)
+
+MeshFu installs no TAK server. `services/installer.py`, its screen, its routes (`/api/installer/...`), the offer after
+first-run setup and the OpenTAKServer data pack are gone. The reasons: an install of OpenTAKServer or the official TAK
+Server from here meant changing their makers' projects (a build file of ours, their compose file overridden, a line of
+their database build file) and putting MeshFu's name on the result (image tags, container names, the certificate
+authority). The project does neither. MeshFu connects to the TAK server a person has (TAK Server), and the three
+management screens attach to a server that runs in containers on the same machine, by the containers' names, which
+default to the names each server's makers use. A server that an earlier version installed keeps running and stays in
+its management screen; it is removed with the container tool, and its data is under `data/tak/`.
+`MESHFU_DATA_HOST` and `MESHFU_LOCAL_HOST`, which only the installer read, are no longer settings.
+
+The same rule for the two servers MeshFu does fetch, Mumble (Voice) and MediaMTX (Video relay): each runs from its
+makers' image as published, in a container with the program's own name (`mumble-server`, `mediamtx`; before this,
+`meshfu-mumble` and `meshfu-mediamtx`). MeshFu knows a container is one it made by a label on it
+(`com.meshfu.made`), and never starts, stops, replaces or removes a container of the same name that it did not make.
+A server saved before the change keeps its container and its stored data under the old names.
+
+## SifuTAK (2026-12-12)
+
+A TAK server is more than most groups need. SifuTAK is the name for the TAK parts of MeshFu together: a measure of
+what a TAK server does, inside MeshFu, added to over time, and compatible with other TAK (TAK apps connect with
+nothing special; MeshFu connects to a TAK server as one of its users).
+
+- **A bundle** is a named set of features and plugins (`BUNDLES` in `services/plugins.py`; a plugin's manifest names
+  its bundle with `bundle`, and only an official plugin carries the label). The bundle's id is `tak`, so the name can
+  change without touching anything else. The Plugin manager shows the name as a label on each member and sorts by
+  it; the left bar gives the enabled members a box of their own, between MeshFu's own panes and the plugins' sections (Network, Maps and weather, Messaging and sharing, Safety and teams, Tools, More tools; App.svelte SECTIONS). There is
+  no page for the bundle itself.
+- **Members today:** TAK devices, TAK Server, the three server management screens, TAK stress test, Video relay and
+  Voice. The Provisioner, Safety, Teams and Places work with TAK and are not members: they serve people who use no
+  TAK at all.
+- **TAK devices** (`takdevices`, disabled on a fresh install) is the server part: the gateway's "serve" side, where
+  ATAK, iTAK and WinTAK connect straight to MeshFu, with its own pane (connection, device packages, the devices
+  connected). An install that already let devices connect starts with it enabled.
+- **One TAK home at a time.** While MeshFu is connected to an external TAK server (the gateway's relay: the TAK Server
+  stream, or a server reached without signing in), TAK devices is paused: nothing listens and connected devices are
+  let go. Before this, both could be on and never saw each other: a device here did not see the external server's
+  units, nor the other way round. Only the server part pauses; what is shared (mesh nodes, the chat channel,
+  drawings) goes to whichever side is in use, and its settings are one card shown in both panes. `serve.on` is kept,
+  so disconnecting from the external server brings the devices' door back as it was. The page asks before it
+  connects out, naming how many devices will be disconnected; the server enforces the rule either way.
+- The gateway's settings left Data Bridges (was Connections) for the two panes; Data Bridges keeps a pointer.
+
+### As the official server behaves (2026-12-12)
+
+The aim is the behavior of the official TAK Server, from its published source and that of ATAK, in a small and
+modular form. What the stream does is in `services/tak_route.py`, each rule taken from those sources:
+
+- Events about the connection itself are answered or dropped, never passed on: a ping gets a pong (a TAK app that
+  hears nothing for 25 seconds reconnects, and it pings after 15), and nothing of protocol negotiation is relayed
+  (this server speaks XML only; a device that saw another's offer would stop sending).
+- An event that names addressees goes to those devices only, by callsign or uid, matched exactly, never back to its
+  sender; the `marti` element is removed before delivery; a chat that reached nobody returns to its sender as a
+  delivery failure (`b-t-f-s`); a mission or group this server does not have is nobody.
+- The device behind a connection is the uid and name of its first event whose contact has an endpoint.
+- A device that connects later is given the newest own report of every device connected at that moment, and nothing
+  else. When one disconnects the others are sent a `t-x-d-d` that names it.
+- A device sends an alert once, with ten seconds to live: the server repeats it every three seconds until its cancel.
+  The alert is also an incident in MeshFu (its "radio" is `tak`); resolving it there cancels it on the devices.
+
+Files between devices (`services/tak_http.py`, `tak_api.py`, `tak_files.py`): a small HTTP server of the gateway's
+own, on the port TAK apps look for (8443 with the device certificates, 8080 beside a plain stream), answers the
+calls an app makes to hand a file to a contact (existence check, upload, download with resume, the list of files
+kept for everyone) and the ones it makes by itself on connecting (version, who is connected, groups, device
+profile). It is not MeshFu's web server: no sessions, no accounts, no page. Files are kept under their SHA-256, at
+most 100 MB each and 1 GB together, for 30 days; the pane lists them and can add one for every device.
+
+A device's package can be fetched by scanning a QR code: a link that works for fifteen minutes. The package names its
+certificate stores both ways the older and the current app read them.
+
+Certificate enrollment (`services/tak_enroll.py`): a door of its own on port 8446 (TLS with this server's
+certificate; the device has none yet) answers the app's own calls: the certificate settings, the signing request
+(the current app's XML answer, JSON for others, a PKCS#12 store for the older app) and the profile call, which must
+answer 204 or the app reports failure. A device signs in with a name and a one-time password an administrator made
+(kept only as a hash, good until it has got a certificate and ten minutes more, wrong ones counted per address and
+name). Only the key is taken from the request: the name on the certificate is the one signed in with. A package that
+is the same for every device and holds no secret (the authority, the connection, "enroll" asked for) starts it.
+
+Every device certificate made here, by package or by enrollment, is remembered (`tak/issued.json`) and can be
+revoked: a revoked one is refused on the stream and at the files door, and a device connected with it is cut at
+once. Before this there was no way to shut out a lost device short of making a new authority.
+
+Plugins take part through the plugin interface (`ctx.tak_devices`, `tak_put`, `tak_drop`, `tak_say`, `tak_file`, and
+the event `tak`; `services/tak_things.py`, PLUGIN-HOST.md): a plugin describes a thing in plain values and MeshFu
+makes the event, so nothing a plugin shows can pass for a device, an alert or someone else's chat line.
+
+Missions (what TAK apps call Data Sync; `services/tak_missions.py`): shared folders of map items and files that devices
+subscribe to, kept here so that every subscriber has the same content and one that was away can catch up. The calls
+come through the files door (they are answered before the files door's own), map items travel on the stream addressed
+to their mission and go to its other live subscribers only, each change is a small notice to every live subscriber,
+and a live subscription ends with the device's last connection (the stored one, with its role and token, stays), as on
+the official server. A mission's item moves only through its mission. Files a mission holds are kept on the shelf past
+its age limit. Built from the official server's public source (research notes: research/tak/missions.md); the apps'
+own mission tool is not public, so nothing here has been checked against a real TAK app. Operators see and change
+missions on the TAK devices pane; deleting one is for administrators.
+
+Services between plugins can name what their caller must hold itself (`ctx.offer(name, fn, needs=...)`): the Coverage
+estimate plugin's estimates show where nodes stand, so only a plugin that may read every node's exact position gets
+them. A place inside a packet's reading (a TAK packet's position) follows the plugin's position grant as every other.
+
+Groups and roles (`services/tak_groups.py`, decided 2026-12-13): up to 256 groups and up to 256 roles. A device is a
+member of a group by its certificate name, its uid or its callsign (the certificate is the only one it cannot claim),
+with a direction (send, receive or both) and a role; it can be in several groups. An event reaches another device only
+through a group where the sender sends and the receiver receives, and the sender's role allows that kind (positions and
+markers, chat, files, alerts, missions), as on the official server; an addressee list naming a group limits the event
+to it. Until a device is put in a group it is in Everyone (the switch for devices not listed can leave them out). Eight
+roles are the TAK apps' own; the others are MeshFu's own, and the page warns that the apps may not show or report them,
+standing and each time one is given. Plugins say which groups see what they show (`tak_put(..., groups=)`) and are told
+each device's groups; MeshFu's own events go to the groups an administrator picks.
+
+Uplink (`services/tak_uplink.py`, decided 2026-12-13): this server keeps serving its devices while MeshFu is connected
+to an outside TAK server (until then it paused). An administrator gates what passes, each way: positions, markers and
+drawings, chat for everyone and alerts of the devices here (only from members of the groups chosen for up), what plugins
+show, MeshFu's own mesh nodes and drawings; and down, the same kinds, delivered to the members of one chosen group.
+Private chat, file offers and control events never pass; an echo of what went up is not taken again.
+
+Not built yet: tak:// links (they need a publicly trusted certificate), a flat package for iTAK (its format is not
+public), missions limited to groups, the official groups list at the files door (it answers the open group).
 
 ## Version 0.9: kinds of radio switched on one by one, GMRS, resources (2026-12-06)
 

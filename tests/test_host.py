@@ -58,3 +58,34 @@ def test_an_unknown_protocol_is_an_error_not_a_crash():
             await r.call("send_text", text="hi")
         await host.close()
     run(go())
+
+
+def test_the_restart_pause_is_short_after_a_long_run_and_grows_with_quick_failures():
+    from meshfu.drivers.host import pause_for
+    assert [pause_for(n) for n in (0, 1, 2, 3, 4, 5, 9)] == [2, 2, 5, 15, 30, 60, 60]
+
+
+def test_a_line_over_the_limit_fails_only_its_own_request():
+    """A driver's answer longer than the host's line limit is read past and dropped: the request it answers fails, the
+    next lines are read as before, and the driver is not ended."""
+    import types
+    from meshfu.drivers import host as H
+
+    async def go():
+        events = []
+        h = DriverHost(lambda rid, p: None, lambda rid, k, d: events.append(k))
+        r = h.add("dm1", "demo", "x")
+        out = asyncio.StreamReader(limit=100)
+        r.proc = types.SimpleNamespace(stdout=out)
+        loop = asyncio.get_running_loop()
+        big, small = loop.create_future(), loop.create_future()
+        r._waiting = {1: big, 2: small}
+        out.feed_data(b'{"re":1,"ok":true,"result":"' + b"x" * 1000 + b'"}\n')
+        out.feed_data(b'{"ev":"x' + b"y" * 300 + b'"}\n')                      # a long event: dropped too
+        out.feed_data(b'{"re":2,"ok":true,"result":5}\n{"ev":"note","data":1}\n')
+        out.feed_eof()
+        await r._read()
+        with pytest.raises(RadioError, match="too large"):
+            big.result()
+        assert small.result() == 5 and events == ["note"]
+    run(go())

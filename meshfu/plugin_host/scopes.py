@@ -24,8 +24,13 @@ AREAS = {
     "packets": ("read",),
     "metrics": ("read",),
     "contacts": ("read", "write"),
+    "incidents": ("read",),         # the incident list (emergency reports heard or sent)
+    "patients": ("read", "write"),  # patients and incident forms another plugin keeps (Teams): read them; add a patient. Guarded
+                                    # by MeshFu on the services that give them out (ctx.offer(..., needs=...))
+    "tak": ("read", "write"),       # the TAK devices connected to this server (SifuTAK). read: who they are, where they are, what they say to
+                                    # everyone and put on the map. write: show things on their maps, chat with them, keep files for them
     "history": ("read",),
-    "alerts": ("raise",),
+    "alerts": ("read", "raise"),
     "map": ("draw",),
     "maps": ("use",),
     "places": ("read",),
@@ -261,20 +266,30 @@ class Buckets:
         self.lock = threading.Lock()
 
     def take(self, key, limits):
+        self.take_all([(key, limits)])
+
+    def take_all(self, pairs):
+        """Take one token from every bucket named, or none at all: [(key, limits)]. A count of 0 ("lora:0/h") never
+        allows a send."""
         now = self.clock()
         with self.lock:
             waits = []
-            for count, period in limits:
-                k = (key, count, period)
-                tokens, then = self.state.get(k, (float(count), now))
-                tokens = min(float(count), tokens + (now - then) * count / period)
-                if tokens < 1:
-                    waits.append(((1 - tokens) * period / count, count))
-                self.state[k] = (tokens, now)
+            for key, limits in pairs:
+                for count, period in limits:
+                    if count <= 0:
+                        waits.append((float(period), 0))
+                        continue
+                    k = (key, count, period)
+                    tokens, then = self.state.get(k, (float(count), now))
+                    tokens = min(float(count), tokens + (now - then) * count / period)
+                    if tokens < 1:
+                        waits.append(((1 - tokens) * period / count, count))
+                    self.state[k] = (tokens, now)
             if waits:
                 wait, limit = max(waits)
                 raise RateLimited(wait, 0, limit)
-            for count, period in limits:
-                k = (key, count, period)
-                tokens, _ = self.state[k]
-                self.state[k] = (tokens - 1, now)
+            for key, limits in pairs:
+                for count, period in limits:
+                    k = (key, count, period)
+                    tokens, _ = self.state[k]
+                    self.state[k] = (tokens - 1, now)

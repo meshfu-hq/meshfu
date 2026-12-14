@@ -6,7 +6,10 @@ sends it to whoever is helping, for example as an attachment to an issue. MeshFu
 A report is a zip of: issue.md (the whole report as one Markdown document, laid out to paste into a GitHub
 issue), report.txt (the person's words), page.json (what the page knew: its build, the browser, the
 screen open, errors the page ran into), snapshot.json (versions, radio states, row counts, settings) and log.txt (the
-server log held in memory). Before anything is written, text is scrubbed of what looks like a key, a password, a
+server log held in memory). The server log, the log file and the snapshot are for the administrator only: when
+someone else files a report, the full report is kept for the administrator and its author can download only a copy
+with their own words, what the page knew and the GitHub document without the log, the snapshot or the radio details.
+Before anything is written, text is scrubbed of what looks like a key, a password, a
 token, a channel link or a position, and, unless asked otherwise, of network addresses. Scrubbing is by pattern and
 can miss things: the file says so, and it is meant to be read before it is sent on.
 """
@@ -46,14 +49,16 @@ def _cell(v):
 
 
 def issue_markdown(rid, about, parts, page, snap, log, addresses_hidden):
-    """The report as one GitHub issue: (title, Markdown body). Everything passed in is already scrubbed."""
+    """The report as one GitHub issue: (title, Markdown body). Everything passed in is already scrubbed.
+    With log=None (the copy for an author who is not an administrator) the log, snapshot and radio details are left out."""
     what = parts[0][1]
     title = "Bug: " + (" ".join(what.split())[:80] or "report %s" % rid)
     radios = snap.get("radios") or []
     env = [("MeshFu", about.get("version")), ("Page build", page.get("build") or about.get("build")), ("System", about.get("system")),
            ("Python", about.get("python")), ("Browser", page.get("browser")), ("Window", page.get("window")),
-           ("Screen open", page.get("screen")), ("Language", page.get("language") or "en"), ("Gone dark", "yes" if snap.get("dark") else "no"),
-           ("Radios", "; ".join("%s %s (%s, %s nodes, restarted %s times)" % (r.get("id"), r.get("protocol"), r.get("state") or "stopped", r.get("nodes"), r.get("restarts"))
+           ("Screen open", page.get("screen")), ("Language", page.get("language") or "en")]
+    if log is not None:
+        env += [("Gone dark", "yes" if snap.get("dark") else "no"), ("Radios", "; ".join("%s %s (%s, %s nodes, restarted %s times)" % (r.get("id"), r.get("protocol"), r.get("state") or "stopped", r.get("nodes"), r.get("restarts"))
                                 for r in radios) or "none"),
            ("Plugins on", ", ".join(snap.get("plugins") or []) or "none")]
     out = ["<!-- Made by MeshFu's Report a bug, report %s. Read it before posting: secrets are removed by pattern, which can miss things. -->" % rid, ""]
@@ -63,6 +68,9 @@ def issue_markdown(rid, about, parts, page, snap, log, addresses_hidden):
     trouble = [t for t in (page.get("trouble") or []) if isinstance(t, dict)][-15:]
     if trouble:
         out += ["### Errors the page ran into", "", _block("\n".join("%s %s: %s" % (time.strftime("%H:%M:%S", time.localtime(t.get("t") or 0)), t.get("kind"), t.get("text")) for t in trouble)), ""]
+    if log is None:
+        tail = "_Text that looked like a key, password, token, channel link or position was replaced, and so were network addresses. The administrator of this MeshFu server keeps the full report, with the server log and snapshot._"
+        return title, ("\n".join(out) + "\n---\n" + tail + "\n")[:ISSUE_MAX]
     errs = [r for r in radios if r.get("error")]
     if errs:
         out += ["### Radio errors", "", _block("\n".join("%s: %s" % (r.get("id"), r.get("error")) for r in errs)), ""]
@@ -125,13 +133,14 @@ class Bugs:
         what = str(body.get("what") or "").strip()[:MAX_TEXT]
         if len(what) < 10:
             raise BugError("Say what went wrong, in a sentence or more.")
-        hide = body.get("hide_addresses", True) is not False
+        admin = who.get("role") == "admin"
+        hide = body.get("hide_addresses", True) is not False or not admin     # only an administrator may keep addresses in
         page = body.get("page") if isinstance(body.get("page"), dict) else {}
         if len(json.dumps(page, default=str)) > MAX_PAGE:
             page = {"note": "what the page sent was too large and was left out"}
         now = time.time()
         rid = "%s-%s" % (time.strftime("%Y%m%d-%H%M%S", time.localtime(now)), secrets.token_hex(3))
-        parts = [("What went wrong", what), ("What I did before it", str(body.get("steps") or "").strip()[:MAX_TEXT]), ("What I expected", str(body.get("expected") or "").strip()[:MAX_TEXT])]
+        parts = [("What went wrong", what), ("Steps before it happened", str(body.get("steps") or "").strip()[:MAX_TEXT]), ("What I expected", str(body.get("expected") or "").strip()[:MAX_TEXT])]
         text = "MeshFu bug report %s\nMeshFu %s, page build %s, %s, Python %s\nFiled by a person signed in as: %s\n\n" % (
             rid, about.get("version"), about.get("build") or "unknown", about.get("system"), about.get("python"), who["role"])
         text += "".join("## %s\n%s\n\n" % (h, scrub(t, hide) or "(nothing written)") for h, t in parts)
@@ -143,7 +152,7 @@ class Bugs:
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("README.txt", "MeshFu bug report %s.\n\nissue.md       the report as one document, ready to paste into a GitHub issue\nreport.txt     what the person wrote\npage.json      what the page knew: build, browser, screen, errors it ran into\n"
                        "snapshot.json  versions, radio states, row counts, settings\nlog.txt        the server log held in memory (it starts again at every restart)\n"
-                       "log-file.txt   the end of the log kept on disk, when that is switched on\n\n"
+                       "log-file.txt   the end of the log kept on disk, when that is enabled\n\n"
                        "Before this was written, text that looked like a key, password, token, channel link or position was replaced%s.\n"
                        "That is done by pattern and can miss things. The log and the report can name radios, nodes and people.\nREAD IT BEFORE YOU SEND IT ON.\n" % (
                            rid, ", and so were network addresses" if hide else "; network addresses were left in, as asked"))
@@ -158,6 +167,18 @@ class Bugs:
         os.makedirs(self.dir, mode=0o700, exist_ok=True)
         with open(os.open(os.path.join(self.dir, rid + ".zip"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as fh:
             fh.write(buf.getvalue())
+        if not admin:                                       # the author's own copy: the log and snapshot are for the administrator only
+            _, own_issue = issue_markdown(rid, about, [(h, scrub(t, hide)) for h, t in parts], scrub_all(page, hide), {}, None, hide)
+            own = io.BytesIO()
+            with zipfile.ZipFile(own, "w", zipfile.ZIP_DEFLATED) as z:
+                z.writestr("README.txt", "MeshFu bug report %s (your copy).\n\nissue.md       the report as one document, ready to paste into a GitHub issue\nreport.txt     what you wrote\n"
+                           "page.json      what the page knew: build, browser, screen, errors it ran into\n\nThe administrator of this MeshFu server keeps the full report, with the server log and snapshot.\n"
+                           "Text that looked like a key, password, token, channel link, position or network address was replaced. That is done by pattern and can miss things.\nREAD IT BEFORE YOU SEND IT ON.\n" % rid)
+                z.writestr("issue.md", own_issue)
+                z.writestr("report.txt", text)
+                z.writestr("page.json", json.dumps(scrub_all(page, hide), indent=1, default=str))
+            with open(os.open(os.path.join(self.dir, rid + "-own.zip"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as fh:
+                fh.write(own.getvalue())
         row = {"id": rid, "t": now, "by": who["name"], "role": who["role"], "title": " ".join(what.split())[:90], "bytes": len(buf.getvalue()), "issue_title": title}
         rows = [row] + self._index()
         for old in rows[KEEP:]:
@@ -189,15 +210,17 @@ class Bugs:
             return ""
 
     def _unlink(self, rid):
-        try:
-            os.unlink(os.path.join(self.dir, rid + ".zip"))
-        except OSError:
-            pass
+        for end in (".zip", "-own.zip"):
+            try:
+                os.unlink(os.path.join(self.dir, rid + end))
+            except OSError:
+                pass
 
     def path(self, rid, name=None):
-        """The file of a report, or None: unknown, or (with a name) not that person's."""
+        """The file of a report, or None: unknown, or (with a name) not that person's. With a name (someone who is not an
+        administrator) it is the author's own copy, without the log and snapshot; a report from before such copies has none."""
         row = next((r for r in self._index() if r["id"] == rid), None) if ID.match(rid or "") else None
-        path = os.path.join(self.dir, rid + ".zip") if row and (name is None or row["by"] == name) else ""
+        path = os.path.join(self.dir, rid + (".zip" if name is None else "-own.zip")) if row and (name is None or row["by"] == name) else ""
         return path if path and os.path.isfile(path) else None
 
     def remove(self, rid):

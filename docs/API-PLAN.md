@@ -1,9 +1,17 @@
 # API plan: permissions for each app, and never breaking the API
 
-Two numbers, kept apart: the server's **API level** (`api` in `GET /api/config`, now 3), which only ever goes up as
-things are added; and the **plugin interface version** (`meshfu.api`, now 1), which is what this plan raises to 2.
+> **Status, 2026-12-12.** A working paper of 2026-12-09, kept as written. Most of it is built in 0.99
+> (`meshfu/plugin_host/`): scopes, app keys, the superseded countdown, break glass, operators' own choices, the
+> `permission_denied` and `rate_limited` answers. Not built: the `/api/apps` routes, a Scope column in the reference,
+> the `features` list, `RateLimit` headers, the API snapshot test; the API level has stayed 3. Interface version 1 (a
+> plugin as one HTML file) is removed, and the official plugins are in the meshfu-plugins repository. The present is
+> described in [PLUGIN-HOST.md](PLUGIN-HOST.md), [PLUGINS.md](PLUGINS.md), [API.md](API.md) and [CONTAINER.md](CONTAINER.md).
 
-Status: plan, 2026-12-09. Nothing here is built yet. It turns the roadmap's "Permissions for each app" into the API
+Two numbers, kept apart: the server's **API level** (`api` in `GET /api/config`, now 3; it has not been raised as
+routes were added, see API.md); and the **plugin interface version** (`meshfu.api`), which this plan raised from 1 to 2. Version 1 is removed:
+every plugin is written for version 2.
+
+Written 2026-12-09, before it was built. It turns the roadmap's "Permissions for each app" into the API
 that MeshFu, Loom and plugin authors will build against, so it is settled before the features that depend on it.
 
 Guiding principle: nothing written by others gets the keys to the kingdom. Every app and plugin gets only what an
@@ -13,16 +21,16 @@ administrator granted it.
 
 - Only administrators add plugins and apps, of any kind.
 - Three kinds by origin:
-  - **official:** written and shipped by the MeshFu project (built in, or included in `meshfu/plugins/`);
+  - **official:** written and shipped by the MeshFu project (built in, or from the meshfu-plugins repository, signed with the project's key);
   - **approved third party:** written by others, checked by the MeshFu project at a given version;
   - **unchecked third party:** anything else.
 - Approved third-party plugins show a notice before they are added: checked by the MeshFu project, but written and
   maintained by a third party, with a link to the official page of the project they come from and a standard warning
   about plugin safety. Unchecked third-party plugins show a stronger warning.
-- **Interface version 1 is for official plugins only.** Its broad permissions (all messages, all nodes) stay
-  available to them. Third-party plugins must be written for version 2, with fine-grained permissions. From the
-  release that brings version 2, a third-party plugin written for version 1 is no longer run: the Plugin manager
-  shows it switched off, with the reason and a link to the plugin guide. The release before says so in its notes.
+- **Interface version 1 is gone.** As first planned it stayed for official plugins, with its broad permissions
+  (all messages, all nodes). Since then every official plugin moved to version 2, and version 1 was removed:
+  a plugin written for it (one HTML file) is no longer loaded, and the Plugin manager names such files with what
+  to do about them ([PLUGINS.md](PLUGINS.md), "Moving a single-file plugin").
 
 ## Who can call the API
 
@@ -32,10 +40,10 @@ administrator granted it.
 | The server's own program token | `MESHFU_TOKEN` | administrator (as now); for the owner's scripts, never given to an app |
 | An app or plugin | **its own app key** (new) | only the scopes granted to that app, and never more than the role of the account using it |
 
-An app key is made by MeshFu when an administrator switches an app on, and is shown to nothing but that app. **A key
+An app key is made by MeshFu when an administrator enables an app, and is shown to nothing but that app. **A key
 belongs to one exact copy of the app:** it is bound to the SHA-256 of the app's file or package. An update is a new
 copy with a new hash, so it gets a new key, and the old key stops working at once. Otherwise a key lasts until the app
-is updated, switched off or removed; it has no clock of its own. A page plugin never holds a key at all: its frame
+is updated, disabled or removed; it has no clock of its own. A page plugin never holds a key at all: its frame
 asks the page, and the page checks the plugin's grants before calling the server.
 
 ```
@@ -43,7 +51,10 @@ Authorization: Bearer mfa_<app id>_<random>
 ```
 
 Routes for administrators: list app keys and what each has used (`GET /api/apps`), change grants
-(`PATCH /api/apps/{id}`), revoke (`DELETE /api/apps/{id}/key`). Changing grants takes effect at once.
+(`PATCH /api/apps/{id}`), revoke (`DELETE /api/apps/{id}/key`). Changing grants takes effect at once. (Built
+instead as `GET /api/plugins/v2` for the grants, `PUT /api/plugins/v2/{id}/permissions` to change them at once, and
+`PUT /api/plugins/v2/{id}` with `enabled: false` to disable a plugin, which ends its key. There are no `/api/apps`
+routes.)
 
 ### When a newer version exists
 
@@ -57,7 +68,7 @@ Routes for administrators: list app keys and what each has used (`GET /api/apps`
   Operators see a quieter note: an update is waiting for an administrator, and how many days are left.
 - **Updating** gives the new copy its new key, and the old key ends at once. If the update asks for more
   permissions, an administrator approves them first; until then the old version runs on its countdown.
-- **At the end** the old version is switched off, with the reason and an Update button.
+- **At the end** the old version is disabled, with the reason and an Update button.
 - **Withdrawn for safety:** a version the approvals list marks as withdrawn because it is unsafe stops at once, with
   no grace period.
 - **Extending:** an administrator may extend an app's grace period, with a reason recorded in the audit log.
@@ -73,7 +84,9 @@ Routes for administrators: list app keys and what each has used (`GET /api/apps`
 ## Scopes
 
 Each route names its role (as now) **and** a scope. A request with an app key needs the scope; the check happens in
-one place in the server, as the role check does now. The API reference gains a **Scope** column.
+one place in the server, as the role check does now. The API reference gains a **Scope** column. (Not done: the
+reference has no Scope column, and MeshFu's own routes take no app key; the scopes apply to plugins' calls through
+`ctx` and the page interface.)
 
 A scope is `area:action`, optionally narrowed with `@` and a target:
 
@@ -92,41 +105,66 @@ A scope is `area:action`, optionally narrowed with `@` and a target:
 | `contacts:read`, `contacts:write` | the contact manager | group |
 | `history:read` | kept history | `dates` or `content`; contact, channel |
 | `alerts:raise` | raise an alert (for safety plugins) | kind |
+| `incidents:read` | read the incident list (emergency reports heard or sent) | |
 | `map:draw` | draw on the main map | |
 | `maps:use` | plan routes, print and export maps | |
 | `places:read` | look up stored place names | |
 | `files:read`, `files:write` | files | a folder of the app's own, or a named shared folder |
 | `internet:fetch` | reach the internet through MeshFu | host names (an allow-list) |
 | `stats:read`, `logs:read` | the stats page and logs | subsystem |
+| `radios:control` | call a radio driver's own methods (node tools, waypoints, settings) | radio |
+| `metrics:read` | read nodes' telemetry, latest values and series | radio |
+| `network:connect` | open a TCP connection through MeshFu | `@local` (this machine and private networks) or `@any` |
+| `network:listen` | listen on a TCP port of 1024 or above, on the address MeshFu listens on | |
+| `web:public` | have routes that answer people who are not signed in | |
+| `signin:check` | check a MeshFu name and password (for a gateway such as IRC); answers only name and role | |
+| `containers:manage` | run the container tool (Docker, Podman) on this machine; official plugins only | |
+| `devices:serial`, `devices:print` | this machine's serial ports; its printers | |
 | `loom:<scope>` | the same scopes on a Reticulum radio's Loom, plus `loom:pages-host`, `loom:propagation`, `loom:settings` | radio |
 
 Examples: `messages:send@mt1/channel/3?rate=6/h`, `positions:read@all?precision=3km`, `internet:fetch@api.weather.gov`.
 
 Never grantable to any app: accounts, the Plugin manager and app grants, server settings, backups and the instance
-export, the program token, other apps' keys, passwords and encryption keys.
+export, the program token, other apps' keys, passwords and encryption keys. (In the code: a scope in the areas
+`accounts`, `plugins`, `apps`, `settings`, `backups`, `instance`, `secrets` or `keys` is refused,
+`meshfu/plugin_host/scopes.py`.)
 
 ## Manifest, version 2
 
-A page plugin keeps its header lines, with new ones. Example:
+Every plugin is a folder with a manifest, `meshfu-plugin.json` (the full description is in
+[PLUGIN-HOST.md](PLUGIN-HOST.md), "The manifest"). Example:
 
-```html
-<!-- name: Check-in board -->
-<!-- api: 2 -->
-<!-- version: 1.2.0 -->
-<!-- author: Example Developer -->
-<!-- license: MIT -->
-<!-- project: https://example.org/checkin-board -->
-<!-- requires: nodes:read messages:read@direct -->
-<!-- optional: positions:read?precision=1500m | show people on a small map -->
-<!-- optional: messages:send@direct?rate=12/h | send reminders -->
+```json
+{
+  "manifest": 2,
+  "id": "weather",
+  "name": "Weather",
+  "version": "1.0.0",
+  "api": 2,
+  "meshfu": ">=0.99",
+  "machine": "any",
+  "author": "The MeshFu project",
+  "license": "GPL-3.0-only",
+  "project": "https://github.com/meshfu-hq/meshfu-plugins/tree/main/weather",
+  "about": "Forecasts and warnings for this server's area",
+  "icon": "⛅",
+  "kind": ["server", "page"],
+  "routes": ["/api/weather"],
+  "requires": ["location:read", "internet:fetch@api.weather.gov,api.open-meteo.com"],
+  "optional": [{"scope": "map:draw", "why": "show warning areas on the map"}],
+  "options": [{"key": "units", "label": "Units", "type": "select", "choices": [["us", "US"], ["si", "Metric"]], "default": "us"}],
+  "on": false,
+  "protocols": {},
+  "lite": false
+}
 ```
 
-`requires` lists what the plugin cannot work without; each `optional` line is one permission and what it is for, which
-the administrator may decline. An app that runs as its own program has the same fields in a `meshfu-app.json`, plus
-what it needs from the machine: the folders it may use, the network hosts it may reach, and limits on processor and
-memory.
+`requires` lists what the plugin cannot work without; each entry of `optional` is one permission (`scope`) and what
+it is for (`why`), which the administrator may decline. (As planned, an app that runs as its own program would have
+the same fields in a `meshfu-app.json`, plus what it needs from the machine: the folders it may use, the network
+hosts it may reach, and limits on processor and memory.)
 
-In the plugin, `meshfu.granted()` returns what was granted, so it can switch off the parts it may not use. A call
+In the plugin, `meshfu.granted()` returns what was granted, so it can turn off the parts it may not use. A call
 outside the grants is refused with HTTP 403 and `{"detail": "...", "code": "permission_denied", "scope": ...}` (the
 usual error form, with two added fields), logged, and counted on the stats page; repeated attempts are shown to administrators.
 
@@ -138,7 +176,7 @@ usual error form, with two added fields), logged, and counted on the stats page;
 3. What it requires, in plain words, and each optional permission with a switch, off until ticked.
 4. Add, or cancel. Adding records the grants in the audit log.
 
-An update that asks for more than was granted stays switched off until an administrator agrees. An update that asks
+An update that asks for more than was granted stays disabled until an administrator agrees. An update that asks
 for less simply runs.
 
 ## Approvals
@@ -196,12 +234,12 @@ commas, and all apply: `rate=1/m,6/h,30/d`.
 - **Airtime on radios:** sending on a LoRa radio is also limited by airtime: `airtime=<percent>` of the radio's
   channel time over the last hour (for example `airtime=2%`). MeshFu works it out from the radio's preset and the
   message size before sending, and refuses what would go over. Networks without such a budget (Reticulum over the
-  internet, email) ignore it.
+  internet, email) ignore it. Not built yet: `airtime=` is accepted in a scope but not applied, so today only the counted rates limit sending.
 - **Defaults** when an app asks for sending without saying how much: `lora` 6 an hour and 2% airtime, `hf` 3 an hour,
   `ip` 60 an hour, `other` 10 an hour (SMS and satellite messages can cost money). An administrator can lower what an
   app asks for, or raise it.
 - **When a limit is reached:** HTTP 429 with `{"detail": ..., "code": "rate_limited"}`, `Retry-After`, and `RateLimit`
-  headers saying what is left. Nothing is queued silently: the app decides whether to wait.
+  headers saying what is left (built: 429 `rate_limited` with `Retry-After`; no `RateLimit` headers yet). Nothing is queued silently: the app decides whether to wait.
 - Every refusal is counted on the stats page, so an app that keeps hitting its limit is visible.
 
 ## Precision of positions
@@ -225,16 +263,16 @@ never be shown finer to an app than the network that carried it allowed.
 | `25km` | 10 | 23 km |
 | `none` | no position | |
 
-(Sizes as Meshtastic documents them; to be checked against its current documentation when this is built.)
+(Sizes as Meshtastic documents them; the same table is `GRID` in `meshfu/plugin_host/scopes.py`.)
 
-- Any size in metres or kilometres is accepted and rounded **up** to the next coarser step, never finer.
-- A blurred position is the **centre of its grid square**, the same every time. It is never a random shift, which can
+- Any size in meters or kilometers is accepted and rounded **up** to the next coarser step, never finer.
+- A blurred position is the **center of its grid square**, the same every time. It is never a random shift, which can
   be averaged away by asking many times.
 - **Current position and trails are separate permissions.** `positions:read` gives where a node is now. Where it has
   been is `tracks:read`, which an app has to ask for as its own (normally optional) permission, so an app can show
   people on a map without being able to follow them.
 - **How far back:** a trail grant says how far back it reaches, `since=<period>` (for example `tracks:read@all?since=24h`).
-  On MeshFu's map, and in what apps are given to draw, a trail is coloured by age: the newest points red (hot),
+  On MeshFu's map, and in what apps are given to draw, a trail is colored by age: the newest points red (hot),
   fading through to blue (cold) for the oldest, with a small legend for the time span.
 - **Asking a node where it is** sends a request over the mesh to that person's radio. It is not polite to do that
   unasked, so `positions:request` is granted only node by node, by name (no "all"), with a low rate, and only for
@@ -276,15 +314,15 @@ that a test enforces, and it covers every contract, not only the HTTP routes.
    and meaning. A change in meaning is a new name. The API level goes up with every addition.
 2. **Deprecated, still working.** Something replaced is marked deprecated in the reference, answers with the
    `Deprecation` and `Link` headers (RFC 9745) pointing to its replacement, and keeps working. The one exception is
-   a security hole, which may be closed at once and is announced in the release notes. Withdrawing third-party
-   plugin interface version 1 is a deliberate, announced exception of this kind.
+   a security hole, which may be closed at once and is announced in the release notes. Withdrawing plugin
+   interface version 1 is a deliberate, announced exception of this kind.
 3. **Readers ignore what they do not know.** Clients must ignore unknown fields and unknown event types; MeshFu and
    Loom ignore unknown fields in requests (and say so in a `warnings` list, so mistakes are not silent).
 4. **Lists of values are open.** Network kinds, roles, states, event names, alert kinds and scopes will grow;
    clients must handle a value they have not seen (show it, skip it), never fail on it.
 5. **Identifiers are opaque strings,** never assumed to be numbers or a fixed length; identifiers that can collide
    across networks or servers carry their network (and, once servers sync, their server).
-6. **Units are fixed and named.** Times stay seconds since 1970 (UTC), positions decimal degrees, distances metres,
+6. **Units are fixed and named.** Times stay seconds since 1970 (UTC), positions decimal degrees, distances meters,
    as now. A different unit is a new field with the unit in its name (`..._ms`, `..._dbm`).
 7. **Asking, not assuming.** `GET /api/config` gains a `features` list (and, with version 2, the scopes a caller has),
    so clients check for a feature rather than compare version numbers.
@@ -298,7 +336,7 @@ that a test enforces, and it covers every contract, not only the HTTP routes.
   made required. Additions pass and update the snapshot; [oasdiff](https://github.com/oasdiff/oasdiff) (Apache-2.0)
   can do the comparison.
 - **Old clients in the tests:** recorded requests from each released version are replayed against the new server,
-  and the official plugins written for version 1 are run against it.
+  and the official plugins are run against it.
 - The same for Loom, which keeps an API level of its own under the same rules.
 
 ### Every contract, not only the routes
@@ -307,8 +345,8 @@ The same rules apply to:
 
 - live events (`/ws`): the envelope stays, new types are added;
 - the plugin object `meshfu` in the page, for each interface version;
-- the Data feed's MQTT topics and payloads, web hooks (which gain a signature header for checking who sent them,
-  added alongside the current form), and the IRC gateway;
+- the Data feed's MQTT topics and payloads, web hooks (with their `X-Multimesh-Signature`
+  header), and the IRC gateway;
 - files: CSV exports only gain columns at the end; JSON exports, theme files, manifests and the instance export
   carry a `schema` version, and importers read every older version;
 - Loom's API and its plugin interface; the RadioHead's and Pocket's interfaces to MeshFu.

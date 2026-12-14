@@ -2,6 +2,7 @@
   // Link nodes to a contact: type to find them (name, short name, node id or radio), tick as many as wanted, link them
   // at once. A node that is already someone else's says whose, and is moved only after asking.
   import { app, attempt, radioLabel, nodeName, listed } from '../lib/state.svelte'
+  import { dateText } from '../lib/prefs.svelte'
   import { api } from '../lib/api'
   import { sorter } from '../lib/sorting.svelte'
   import SortTh from './SortTh.svelte'
@@ -44,7 +45,7 @@
             <td><input type="checkbox" bind:checked={picked[n.key]} aria-label={'Link ' + n.name} /></td>
             <td translate="no">{n.name}{#if n.short}<span class="soft"> · {n.short}</span>{/if}</td>
             <td>{radioLabel(n.radio)}</td><td class="mono" translate="no">{n.node_id}</td>
-            <td class="soft">{n.heard ? new Date(n.heard * 1000).toLocaleDateString() : ''}</td>
+            <td class="soft">{n.heard ? dateText(new Date(n.heard * 1000)) : ''}</td>
             <td translate="no">{owner(n.person_id)}</td>
           </tr>
         {:else}<tr><td colspan="6" class="soft">No node matches.</td></tr>{/each}

@@ -17,6 +17,7 @@ from collections import deque
 from ..drivers.base import RadioError
 
 MARK = "»"
+MACHINE = __import__("re").compile(r"^MF[A-Z]\d+ ")   # a line one MeshFu plugin wrote for another server's plugin to read (TAK over the mesh: "MFT1 ...")
 ENDS = ("a", "b")
 
 
@@ -33,16 +34,34 @@ def wanted(m):
     if not m or m.get("direction") != "rx" or m.get("peer") is not None or m.get("channel") is None:
         return False
     text = (m.get("text") or "").strip()
-    return bool(text) and not text.startswith(MARK)
+    return bool(text) and not text.startswith(MARK) and not MACHINE.match(text)
 
 
 class Bridges:
     def __init__(self, store, radios):
         self.store, self.radios = store, radios
-        self.stats, self._sent, self._tasks = {}, {}, set()
+        self.stats, self._sent, self._tasks, self._loop_ref = {}, {}, set(), None
         radios.hub.listeners.append(self._on_event)
 
+    def _say(self):
+        """Tell the open pages, from the server's loop: update and remove run in a worker thread."""
+        loop = self._loop_ref
+        if loop is not None and loop.is_running():
+            try:
+                same = asyncio.get_running_loop() is loop
+            except RuntimeError:
+                same = False
+            if not same:
+                loop.call_soon_threadsafe(self.radios.hub.publish, None, "bridges", None)
+                return
+        self.radios.hub.publish(None, "bridges", None)
+
     def _on_event(self, radio_id, kind, data):
+        if self._loop_ref is None:
+            try:
+                self._loop_ref = asyncio.get_running_loop()      # events come from the server's loop
+            except RuntimeError:
+                pass
         if kind == "message" and wanted(data):
             t = asyncio.get_running_loop().create_task(self.carry(radio_id, data))
             self._tasks.add(t)
@@ -88,7 +107,8 @@ class Bridges:
                 cols.append("%s_%s" % (side, k))
                 vals.append(end[k])
         bid = self.store._run("INSERT INTO bridges (%s) VALUES (%s)" % (", ".join(cols), ", ".join("?" for _ in cols)), vals).lastrowid
-        self.radios.hub.publish(None, "bridges", None)
+        self._loop_ref = asyncio.get_running_loop()
+        self._say()
         return self.one(bid)
 
     def update(self, bid, body):
@@ -109,13 +129,13 @@ class Bridges:
             raise RadioError("A bridge must relay in at least one direction. Disable it instead.")
         for k, v in sets.items():
             self.store._run("UPDATE bridges SET %s=? WHERE id=?" % k, (v, bid))
-        self.radios.hub.publish(None, "bridges", None)
+        self._say()
         return self.one(bid)
 
     def remove(self, bid):
         self.store._run("DELETE FROM bridges WHERE id=?", (bid,))
         self.stats.pop(bid, None)
-        self.radios.hub.publish(None, "bridges", None)
+        self._say()
 
     def _find(self, rows, fp):
         ch = next((c for c in rows if fp and c["fp"] == fp), None)
@@ -186,7 +206,7 @@ class Bridges:
                     if not self._allowed(row["id"], dst, row["per_minute"]):
                         self._note(row["id"], "rate limited: more than %d messages per minute" % row["per_minute"], dropped=1)
                         continue
-                    limit = self.radios.proc(dst_rid).about.get("max_text") or 140
+                    limit = self.radios.text_room(dst_rid, 140)          # room left for the call sign send_text may add
                     text = clip("%s%s %s: %s" % (MARK, row[src + "_tag"], who, m["text"].strip()), limit)
                     out.append(await self.radios.send_text(dst_rid, text, channel=dst_ch["index"], relay="%s|%s" % (rid, who), automatic=True))
                     self._note(row["id"], "relayed a message from %s" % who, carried=1)

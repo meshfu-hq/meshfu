@@ -12,3 +12,6 @@ def check(cls):
         mine = inspect.signature(getattr(cls, name)).parameters
         missing = [p for p in base if p not in mine]
         assert not missing, "%s.%s lacks %s" % (cls.__name__, name, missing)
+    # every further ability a driver lists (extras) is a method it has: the page offers what is listed
+    absent = [name for name in getattr(cls, "extras", ()) if not callable(getattr(cls, name, None))]
+    assert not absent, "%s lists %s in extras but has no such method" % (cls.__name__, absent)

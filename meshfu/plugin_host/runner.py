@@ -32,6 +32,7 @@ class Link:
         self.waiting = {}
         self.http = None                # fn(request dict) -> response dict
         self.listeners = {}
+        self.loop = None                # the plugin's own event loop (set by main before anything is read)
         self.write({"hello": key})
 
     def write(self, obj):
@@ -39,7 +40,7 @@ class Link:
         with self.wlock:
             self.sock.sendall(data)
 
-    def call(self, name, **args):
+    def call(self, name, /, **args):
         with self.wlock:
             self.next += 1
             mid = self.next
@@ -66,12 +67,23 @@ class Link:
             elif "svc" in msg:
                 threading.Thread(target=self._service, args=(msg,), daemon=True).start()
             elif "ev" in msg:
-                for fn in self.listeners.get(msg["ev"], []):
-                    try:
-                        fn(msg.get("radio"), msg.get("data"))
-                    except Exception:
-                        logging.exception("listener failed")
+                self._event(msg)
         os._exit(0)                     # MeshFu went away: so does the plugin
+
+    def _event(self, msg):
+        """An event goes to the plugin's listeners on the plugin's own event loop, as it does on MeshFu's loop for a
+        plugin inside MeshFu, and never on the reader's thread: there a listener that asked MeshFu anything (ctx.nodes,
+        ctx.send...) waited for an answer only that thread could read, and the plugin stopped answering for good."""
+        def run():
+            for fn in list(self.listeners.get(msg["ev"], [])):
+                try:
+                    fn(msg.get("radio"), msg.get("data"))
+                except Exception:
+                    logging.exception("listener failed")
+        if self.loop is not None:
+            self.loop.call_soon_threadsafe(run)
+        else:
+            threading.Thread(target=run, daemon=True).start()
 
     def _answer(self, msg):
         try:
@@ -89,7 +101,7 @@ def _service(self, msg):
     fn = _service_of(self).get(msg.get("svc"))
     try:
         if fn is None:
-            raise RuntimeError("No such service.")
+            raise RuntimeError("Service not found.")
         self.write({"re": msg["id"], "ok": True, "result": fn(**(msg.get("args") or {}))})
     except Exception as e:
         self.write({"re": msg["id"], "ok": False, "error": str(e)})
@@ -112,12 +124,14 @@ class RemoteCtx:
             who = request.scope.get("meshfu_who")
             if not who:
                 raise HTTPException(401, "Not signed in.")
+            if who.get("opened") and role == "viewer":   # an adult or kid account on a route MeshFu opens for its level
+                return who
             if RANK.get(who.get("role"), 0) < RANK[role]:
                 raise HTTPException(403, "This requires the %s role. You are signed in as %s." % (role, who.get("role")))
             return who
         return Depends(dep)
 
-    def _call(self, name, **args):
+    def _call(self, name, /, **args):
         try:
             return self._link.call(name, **args)
         except RemoteError as e:
@@ -135,14 +149,35 @@ class RemoteCtx:
     def radios(self):
         return self._call("radios")
 
-    def nodes(self, radio=None):
-        return self._call("nodes", radio=radio)
+    def nodes(self, radio=None, heard_since=None):
+        return self._call("nodes", radio=radio, heard_since=heard_since)
 
     def serial_ports(self):
         return self._call("serial_ports")
 
     def channels(self, radio):
         return self._call("channels", radio=radio)
+
+    def tak_devices(self):
+        return self._call("tak_devices")
+
+    def tak_put(self, id, **spec):
+        return self._call("tak_put", id=id, spec=spec)
+
+    def tak_drop(self, id):
+        return self._call("tak_drop", id=id)
+
+    def tak_say(self, text, sender=None, to=None):
+        return self._call("tak_say", text=text, sender=sender, to=to)
+
+    def tak_file(self, path, name=None, public=True):
+        return self._call("tak_file", path=str(path), name=name, public=public)
+
+    def tak_file_drop(self, hash):
+        return self._call("tak_file_drop", hash=hash)
+
+    def incidents(self, state=None):
+        return self._call("incidents", state=state)
 
     def channel_members(self, radio, slot):
         return self._call("channel_members", radio=radio, slot=slot)
@@ -156,6 +191,9 @@ class RemoteCtx:
     def messages(self, radio, channel=None, peer=None, limit=100):
         return self._call("messages", radio=radio, channel=channel, peer=peer, limit=limit)
 
+    def contacts(self):
+        return self._call("contacts")
+
     def metrics_latest(self, radio=None, since=0.0):
         return self._call("metrics_latest", radio=radio, since=since)
 
@@ -168,9 +206,9 @@ class RemoteCtx:
     def server_stats(self):
         return self._call("server_stats")
 
-    def offer(self, name, fn):
+    def offer(self, name, fn, needs=None):
         _service_of(self._link)[name] = fn
-        self._call("offer", name=name)
+        self._call("offer", name=name, needs=[needs] if isinstance(needs, str) else list(needs or []))
 
     def has(self, plugin):
         return self._call("has", plugin=plugin)
@@ -224,8 +262,8 @@ class RemoteCtx:
             self._db.row_factory = sqlite3.Row
         return self._db
 
-    def fetch(self, url, method="GET", data=None, headers=None, timeout=20, max_bytes=10 * 1024 * 1024):
-        r = self._call("fetch", url=url, method=method, data=base64.b64encode(data).decode() if data else None, headers=headers or {}, timeout=timeout, max_bytes=max_bytes)
+    def fetch(self, url, method="GET", data=None, headers=None, timeout=20, max_bytes=10 * 1024 * 1024, https_only=False):
+        r = self._call("fetch", url=url, method=method, data=base64.b64encode(data).decode() if data else None, headers=headers or {}, timeout=timeout, max_bytes=max_bytes, https_only=bool(https_only))
         return r["status"], r["headers"], base64.b64decode(r["body"])
 
     def download(self, url, name, max_bytes=4 * 1024 ** 3, progress=None, timeout=60):
@@ -246,11 +284,21 @@ class RemoteCtx:
             offered["ovs_" + id] = lambda view=None: shapes(tuple(view) if view else None)
         self._call("overlay", id=id, name=name, kind=kind, meta=meta)
 
+    def overlay_remove(self, id):
+        gone = self._call("overlay_remove", id=id)
+        offered = _service_of(self._link)
+        offered.pop("ovt_" + id, None)
+        offered.pop("ovs_" + id, None)
+        return gone
+
     def places(self, q="", limit=8):
         return self._call("places", q=q, limit=limit)
 
     def place_near(self, lat, lon):
         return self._call("place_near", lat=lat, lon=lon)
+
+    def fill(self, text, radio=None, node=None, message=None, given=None, units="metric", blank="?"):
+        return self._call("fill", text=text, radio=radio, node=node, message=message, given=given, units=units, blank=blank)
 
     def layers(self):
         return self._call("layers")
@@ -329,6 +377,9 @@ def asgi_call(app, loop, req):
             out["body"] += msg.get("body", b"")
 
     asyncio.run_coroutine_threadsafe(app(scope, receive, send), loop).result(timeout=120)
+    for h in out["headers"]:                             # a redirect made here names this process ("http://plugin/..."):
+        if h[0].lower() == "location" and h[1].startswith("http://plugin"):     # sent on as a path on MeshFu's own address
+            h[1] = h[1][len("http://plugin"):].lstrip(":0123456789") or "/"
     return {"status": out["status"], "headers": out["headers"], "body": base64.b64encode(out["body"]).decode()}
 
 
@@ -341,7 +392,10 @@ def main():
     site = os.path.join(folder, "site")
     if os.path.isdir(site):
         sys.path.insert(0, site)
+    loop = asyncio.new_event_loop()                      # the plugin's own event loop: its routes, start hooks and listeners
+    threading.Thread(target=loop.run_forever, daemon=True).start()
     link = Link(os.environ["MESHFU_PLUGIN_SOCKET"], os.environ.pop("MESHFU_PLUGIN_KEY"))
+    link.loop = loop
     data_dir = os.environ.get("MESHFU_PLUGIN_DATA") or os.getcwd()
     threading.Thread(target=link.serve, daemon=True).start()
     ctx = RemoteCtx(link, pid, data_dir)
@@ -365,18 +419,18 @@ def main():
     async def limited(request, exc):
         return JSONResponse({"detail": str(exc), "code": "rate_limited"}, 429)
 
-    loop = asyncio.new_event_loop()
-    threading.Thread(target=loop.run_forever, daemon=True).start()
     link.http = lambda req: asgi_call(app, loop, req)
     link.write({"ready": True})
-    if not ctx.dark():                                   # start hooks run in the plugin's own process
-        for fn in ctx._starts:
+    async def starts():                                  # start hooks run in the plugin's own process, on its event loop:
+        for fn in ctx._starts:                           # the same as inside MeshFu, where they find a running loop
             try:
                 r = fn()
                 if hasattr(r, "__await__"):
-                    asyncio.run_coroutine_threadsafe(r, loop)
+                    await r
             except Exception:
                 logging.exception("start failed")
+    if not ctx.dark():
+        asyncio.run_coroutine_threadsafe(starts(), loop)
     threading.Event().wait()
 
 

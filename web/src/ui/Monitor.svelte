@@ -1,6 +1,7 @@
 <script lang="ts">
   import NodeLink from './NodeLink.svelte'
-  import { app, attempt, nodeName, radioLabel, radioColor, clock } from '../lib/state.svelte'
+  import { app, attempt, nodeName, radioLabel, radioColor, clock, findNode } from '../lib/state.svelte'
+  import { locale, prefs } from '../lib/prefs.svelte'
   import { api } from '../lib/api'
   import { sorter } from '../lib/sorting.svelte'
   import SortPick from './SortPick.svelte'
@@ -93,8 +94,19 @@
     size: { label: 'Bytes', get: (p) => p.size, kind: 'number' },
     via: { label: 'Via', get: (p) => (p.via === 'mqtt' ? 'MQTT' : '') },
   }, 't')
-  const rfNodes = $derived(rf ? rfSort.sort(rf.nodes) : [])
-  const hopNodes = $derived(hopSort.sort(gr))
+  // which nodes the page is about: everyone heard, or only the Personal ones, the Team's, or both (set in each
+  // node's details: Personal and Team); kept on this device
+  const WHOSE: [string, string][] = [['all', 'Everyone on the mesh'], ['owned', 'Personal nodes'], ['team', 'Team nodes'], ['mine', 'Personal and team nodes']]
+  const whose = $derived(prefs.statsNodes || 'all')
+  function ours(id: string | null | undefined) {
+    if (whose === 'all') return true
+    if (!id || id === '^all') return false
+    const n = findNode(rid, id)
+    return !!n && (whose === 'owned' ? !!n.owned : whose === 'team' ? !!n.team : !!n.owned || !!n.team)
+  }
+  const grShown = $derived(gr.filter((n) => ours(n.node_id)))
+  const rfNodes = $derived(rf ? rfSort.sort(rf.nodes.filter((n: any) => ours(n.node_id))) : [])
+  const hopNodes = $derived(hopSort.sort(grShown))
   // a dot's tooltip on the mesh picture, as one whole phrase
   function dotTitle(n: any): string {
     const name = who(n.node_id)
@@ -105,14 +117,16 @@
   // the mesh as a picture: this radio in the middle, nodes on rings by hop count
   const plot = $derived.by(() => {
     const out: { x: number; y: number; n: any }[] = [], byHop: Record<number, any[]> = {}
-    for (const n of gr.slice(0, 160)) (byHop[Math.min(n.hops, 5)] ||= []).push(n)
+    for (const n of grShown.slice(0, 160)) (byHop[Math.min(n.hops, 5)] ||= []).push(n)
     for (const [h, list] of Object.entries(byHop)) list.forEach((n, i) => { const a = (i / list.length) * 2 * Math.PI + Number(h) * 0.5, r = 45 + Number(h) * 42; out.push({ x: 300 + r * Math.cos(a), y: 270 + r * Math.sin(a), n }) })
     return out
   })
   const HEALTH: Record<string, [string, string]> = { ok: ['Healthy', 'var(--ok)'], attention: ['Needs attention', '#b7791f'], degraded: ['Degraded', 'var(--bad)'] }
   const peak = (rows: any[]) => Math.max(1, ...rows.map((r) => r.count ?? r))
-  const rings = $derived([...new Set(gr.map((n) => n.hops))].sort((a, b) => (hopSort.key === 'hops' && hopSort.dir === 'desc' ? b - a : a - b)))
-  $effect(() => { if (!rid && app.radios.length) rid = app.radios[0].id })
+  const rings = $derived([...new Set(grShown.map((n) => n.hops))].sort((a, b) => (hopSort.key === 'hops' && hopSort.dir === 'desc' ? b - a : a - b)))
+  // radios hidden on this device stay out of Monitor too (as on the map and in the inbox)
+  const radios = $derived(app.radios.filter((r) => !prefs.hiddenRadios.includes(r.id)))
+  $effect(() => { if ((!rid || !radios.some((r) => r.id === rid)) && radios.length) rid = radios[0].id })
   $effect(() => { if (rid) attempt(async () => { older = await api(`/api/radios/${rid}/packets?limit=300`) }) })
   const rows = $derived.by(() => {
     const seen = new Set<number>(), out: any[] = []
@@ -122,10 +136,17 @@
   const kinds = $derived([...new Set(rows.map((p) => p.kind || '?'))].sort())
   const counts = $derived(rows.reduce((m: Record<string, number>, p) => ((m[p.kind || '?'] = (m[p.kind || '?'] || 0) + 1), m), {}))
   const match = (p: any) => { const q = find.trim().toLowerCase(); return !q || [p.kind, p.src, p.dst, who(p.src), who(p.dst), p.packet_id, JSON.stringify(p.info || '')].some((x) => String(x ?? '').toLowerCase().includes(q)) }
-  const live = $derived(pktSort.sort(rows.filter((p) => (!kind || (p.kind || '?') === kind) && (!dir || p.dir === dir) && match(p))).slice(0, 600))
+  // the radio's own reports to this computer (its battery and air time, about once a minute, over the cable): received
+  // from the radio itself with no signal, hops or relay, so never on the air. Hidden unless asked for.
+  const myId = $derived((app.radios.find((r) => r.id === rid) as any)?.status?.me?.id || '')
+  const local = (p: any) => p.dir === 'rx' && !!myId && p.src === myId && p.snr == null && p.rssi == null && p.hops == null
+  let showLocal = $state(false)
+  const localCount = $derived(rows.filter(local).length)
+  const live = $derived(pktSort.sort(rows.filter((p) => (showLocal || !local(p)) && (!kind || (p.kind || '?') === kind) && (!dir || p.dir === dir) && (whose === 'all' || ours(p.src) || ours(p.dst)) && match(p))).slice(0, 600))
   const shown = $derived(paused ? pktSort.sort(frozen) : live)
   function saveCsv() {
-    const q = (x: unknown) => '"' + String(x ?? '').replace(/"/g, '""') + '"'
+    // node names are set by anyone on the mesh: a leading = + - @ would run as a formula in a spreadsheet
+    const q = (x: unknown) => { let v = String(x ?? ''); if (typeof x === 'string' && /^[=+\-@\t\r]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"' }
     const text = 'time_utc,direction,type,from,from_name,to,channel,hops,snr_db,rssi_dbm,bytes,via,packet_id\n' + shown.map((p) => [new Date(p.t * 1000).toISOString(), p.dir, p.kind, p.src, who(p.src), p.dst, p.channel, p.hops, p.snr, p.rssi, p.size, p.via, p.packet_id].map(q).join(',')).join('\n') + '\n'
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' })); a.download = 'packets.csv'; a.click()
   }
@@ -134,24 +155,29 @@
 
 <div class="page">
   <div class="row" style="flex-wrap:wrap">
-    <select bind:value={rid} style="width:auto" aria-label="Radio">{#each app.radios as r}<option value={r.id}>{r.label}</option>{/each}</select>
+    <select bind:value={rid} style="width:auto" aria-label="Radio">{#each radios as r}<option value={r.id}>{r.label}</option>{/each}</select>
     {#each [['findings', 'Health'], ['system', 'Diagnostics'], ['stats', 'Statistics'], ['rf', 'RF'], ['graph', 'Graph'], ['packets', 'Sniffer']] as [id, title]}<button class:on={view === id} onclick={() => (view = id as typeof view)}>{title}</button>{/each}
     {#if view !== 'packets' && view !== 'system'}<select bind:value={hours} style="width:auto" aria-label="Period"><option value={1}>Last hour</option><option value={6}>Last 6 hours</option><option value={24}>Last 24 hours</option><option value={168}>Last 7 days</option></select>{/if}
+    {#if view !== 'system'}<select value={whose} onchange={(e) => (prefs.statsNodes = e.currentTarget.value)} style="width:auto" aria-label="Which nodes">{#each WHOSE as [id, title]}<option value={id}>{title}</option>{/each}</select>{/if}
   </div>
+  {#if whose !== 'all' && view !== 'system'}
+    <p class="small soft whose">Showing {WHOSE.find((w) => w[0] === whose)?.[1].toLowerCase()} only{view === 'stats' || view === 'findings' ? '; the totals, charts and health are for everything this radio heard' : view === 'rf' ? '; the charts are for everything this radio heard' : ''}.
+      {#if view !== 'packets' && !grShown.length && !(rf?.nodes || []).some((n: any) => ours(n.node_id))}None were heard in this period. Mark a node as Personal or Team in its details (on the map, or wherever its name is shown).{/if}</p>
+  {/if}
   {#if view === 'findings' && fi}
     <div class="card row"><span class="grow"><strong style="color:{HEALTH[fi.health][1]}">{HEALTH[fi.health][0]}</strong>
       <span class="small soft"> · <span>Based on {fi.checked.packets} packets and {fi.checked.nodes} nodes over {fi.checked.hours} h. These are indications with supporting evidence, not definitive diagnoses.</span></span></span>{#if fi.findings.length > 1}<SortPick s={findSort} />{/if}</div>
-    {#each findSort.sort(fi.findings) as f}
+    {#each findSort.sort(fi.findings.filter((f: any) => !f.node_id || ours(f.node_id))) as f}
       <div class="card finding" style="border-left:5px solid {HEALTH[f.level][1]}">
-        <strong>{f.title}</strong>{#if f.node_id} · <button class="link" onclick={() => (app.nodeBox = { radio: rid, node: f.node_id })}>{nodeName(rid, f.node_id)}</button>{/if}
+        <strong>{f.title}</strong>{#if f.node_id} · <button class="link" translate="no" onclick={() => (app.nodeBox = { radio: rid, node: f.node_id })}>{nodeName(rid, f.node_id)}</button>{/if}
         <div class="small">{f.why}</div><div class="small soft">{f.try}</div>
       </div>
     {:else}<p class="soft">No issues found.</p>{/each}
     <div class="row"><h3 class="grow" style="margin:0">Nodes by hop count</h3>{#if gr.length > 1}<SortPick s={hopSort} />{/if}</div>
     <div class="card small">
       {#each rings as h}
-        <div class="ring"><strong>{h === 0 ? 'Heard directly' : h === 1 ? '1 hop away' : `${h} hops away`}</strong> ({gr.filter((n) => n.hops === h).length}):
-          {#each hopNodes.filter((n) => n.hops === h).slice(0, 40) as n}<button class="link node" onclick={() => (app.nodeBox = { radio: rid, node: n.node_id })}>{nodeName(rid, n.node_id)}{n.snr != null ? ` (${n.snr} dB)` : ''}</button>{/each}</div>
+        <div class="ring"><strong>{h === 0 ? 'Heard directly' : h === 1 ? '1 hop away' : `${h} hops away`}</strong> ({grShown.filter((n) => n.hops === h).length}):
+          {#each hopNodes.filter((n) => n.hops === h).slice(0, 40) as n}<button class="link node" translate="no" onclick={() => (app.nodeBox = { radio: rid, node: n.node_id })}>{nodeName(rid, n.node_id)}{n.snr != null ? ` (${n.snr} dB)` : ''}</button>{/each}</div>
       {:else}<span class="soft">Nothing heard in this period.</span>{/each}
     </div>
   {:else if view === 'stats' && st}
@@ -163,7 +189,7 @@
       <div class="card small"><h3>Signal strength (dBm)</h3><div class="bars tall">{#each st.rssi as b}<span style="height:{(b.count / peak(st.rssi)) * 100}%" title={`${b.from} dBm: ${b.count}`}></span>{/each}</div><div class="row soft"><span class="grow">−130</span><span>−40</span></div></div>
     </div>
     <div class="card small"><div class="row"><h3 class="grow">By node</h3>{#if st.nodes.length > 1}<SortPick s={byNodeSort} />{/if}</div>
-      {#each byNodeSort.sort(st.nodes) as n}<div class="bar"><button class="link lbl ellipsis" onclick={() => (app.nodeBox = { radio: rid, node: n.node_id })}>{nodeName(rid, n.node_id)}</button><span class="fill" style="width:{(n.count / peak(st.nodes)) * 50}%"></span> <span>{n.count}</span>{#if n.duplicates} <span>{`(${n.duplicates} duplicates)`}</span>{/if} · <span>{`${n.bytes} bytes`}</span></div>{/each}</div>
+      {#each byNodeSort.sort(st.nodes.filter((n: any) => ours(n.node_id))) as n}<div class="bar"><button class="link lbl ellipsis" translate="no" onclick={() => (app.nodeBox = { radio: rid, node: n.node_id })}>{nodeName(rid, n.node_id)}</button><span class="fill" style="width:{(n.count / peak(st.nodes)) * 50}%"></span> <span>{n.count}</span>{#if n.duplicates} <span>{`(${n.duplicates} duplicates)`}</span>{/if} · <span>{`${n.bytes} bytes`}</span></div>{/each}</div>
   {:else if view === 'system' && sys}
     <div class="grid">
       <div class="card"><h3>Server</h3>
@@ -172,8 +198,8 @@
           <span>System</span><strong>{sys.system}, Python {sys.python}</strong></div></div>
       <div class="card"><h3>Storage</h3>
         <div class="kv"><span>Database</span><strong>{bytes(sys.database_bytes)} (schema {sys.schema})</strong><span>Free disk space</span><strong class:bad={sys.disk_free_bytes < 1073741824}>{bytes(sys.disk_free_bytes)} of {bytes(sys.disk_total_bytes)}</strong>
-          <span>Stored map tiles</span><strong>{sys.tile_cache.tiles.toLocaleString('en-US')} ({bytes(sys.tile_cache.bytes)})</strong>
-          {#each Object.entries(sys.tables) as [t, n]}<span>{t}</span><strong>{(n as number).toLocaleString('en-US')} rows</strong>{/each}</div></div>
+          <span>Stored map tiles</span><strong>{sys.tile_cache.tiles.toLocaleString(locale())} ({bytes(sys.tile_cache.bytes)})</strong>
+          {#each Object.entries(sys.tables) as [t, n]}<span>{t}</span><strong>{(n as number).toLocaleString(locale())} rows</strong>{/each}</div></div>
     </div>
     <div class="card"><div class="row"><h3 class="grow">Checks</h3>{#if sys.checks.length > 1}<SortPick s={checkSort} />{/if}</div>
       {#each checkSort.sort(sys.checks) as c}<div class="check {c.level}">{c.level === 'bad' ? '✖' : c.level === 'warn' ? '⚠' : 'ℹ'} {c.text}</div>{:else}<div class="check ok">✔ No problems found.</div>{/each}</div>
@@ -197,7 +223,7 @@
         <div class="small soft">Average RSSI per interval, −130 to −40 dBm.</div></div>
       <div class="card"><h3>Packets heard over time</h3>
         <div class="bars">{#each rf.series as b}<span style="height:{(b.count / Math.max(1, ...rf.series.map((x: any) => x.count))) * 100}%" title={`${b.count} packets`}></span>{/each}</div>
-        <div class="small soft">{rf.packets.toLocaleString('en-US')} packets with a signal reading in {rf.hours} h.</div></div>
+        <div class="small soft">{rf.packets.toLocaleString(locale())} packets with a signal reading in {rf.hours} h.</div></div>
       {#each Object.entries(rf.own) as [key, pts]}
         <div class="card"><h3>This radio: {key}</h3>
           <svg viewBox="0 0 600 120" class="chart" role="img" aria-label={key}><path d={line((pts as number[][]).map((p) => p[1]), Math.min(...(pts as number[][]).map((p) => p[1]), 0), Math.max(...(pts as number[][]).map((p) => p[1]), 1))} class="main" /></svg>
@@ -223,7 +249,7 @@
         {/each}
         <rect x="290" y="260" width="20" height="20" rx="4" fill="var(--ink)" /><text x="300" y="300" text-anchor="middle" class="nodetext">this radio</text>
       </svg>
-      <div class="small soft">{gr.length} nodes in {hours} h. Ring = fewest hops a node was heard through; dot size = packets heard; direct nodes are colored by signal (green strong, red weak). Select a node for details.{#if gr.length > 160} <span>Showing the 160 most active.</span>{/if}</div></div>
+      <div class="small soft">{grShown.length} nodes in {hours} h. Ring = fewest hops a node was heard through; dot size = packets heard; direct nodes are colored by signal (green strong, red weak). Select a node for details.{#if gr.length > 160} <span>Showing the 160 most active.</span>{/if}</div></div>
   {:else if view === 'packets'}
   <div class="row" style="flex-wrap:wrap">
     <select bind:value={kind} style="width:auto" aria-label="Packet type"><option value="">All types ({rows.length})</option>{#each kinds as k}<option value={k}>{k} ({counts[k]})</option>{/each}</select>
@@ -231,6 +257,7 @@
     <input bind:value={find} placeholder="Filter by node, type, ID or content" aria-label="Filter" style="max-width:18em" />
     <button class:on={paused} onclick={() => { frozen = live; paused = !paused }} title="Freeze the list while new packets keep being stored">{paused ? '▶ Resume' : '⏸ Pause'}</button>
     <button onclick={saveCsv}>Save as CSV</button>
+    {#if localCount}<label class="row small" title="The radio tells this computer its own battery and air time about once a minute, over the cable. These reports are not sent on the air."><input type="checkbox" bind:checked={showLocal} style="width:auto" /> Show this radio's own reports ({localCount}, not on the air)</label>{/if}
     <span class="small soft">{shown.length} shown. Heard on: <span class="chip" style="background:{radioColor(rid)}">{radioLabel(rid)}</span></span>
   </div>
   <div class="table card">
@@ -240,7 +267,7 @@
         {#each shown as p (p.id)}
           <tr onclick={() => (open = open === p.id ? null : p.id)} class:tx={p.dir === 'tx'}>
             <td>{clock(p.t)}</td><td>{p.dir === 'tx' ? '↑' : '↓'}</td><td>{p.kind || '?'}</td><td class="ellipsis">{#if p.src && p.src !== '^all'}<NodeLink radio={rid} node={p.src} />{:else}{who(p.src)}{/if}</td><td class="ellipsis">{#if p.dst && p.dst !== '^all'}<NodeLink radio={rid} node={p.dst} />{:else}{who(p.dst)}{/if}</td>
-            <td>{p.channel ?? ''}</td><td>{p.hops ?? ''}</td><td>{p.snr ?? ''}</td><td>{p.rssi ?? ''}</td><td>{p.size ?? ''}</td><td>{p.via === 'mqtt' ? 'MQTT' : ''}</td>
+            <td>{p.channel ?? ''}</td><td>{p.hops ?? ''}</td><td>{p.snr ?? ''}</td><td>{p.rssi ?? ''}</td><td>{p.size ?? ''}</td><td>{local(p) ? 'this radio' : p.via === 'mqtt' ? 'MQTT' : ''}</td>
           </tr>
           {#if open === p.id}<tr><td colspan="11"><pre>{JSON.stringify({ packet_id: p.packet_id, from: p.src, to: p.dst, hop_limit: p.hop_limit, ...p.info }, null, 1)}</pre></td></tr>{/if}
         {:else}<tr><td colspan="11" class="soft">Nothing heard yet.</td></tr>{/each}

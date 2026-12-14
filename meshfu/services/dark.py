@@ -50,9 +50,9 @@ class Dark:
                         await p.call("silence", timeout=20, on=True)
                         row["silenced"], row["note"] = True, "Transmitter turned off."
                     except Exception as e:
-                        row["note"] = "Could not turn its transmitter off (%s). Switch the radio off by hand." % (str(e)[:80] or "no answer")
+                        row["note"] = "Could not turn its transmitter off (%s). Switch the radio off manually." % (str(e)[:80] or "no answer")
                 else:
-                    row["note"] = "This kind of radio cannot be told to stop transmitting. Disconnected only: switch it off by hand to silence it."
+                    row["note"] = "This kind of radio cannot be told to stop transmitting. Disconnected only: switch it off manually to silence it."
             elif was_up:
                 row["note"] = "It was not connected, so it could not be told to stop transmitting."
             if p is not None:

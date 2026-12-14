@@ -8,8 +8,9 @@ A data pack is a tar file (.mfdata) of a folder with
 Kinds:
   translation  translation models (.argosmodel), handed to the Translate plugin (which must be on: if it is not, the
                page offers to install it)
-  images       container images (docker save .tar files) for the TAK, voice and video servers, loaded with the container
-               tool, and the OpenTAKServer project archive the TAK installer uses instead of downloading it
+  images       container images (docker save .tar files, as their makers publish them) for the voice and video
+               servers, loaded with the container tool. No TAK server is ever in a pack: MeshFu installs
+               none, it connects to the one a person has
 Only packs signed with the project's key are installed.
 
 Where packs come from: a file given to MeshFu (Install from file, or `meshfu packs install`), a folder on this machine
@@ -23,7 +24,7 @@ from cryptography.exceptions import InvalidSignature
 from ..plugin_host import package as P
 
 RELEASE = "https://github.com/meshfu-hq/meshfu/releases/download/data-packs/"
-KINDS = {"translation": "Translation models", "images": "Server images (TAK, voice, video)"}
+KINDS = {"translation": "Translation models", "images": "Server images (voice, video)"}
 MAX_BYTES = 8 * 1024 ** 3
 
 
@@ -79,18 +80,32 @@ class DataPacks:
             with open(to, "wb") as fh:
                 shutil.copyfileobj(r, fh, 1024 * 1024)
 
+    LIST_FOR, LIST_AGAIN = 15 * 60, 60       # the project's list is kept this long; after a failure it is asked again sooner
+
+    def _release_list(self):
+        """The project's list of data packs. Kept for a quarter of an hour: the page reads the catalog every few seconds
+        while a pack is being installed, and each reading used to ask the internet again."""
+        import time
+        kept = getattr(self, "_listed", None)
+        if kept and time.time() < kept[0]:
+            return kept[1]
+        try:
+            rows = [r for r in json.loads(self._fetch(RELEASE + "data-packs.json")) if isinstance(r, dict) and r.get("id") and r.get("file")]
+            self._listed = (time.time() + self.LIST_FOR, rows)
+        except Exception:
+            rows = kept[1] if kept else []           # the last list read, if any, until the project answers again
+            self._listed = (time.time() + self.LIST_AGAIN, rows)
+        return rows
+
     def catalog(self):
         """{id: {id, name, kind, version, file, sha256, bytes, about, where}}, nearest source first."""
         from ..plugin_host.getter import machine
         mine = lambda r: r.get("machine", "any") in ("any", machine())
         out = {}
         if not self.is_dark():
-            try:
-                for r in json.loads(self._fetch(RELEASE + "data-packs.json")):
-                    if mine(r):
-                        out[r["id"]] = dict(r, where=RELEASE + r["file"])
-            except Exception:
-                pass
+            for r in self._release_list():
+                if mine(r):
+                    out[r["id"]] = dict(r, where=RELEASE + r["file"])
         for folder in reversed(self.folders()):
             path = os.path.join(folder, "data-packs.json")
             if os.path.isfile(path):
@@ -120,12 +135,12 @@ class DataPacks:
             self.job = {"id": pid, "state": "downloading", "error": ""}
             if row["where"].startswith("http"):
                 if self.is_dark():
-                    raise PackError("MeshFu is dark, so nothing is downloaded.")
+                    raise PackError("MeshFu is dark, so nothing is fetched from the internet.")
                 self._fetch(row["where"], to=path)
             else:
                 shutil.copyfile(row["where"], path)
             if row.get("sha256") and _sha(path) != row["sha256"]:
-                raise PackError("The downloaded pack doesn't match its list (SHA-256).")
+                raise PackError("The fetched pack doesn't match its list (SHA-256).")
             return self.install_file(path)
         except Exception as e:                            # the page shows why, and another pack can be tried
             if (self.job or {}).get("state") != "failed":
@@ -161,14 +176,9 @@ class DataPacks:
             elif meta["kind"] == "images":
                 if self.containers is None:
                     raise PackError("Images need the container tool (the Full setup).")
-                keep = os.path.join(self.dir, "data-packs", meta["id"])
-                os.makedirs(keep, exist_ok=True)
                 for f in meta["files"]:
-                    src = os.path.join(work, f["name"])
                     if f["name"].endswith(".tar"):
-                        self.containers("load", "-i", src, timeout=3600)
-                    else:                                  # the OpenTAKServer project archive and the like: kept for the installer
-                        shutil.copyfile(src, os.path.join(keep, f["name"]))
+                        self.containers("load", "-i", os.path.join(work, f["name"]), timeout=3600)
             row = {"id": meta["id"], "name": meta.get("name") or meta["id"], "kind": meta["kind"], "version": meta.get("version", ""), "t": time.time()}
             self.store.set_pref("data_packs", [p for p in self.installed() if p["id"] != meta["id"]] + [row])
             self.job = dict(self.job, state="done")
@@ -178,14 +188,6 @@ class DataPacks:
             raise
         finally:
             shutil.rmtree(work, ignore_errors=True)
-
-    def kept(self, name):
-        """A file an images pack kept for the installer (the OpenTAKServer project archive), or None."""
-        for p in self.installed():
-            path = os.path.join(self.dir, "data-packs", p["id"], name)
-            if p["kind"] == "images" and os.path.isfile(path):
-                return path
-        return None
 
 
 def _sha(path):

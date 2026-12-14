@@ -9,7 +9,7 @@ import json, os, re
 
 LIMIT = 200
 PATTERN = re.compile(r"^MECP/([0-3])/([A-Z][0-9]{2}(?: [A-Z][0-9]{2})*)(?: (\S(?:.*\S)?))?$")
-PAX = re.compile(r"(?<![.,0-9])0*([1-9][0-9]*) ?[Pp][Aa][Xx]")
+PAX = re.compile(r"(?<![.,0-9])0*([1-9][0-9]{0,5}) ?[Pp][Aa][Xx]")       # at most 999999: an absurd count is left out, never an error that drops a MAYDAY
 GPS = re.compile(r"([+-]?[0-9]+\.[0-9]+), ?([+-]?[0-9]+\.[0-9]+)")
 WORDS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "mecp_en.json"), encoding="utf-8"))
 SEVERITY = WORDS["severities"]

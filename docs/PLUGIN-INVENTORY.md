@@ -1,6 +1,12 @@
 # Built-in plugins: what each touches (inventory for the move to interface version 2)
 
-Status: working notes for 0.99, 2026-12-09. Each built-in plugin moves to meshfu-plugins and may then use only `ctx`
+> **Status, 2026-12-12.** Working notes of 2026-12-09, kept for the record; the move they plan is done. 19 built-in
+> features moved to the meshfu-plugins repository; Map layers and Reticulum files and pages became core screens; the
+> TAK cluster, Provisioner and Node groups stay built in. The order, the lists of what `ctx` and the page interface
+> must cover, and the problems below describe the code as it was then. Interface version 1 (a plugin as one HTML
+> file) is removed. The present is described in [PLUGIN-HOST.md](PLUGIN-HOST.md) and [PLUGINS.md](PLUGINS.md).
+
+Working notes for 0.99, 2026-12-09. Each built-in plugin moves to meshfu-plugins and may then use only `ctx`
 (server) and the page interface (page). This lists what each uses today, so the interface covers it.
 
 ## Order of the move (easiest first)
@@ -15,8 +21,8 @@ Status: working notes for 0.99, 2026-12-09. Each built-in plugin moves to meshfu
    ungated), takserver (the core TAK relay uses it as `tak.account`), takadmin/otsadmin/ftsadmin/voice/video (one shared
    service, also used by provision, resources and the core installer, and private `tak._say`), provision, reticulum
    (really radio-generic core routes and NodeBox/CallBar parts gated by the radio's extras, not by a plugin id).
-4. **layers is core in practice** (MapView, planner, public, diagnostics and /api/config use it; never gated): it stays
-   in MeshFu; only its pane is a plugin's.
+4. **layers is core** (MapView, planner, public, diagnostics and /api/config use it; never gated): it stays in
+   MeshFu, its pane included (decided 2026-12-09).
 
 ## The TAK cluster: how it moves (decided 2026-12-09, open to change)
 
@@ -31,7 +37,7 @@ Screens and per-part switches stay as they are; the shared parts become services
 Other ways it could go, if preferred: one TAK plugin with several screens (one switch for all), or the container
 service kept in the core.
 
-**Decided 2026-12-09: TAK is the exception.** The TAK cluster (TAK Server, TAK stress test, the five managers, the installer) stays in MeshFu's core, and so does Provisioner (it builds TAK enrollment into its kits). The notes below are kept for the record.
+**Decided 2026-12-09: TAK is the exception.** The TAK cluster (TAK Server, TAK stress test, the five managers, the installer) stays in MeshFu's core (the installer was removed on 2026-12-12: MeshFu installs no TAK server), and so do Provisioner (it builds TAK enrollment into its kits) and Node groups. The notes below are kept for the record.
 
 **Was paused for a decision (2026-12-09).** Done towards it: containers:manage and ctx.containers (official plugins
 only), optional dependencies (uses, ctx.has). Questions:
@@ -81,7 +87,7 @@ map, opening another plugin's pane with a target (plan's route to), shared refre
   the manage routes of the TAK, voice and video managers never check dark (video announce included).
 - board, feed and irc are not started if the server starts dark, and are not started when it goes light again: the
   board does not answer the mesh until a restart.
-- Several plugins stay subscribed to events while switched off (stress does not check its switch at all).
+- Several plugins stay subscribed to events while disabled (stress does not check its switch at all).
 - Lifespan starts and stops board, feed, irc, games, resources and automation without a check: with them gone, start
   would fail. The host's start and stop hooks replace this.
 - Tests to rewrite: test_plugins.py `test_every_built_in_plugin_has_a_screen` and

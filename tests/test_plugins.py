@@ -1,8 +1,9 @@
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 from meshfu.api.app import create_app
 from meshfu.config import Config
-from meshfu.services.plugins import header, MAX_CODE
 
 H = {"Authorization": "Bearer tok"}
 
@@ -13,55 +14,32 @@ def client(tmp_path):
         yield c
 
 
-def test_header():
-    h = header("<!-- name: Hello -->\n<!-- about: says hello -->\n<!-- needs: nodes, send bogus -->\n<p>hi</p>")
-    assert h["name"] == "Hello" and h["about"] == "says hello" and h["needs"] == ["nodes", "send"] and h["unknown"] == ["bogus"] and h["api"] == 1
-    assert header("<p>nothing</p>") == {"name": "", "about": "", "icon": "", "needs": [], "unknown": [], "api": 1}
-
-
-def test_shipped_plugins_are_on_and_well_formed(client):
+def test_the_list_holds_the_built_in_features_and_the_plugins(client):
+    """GET /api/plugins is what the left bar and the Plugin manager read: the built-in features and the plugins."""
     rows = client.get("/api/plugins", headers=H).json()
+    assert {p["source"] for p in rows} <= {"built", "v2"}
     ids = {p["id"] for p in rows}
-    assert {"nearby", "radar", "trip", "signal-log", "timer", "towns"} <= ids
-    for p in rows:
-        if p["source"] in ("built", "v2"):         # interface version 2 plugins are tested in test_plugin_v2_api.py
-            continue
-        assert p["enabled"] and p["source"] == "shipped" and not p["problem"] and p["name"] != p["id"] and p["about"]
-        code = client.get("/api/plugins/%s/code" % p["id"], headers=H).json()["code"]
-        assert "http://" not in code and "https://" not in code           # a plugin has no network; nothing in one should try
-
-
-def test_added_plugin_is_off_until_switched_on(client):
-    code = "<!-- name: Mine -->\n<!-- needs: nodes -->\n<p>x</p>"
-    p = client.post("/api/plugins", json={"id": "mine", "code": code}, headers=H).json()
-    assert p["source"] == "added" and not p["enabled"] and p["needs"] == ["nodes"]
-    p = client.put("/api/plugins/mine", json={"enabled": True}, headers=H).json()
-    assert p["enabled"]
-    # the same file asking for more is off again until an administrator has seen it
-    p = client.post("/api/plugins", json={"id": "mine", "code": code.replace("nodes", "nodes send")}, headers=H).json()
-    assert not p["enabled"] and p["needs"] == ["nodes", "send"]
-    client.put("/api/plugins/mine", json={"enabled": True}, headers=H)
-    assert client.get("/api/plugins/mine/code", headers=H).json()["code"].startswith("<!-- name: Mine")
-    assert client.delete("/api/plugins/mine", headers=H).json() == {"ok": True}
-    assert client.get("/api/plugins/mine/code", headers=H).status_code == 404
-    assert any("plugin" in a["what"] for a in client.get("/api/audit", headers=H).json())
-
-
-def test_refusals(client):
-    assert client.post("/api/plugins", json={"id": "../x", "code": "<p>"}, headers=H).status_code == 400
-    assert client.post("/api/plugins", json={"id": "big", "code": "x" * (MAX_CODE + 1)}, headers=H).status_code == 400
-    assert client.post("/api/plugins", json={"id": "empty", "code": " "}, headers=H).status_code == 400
-    assert client.delete("/api/plugins/timer", headers=H).status_code == 400                 # one that ships is switched off, not removed
-    bad = client.post("/api/plugins", json={"id": "newer", "code": "<!-- api: 99 -->"}, headers=H).json()
-    assert bad["problem"] and client.put("/api/plugins/newer", json={"enabled": True}, headers=H).status_code == 400
+    if not {"nearby", "radar", "trip", "signal-log", "timer", "towns"} <= ids:
+        pytest.skip("the plugins are not here (meshfu-plugins beside this repository)")
+    timer = next(p for p in rows if p["id"] == "timer")
+    assert timer["source"] == "v2" and timer["enabled"] and timer["frame"] and timer["page"]
     assert client.get("/api/plugins").status_code == 401
 
 
-def test_a_version_1_file_cannot_take_a_version_2_plugins_name(client):
-    r = client.post("/api/plugins", json={"id": "timer", "code": "<!-- name: My timer -->"}, headers=H)
-    assert r.status_code == 400 and "version 2" in r.json()["detail"]
-    p = next(p for p in client.get("/api/plugins", headers=H).json() if p["id"] == "timer")
-    assert p["api"] == 2 and p["enabled"] and p["frame"]
+def test_single_file_plugins_are_no_longer_loaded(client, tmp_path):
+    """Interface version 1 (one HTML file with header lines) is gone: no route installs, serves or removes such a file,
+    one left in the data folder is not run, and an administrator is told that it is there."""
+    assert client.post("/api/plugins", json={"id": "mine", "code": "<!-- name: Mine -->\n<p>x</p>"}, headers=H).status_code == 405
+    folder = tmp_path / "plugins"
+    folder.mkdir(exist_ok=True)
+    (folder / "mine.html").write_text("<!-- name: Mine -->\n<!-- needs: nodes -->\n<p>x</p>")
+    assert "mine" not in {p["id"] for p in client.get("/api/plugins", headers=H).json()}
+    assert client.get("/api/plugins/mine/code", headers=H).status_code == 404
+    assert client.delete("/api/plugins/mine", headers=H).status_code == 405
+    assert client.put("/api/plugins/mine", json={"enabled": True}, headers=H).status_code == 400
+    assert client.get("/api/plugins/mine/store", headers=H).status_code == 404
+    assert client.get("/api/plugins/v2", headers=H).json()["old_files"] == ["mine.html"]
+    assert os.path.isfile(folder / "mine.html")                                          # left for the administrator to remove
 
 
 def test_store(client):
@@ -82,21 +60,7 @@ def test_built_in_plugins_and_their_server_parts(client):
     assert client.get("/api/provision", headers=H).status_code == 404
     client.put("/api/plugins/provision", json={"enabled": True}, headers=H)
     assert client.get("/api/provision", headers=H).status_code == 200
-    assert client.delete("/api/plugins/provision", headers=H).status_code == 400
-    assert client.post("/api/plugins", json={"id": "provision", "code": "<p>"}, headers=H).status_code == 400
-    assert client.get("/api/plugins/provision/code", headers=H).status_code == 400
-
-
-def test_plugin_options(client):
-    code = "<!-- name: Opt -->\n<!-- option: unit | Units | select:km=Kilometers,mi=Miles | mi | quick -->\n<!-- option: rings | Rings | number | 4 -->\n<!-- option: bad key | x | text -->"
-    p = client.post("/api/plugins", json={"id": "opt", "code": code}, headers=H).json()
-    assert [o["key"] for o in p["options"]] == ["unit", "rings"] and p["values"] == {"unit": "mi", "rings": 4.0} and p["options"][0]["quick"]
-    assert client.put("/api/plugins/opt/options", json={"unit": "furlongs"}, headers=H).status_code == 400
-    assert client.put("/api/plugins/opt/options", json={"rings": "many"}, headers=H).status_code == 400
-    p = client.put("/api/plugins/opt/options", json={"unit": "km", "rings": "6", "other": 1}, headers=H).json()
-    assert p["values"] == {"unit": "km", "rings": 6.0}
-
-
+    assert any(a["what"] == "plugin disabled" for a in client.get("/api/audit", headers=H).json())
 
 
 def test_language_packs_are_whole_and_keep_their_placeholders():
@@ -123,3 +87,30 @@ def test_every_built_in_plugin_has_a_screen():
     page = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "src", "App.svelte")).read()
     have = set(re.findall(r"t === 'plugin:([a-z-]+)'", page))
     assert set(BUILT) - have == set()
+
+
+def test_the_guides_example_plugin_loads(tmp_path):
+    """docs/examples/checkin, the example of docs/PLUGINS.md: copied into the data folder it is found as a third-party
+    plugin that starts disabled; enabled, it is in the left bar's list with a frame, what its frame may do, its
+    options and its screen; and zipped as the guide says, it installs from the Plugin manager."""
+    import base64, io, shutil, zipfile
+    src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "examples", "checkin")
+    shutil.copytree(src, tmp_path / "a" / "plugins" / "checkin")
+    with TestClient(create_app(Config(data_dir=str(tmp_path / "a"), demo=True, token="tok", plugins=""))) as c:
+        p = next(p for p in c.get("/api/plugins/v2", headers=H).json()["plugins"] if p["id"] == "checkin")
+        assert p["trust"] == "unchecked" and not p["enabled"] and not p.get("reason"), p
+        assert c.put("/api/plugins/v2/checkin", json={"enabled": True, "optional": [], "understood": True}, headers=H).status_code == 200
+        row = next(p for p in c.get("/api/plugins", headers=H).json() if p["id"] == "checkin")
+        assert row["enabled"] and row["frame"] and row["page"] and sorted(row["needs"]) == ["nodes", "send"], row
+        assert row["values"] == {"hours": 2, "text": "Checking in, all well"} and [o["key"] for o in row["options"] if o.get("quick")] == ["hours"]
+        page = c.get("/plugins/checkin/%s/index.html" % row["version"], headers=H)
+        assert page.status_code == 200 and "meshfu.nodes()" in page.text and "<!-- needs" not in page.text
+        assert c.put("/api/plugins/checkin/store/last", json={"value": 1797000000}, headers=H).status_code == 200
+    mfp = io.BytesIO()
+    with zipfile.ZipFile(mfp, "w") as z:
+        for folder, _, files in os.walk(src):
+            for f in files:
+                z.write(os.path.join(folder, f), os.path.relpath(os.path.join(folder, f), src))
+    with TestClient(create_app(Config(data_dir=str(tmp_path / "b"), demo=True, token="tok", plugins=""))) as c:
+        r = c.post("/api/plugins/v2/file", json={"name": "checkin-1.0.0-any.mfp", "data": base64.b64encode(mfp.getvalue()).decode()}, headers=H)
+        assert r.status_code == 200 and r.json()["id"] == "checkin" and r.json()["trust"] == "unchecked" and not r.json()["enabled"], r.text

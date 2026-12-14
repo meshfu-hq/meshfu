@@ -5,9 +5,11 @@
 // the page (page/index.js: register(meshfu) at start, mount(element, meshfu) for the pane). Everything else runs in
 // a locked frame and makes the same calls by messages. Data comes only through the plugin's grants, checked on the
 // server (/api/plugins/v2/<id>/data/...); events are filtered and positions blurred here by the same rules.
+import { VARIABLES_TOPIC } from './variables.svelte'
 import { api } from './api'
 import { app, say } from './state.svelte'
-import { look, themeVars, prefs, tempText, windText, precipText, dateText, timeText, parts, dist } from './prefs.svelte'
+import { look, themeVars, prefs, tempText, windText, precipText, dateText, timeText, parts, dist, useUnits } from './prefs.svelte'
+import { lang, useLanguage } from './i18n.svelte'
 import { ago, clock } from './state.svelte'
 
 export type Layer = { plugin: string; id: string; data: any; style: any; n: number }
@@ -66,8 +68,26 @@ export function blur(lat: number | null, lon: number | null, bits: number): [num
   return [one(lat), one(lon)]
 }
 
+// ---- a plugin may call only its own routes: /api/p/<id>/... and the routes its manifest declares. The path is resolved
+// as the browser would ("/api/p/x/../../accounts" is /api/accounts) and refused unless it is a plain path on this
+// server: no other origin, no "." or ".." parts, no encoded dots or slashes and no backslashes. Returns the path to
+// call, or null. (PluginPane2's frame bridge and makeMeshfu's api() both use this.)
+export function ownRoute(path: unknown, pid: string, routes: string[] = []): string | null {
+  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//')) return null
+  const raw = path.split(/[?#]/)[0]
+  // only plain path characters (a tab or a space inside "..", dropped by the browser, would hide one), no encoded
+  // dot, slash or backslash
+  if (!/^[A-Za-z0-9\-._~!$&'()*+,;=:@\/%]*$/.test(raw) || /%2e|%2f|%5c/i.test(raw) || raw.split('/').some((p) => p === '.' || p === '..')) return null
+  let u: URL
+  try { u = new URL(path, location.origin) } catch { return null }
+  const p = u.pathname
+  if (u.origin !== location.origin || p !== raw) return null      // the browser would call exactly what was checked
+  const mine = p === '/api/p/' + pid || p.startsWith('/api/p/' + pid + '/') || routes.some((r) => { const b = String(r).replace(/\/$/, ''); return p === b || p.startsWith(b + '/') })
+  return mine ? p + u.search : null
+}
+
 // ---- grants as the page knows them (from /api/plugins/v2: "mine", this person's)
-function scopeFind(granted: string[], want: string): string | null {
+export function scopeFind(granted: string[], want: string): string | null {
   const [wk, wt] = want.split('@')
   let best: string | null = null, bestLen = -2
   for (const g of granted) {
@@ -80,12 +100,11 @@ function scopeFind(granted: string[], want: string): string | null {
   }
   return best
 }
-const param = (scope: string | null, k: string) => (scope ? new URLSearchParams(scope.split('?')[1] || '').get(k) : null)
+export const param = (scope: string | null, k: string) => (scope ? new URLSearchParams(scope.split('?')[1] || '').get(k) : null)
 
 export function makeMeshfu(info: any, unmountPane?: () => void) {
   const pid: string = info.id
   const granted = (): string[] => info.mine || []
-  const own = (path: string) => path === '/api/p/' + pid || path.startsWith('/api/p/' + pid + '/') || (info.routes || []).some((r: string) => path === r || path.startsWith(r + '/') || path.startsWith(r + '?'))
   const listeners: Record<string, ((radio: string, data: any) => void)[]> = {}
   const m = {
     version: 2,
@@ -96,6 +115,13 @@ export function makeMeshfu(info: any, unmountPane?: () => void) {
     granted: () => granted().slice(),
     dark: () => !!app.dark?.on,
     prefs: () => ({ units: prefs.units, tempUnit: prefs.tempUnit, windUnit: prefs.windUnit, precipUnit: prefs.precipUnit, hour12: prefs.hour12, lang: prefs.lang }),
+    // the page's language and units, as a card or a plan brings them (call it only after the person agreed on the page);
+    // a language this server has no file for is left as it is. languages() lists the ones it has.
+    languages: () => lang.list.map((l) => ({ code: l.code, name: l.name })),
+    usePrefs: async (p: { lang?: string; units?: string }) => {
+      if (p?.units === 'metric' || p?.units === 'imperial') useUnits(p.units)
+      if (p?.lang && p.lang !== prefs.lang && lang.list.some((l) => l.code === p.lang)) await useLanguage(p.lang)
+    },
     // times are seconds since 1970; dates and times in this person's time zone and clock, temperatures in their unit
     format: {
       ago: (t: number) => ago(t), temp: (c: number) => tempText(c), clock: (t: number) => clock(t), dist: (metres: number) => dist(metres),
@@ -103,15 +129,16 @@ export function makeMeshfu(info: any, unmountPane?: () => void) {
       date: (t: number) => dateText(new Date(t * 1000)), time: (t: number) => timeText(new Date(t * 1000)),
       midnight: (t: number) => { const p = parts(new Date(t * 1000)); return p.h === 0 && p.mi === 0 },
     },
-    // open a node's details ({node: {radio, id}}), or this plugin's own pane ({pane: true})
-    // a node's details, the plugin's own pane, or (for an administrator) its permissions in the Plugin manager
-    open: (what: { node?: { radio: string; id: string }; pane?: boolean; permissions?: boolean }) => {
+    // a node's details, the plugin's own pane, (for an administrator) its permissions in the Plugin manager, or a page
+    // of Help: {help: 'variables'} is the list of every variable a message can be written with
+    open: (what: { node?: { radio: string; id: string }; pane?: boolean; permissions?: boolean; help?: string }) => {
       if (what?.node) app.nodeBox = { radio: String(what.node.radio), node: String(what.node.id) }
       else if (what?.pane) app.tab = 'plugin:' + pid
       else if (what?.permissions && app.me.role === 'admin') { app.permsFor = pid; app.tab = 'plugins' }
+      else if (what?.help) { app.helpTopic = what.help === 'variables' ? VARIABLES_TOPIC : String(what.help).slice(0, 60); app.tab = 'help' }
     },
     options: () => info.values || {},
-    api: (path: string, method = 'GET', body?: any) => { if (!own(path)) throw new Error('A plugin may call only its own routes.'); return api(path, method, body) },
+    api: (path: string, method = 'GET', body?: any) => { const p = ownRoute(path, pid, info.routes || []); if (!p) throw new Error('A plugin may call only its own routes.'); return api(p, method, body) },
     get: (what: string, q: Record<string, any> = {}) => api(`/api/plugins/v2/${pid}/data/${encodeURIComponent(what)}?` + new URLSearchParams(Object.entries(q).filter(([, v]) => v != null).map(([k, v]) => [k, String(v)]))),
     send: (radio: string, text: string, opts: { channel?: number; peer?: string } = {}) => api(`/api/plugins/v2/${pid}/send`, 'POST', { radio, text, ...opts }),
     store: {
@@ -152,6 +179,9 @@ export function makeMeshfu(info: any, unmountPane?: () => void) {
           positioned: !!b.positioned, rolesNot: (b.rolesNot || []).map((r) => clean(r, 20)), run }])
       },
       openLayers: () => { app.layersOpen = true; app.tab = 'map' },
+      // places with an icon on plugins' map layers: drawn with it, or as dots, as the person chose on this device
+      icons: () => prefs.layerIcons !== false,
+      useIcons: (on: boolean) => { prefs.layerIcons = !!on },
       showHeat: (id: string | null) => { prefs.heat = id ? 'p:' + key(pid, id) : 'off' },
       heatShown: (id: string) => prefs.heat === 'p:' + key(pid, id),
       // centre the main map on a place, with a pin, and show the map
@@ -194,7 +224,7 @@ export function makeMeshfu(info: any, unmountPane?: () => void) {
         return
       }
       // what each live event needs; push-to-talk voice is what was said on a channel, so it needs messages:read
-      const need: Record<string, string> = { node: 'nodes:read', message: 'messages:read', packet: 'packets:read', position: 'positions:read', ptt: 'messages:read' }
+      const need: Record<string, string> = { node: 'nodes:read', message: 'messages:read', packet: 'packets:read', position: 'positions:read', ptt: 'messages:read', location: 'location:read' }
       const g = need[event] ? scopeFind(granted(), need[event] + (radio ? '@' + radio : '')) : 'ok'
       if (!g) return
       let d = data
@@ -233,19 +263,41 @@ export function startPagePlugins(): Promise<void> {
   passes = passes.then(startPass, startPass)
   return passes
 }
+/** The list of plugins. Parts of the page that start together (the plugins' page parts, the first-start card, a plugin's
+ *  pane) share one answer when they ask within a few seconds of each other; `fresh` always asks. */
+let listed: { at: number; got: Promise<any> } | null = null
+export function pluginList(fresh = false): Promise<any> {
+  if (fresh || !listed || Date.now() - listed.at > 4000) {
+    const mine = { at: Date.now(), got: api('/api/plugins/v2') }
+    mine.got.catch(() => { if (listed === mine) listed = null })
+    listed = mine
+  }
+  return listed.got
+}
+
+/** Where a plugin's page part is. With the fingerprint of the plugin's files the browser keeps it until they change.
+ *  Every import goes through here: the same address is the same running module. */
+export const pagePart = (p: { id: string; version: string; stamp?: string }) => `/plugins/${p.id}/${p.version}/index.js` + (p.stamp ? '?d=' + p.stamp : '')
+
 async function startPass() {
-  const d = await api('/api/plugins/v2').catch(() => null)
+  const d = await pluginList().catch(() => null)
   if (!d) return
-  for (const p of d.plugins) {
-    if (!p.enabled || running[p.id] || !(p.kind || []).includes('page')) continue
+  const mode = (p: any) => (p.trust === 'official' && d.mode === 'standard' ? 'module' : 'frame')
+  const todo = d.plugins.filter((p: any) => p.enabled && !running[p.id] && (p.kind || []).includes('page'))
+  // their files are asked for together; each plugin then starts in its turn, in the list's order
+  const files = new Map<string, Promise<any>>(todo.filter((p: any) => mode(p) === 'module').map((p: any) => [p.id, import(/* @vite-ignore */ pagePart(p)).then((mod) => ({ mod }), (failed) => ({ failed }))]))
+  for (const p of todo) {
+    if (running[p.id]) continue
     try {
-      p.routes = (await api('/api/plugins/v2-routes/' + p.id).catch(() => ({ routes: [] }))).routes
+      // the routes its screen may call come with the list; a server from before that is asked for each
+      if (!p.routes) p.routes = (await api('/api/plugins/v2-routes/' + p.id).catch(() => ({ routes: [] }))).routes
       const meshfu = makeMeshfu(p)
-      running[p.id] = { info: p, meshfu, mode: p.trust === 'official' && d.mode === 'standard' ? 'module' : 'frame' }
+      running[p.id] = { info: p, meshfu, mode: mode(p) }
       if (running[p.id].mode === 'module') {
-        const mod = await import(/* @vite-ignore */ `/plugins/${p.id}/${p.version}/index.js`)
-        running[p.id].mod = mod
-        await mod.register?.(meshfu)
+        const got = await files.get(p.id)
+        if (got.failed) throw got.failed
+        running[p.id].mod = got.mod
+        await got.mod.register?.(meshfu)
       }
     } catch (e) { console.warn('plugin', p.id, 'could not start', e) }
   }
@@ -256,7 +308,7 @@ export function pluginRunning(id: string) { return running[id] }
 // after a change in the Plugin manager: each running plugin's page learns what it may do now, without a reload, and
 // hears "granted" (with its permissions) when they changed; plugins just switched on start
 export async function refreshPagePlugins() {
-  const d = await api('/api/plugins/v2').catch(() => null)
+  const d = await pluginList(true).catch(() => null)
   if (!d) return
   for (const p of d.plugins) {
     const r = running[p.id]

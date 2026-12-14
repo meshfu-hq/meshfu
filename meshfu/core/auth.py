@@ -1,12 +1,18 @@
 """Accounts, sessions and the break-glass code.
 
-Three levels: viewer (read), operator (chat, ask nodes, map, print), admin (radio settings, keys, accounts).
+Three levels: viewer (read), operator (chat, ask nodes, map, print), admin (radio settings, keys, accounts). Below them,
+two levels for the simplified mode (api/simple_access.py): adult (the simple view only: their own conversations and their
+circle) and kid (the kids' screen only: I'm OK, come and get me, where am I). These two rank below viewer, so every check
+of a role refuses them; only the routes simple_access opens for each answer them.
 Break glass: when no administrator or operator can be reached, a person AT THE MACHINE runs `meshfu break-glass`,
 which prints a one-time code. Typed at the sign-in page, the code opens a short session at the level it was made
 for. Making a code and using one are both written to the audit list, and administrators are shown it afterwards."""
-import hashlib, hmac, os, secrets, time
+import hashlib, hmac, os, secrets, threading, time
 
 ROLES = ("viewer", "operator", "admin")
+SIMPLE_ROLES = ("kid", "adult")      # the simplified mode's levels, below viewer (api/simple_access.py opens what each may use)
+ALL_ROLES = SIMPLE_ROLES + ROLES
+ROLE_WORDS = "kid, adult, viewer, operator or admin"
 SESSION_S = 90 * 86400
 GLASS_CODE_S = 15 * 60          # how long an unused code can be redeemed
 GLASS_WORDS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"      # no 0/O, 1/I
@@ -17,7 +23,8 @@ class AuthError(Exception):
 
 
 def rank(role):
-    return ROLES.index(role)
+    """viewer 0, operator 1, admin 2; adult -1 and kid -2, below every level a route asks for; anything else lower still."""
+    return ALL_ROLES.index(role) - len(SIMPLE_ROLES) if role in ALL_ROLES else -99
 
 
 def _hash_pw(password, salt=None):
@@ -42,6 +49,7 @@ class Auth:
     def __init__(self, store, api_token=""):
         self.store = store
         self.api_token = api_token      # MULTIMESH_TOKEN: a program's bearer token, administrator level (as Multimesh)
+        self._fails, self._fails_mu = {}, threading.Lock()      # name -> times of wrong (or still being checked) passwords
 
     # ---- accounts
     def accounts(self):
@@ -51,9 +59,11 @@ class Auth:
         return bool(self.store._one("SELECT 1 AS x FROM accounts WHERE disabled=0 LIMIT 1"))
 
     def add_account(self, name, role, password, by="setup"):
+        if not all(isinstance(v, str) or v is None for v in (name, role, password)):     # a plugin or JSON may pass any type
+            raise AuthError("Enter a name and a password of at least 8 characters.")
         name = (name or "").strip()
-        if role not in ROLES:
-            raise AuthError("The role must be viewer, operator or admin.")
+        if role not in ALL_ROLES:
+            raise AuthError("The role must be %s." % ROLE_WORDS)
         if not name or len(password or "") < 8:
             raise AuthError("Enter a name and a password of at least 8 characters.")
         if self.store._one("SELECT 1 AS x FROM accounts WHERE name=?", (name,)):
@@ -65,9 +75,9 @@ class Auth:
         acc = self.store._one("SELECT * FROM accounts WHERE id=?", (account_id,))
         if not acc:
             raise AuthError("Account not found.")
-        if role is not None and role not in ROLES:
-            raise AuthError("The role must be viewer, operator or admin.")
-        if password is not None and len(password) < 8:
+        if role is not None and (not isinstance(role, str) or role not in ALL_ROLES):
+            raise AuthError("The role must be %s." % ROLE_WORDS)
+        if password is not None and (not isinstance(password, str) or len(password) < 8):
             raise AuthError("A password must be at least 8 characters.")
         with self.store.tx() as db:      # leaving no administrator raises, which undoes the lot
             if role is not None:
@@ -94,23 +104,29 @@ class Auth:
     def check(self, name, password, how="sign-in", exact=True):
         """The account for a name and password, or AuthError. After FAILS wrong passwords for a name within ten minutes
         every try for that name is refused for ten minutes, right password or not (on the page, over IRC, anywhere)."""
+        if not isinstance(name, (str, type(None))) or not isinstance(password, (str, type(None))):
+            raise AuthError("Incorrect name or password.")
         key = (name or "").strip().lower()
         now = time.time()
-        fails = self.__dict__.setdefault("_fails", {})
-        recent = [t for t in fails.get(key, []) if now - t < self.FAIL_WINDOW_S]
-        if len(recent) >= self.FAILS:
-            fails[key] = recent
+        with self._fails_mu:            # the try is counted before the slow password check, so parallel guesses are all counted
+            recent = [t for t in self._fails.get(key, ()) if now - t < self.FAIL_WINDOW_S]
+            over = len(recent) >= self.FAILS
+            if not over:
+                recent.append(now)
+            self._fails[key] = recent
+            if len(self._fails) > 10000:      # forget only names whose last wrong try is old: clearing all would free a refused name
+                for k in [k for k, ts in self._fails.items() if not ts or now - ts[-1] >= self.FAIL_WINDOW_S]:
+                    del self._fails[k]
+        if over:
             self.store.audit(name or "?", how + " refused (too many tries)")
             raise AuthError("Too many wrong passwords for this name. Try again in ten minutes.")
         sql = "SELECT * FROM accounts WHERE name=? AND disabled=0" if exact else "SELECT * FROM accounts WHERE lower(name)=lower(?) AND disabled=0"
         acc = self.store._one(sql, ((name or "").strip(),))
         if not acc or not _check_pw(password or "", acc["pw"]):
-            fails[key] = recent + [now]
-            if len(fails) > 10000:
-                fails.clear()
             self.store.audit(name or "?", how + " refused")
             raise AuthError("Incorrect name or password.")
-        fails.pop(key, None)
+        with self._fails_mu:
+            self._fails.pop(key, None)
         return acc
 
     def login(self, name, password):
@@ -122,9 +138,9 @@ class Auth:
 
     def who(self, token):
         """{name, role, kind, expires} for a session token or the program token; None when it is not valid."""
-        if not token:
+        if not token or not isinstance(token, str):
             return None
-        if self.api_token and hmac.compare_digest(token, self.api_token):
+        if self.api_token and hmac.compare_digest(token.encode("utf-8", "surrogateescape"), self.api_token.encode("utf-8", "surrogateescape")):    # bytes: a non-ASCII str raises
             return {"name": "api", "role": "admin", "kind": "token", "expires": None}
         s = self.store._one("SELECT * FROM sessions WHERE token=?", (_h(token),))
         if not s or s["expires"] < time.time():

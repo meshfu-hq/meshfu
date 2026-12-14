@@ -40,9 +40,11 @@ START_ON = ("meshtastic", "demo")                        # what a new install ha
 ACCEPT = {"reticulum": "Reticulum and LXMF are not under the GPL. Their license adds two conditions of use: \u201cThe Software shall not be used in any kind of system which includes amongst its functions "
                        "the ability to purposefully do harm to human beings.\u201d and \u201cThe Software shall not be used, directly or indirectly, in the creation of an artificial intelligence, machine "
                        "learning or language model training dataset, including but not limited to any use that contributes to the training or development of such a model or algorithm.\u201d "
-                       "By switching Reticulum on you accept those conditions from its author for this install."}
+                       "By enabling Reticulum you accept those conditions from its author for this install."}
 NOTES = {"reticulum": "LoRa only for now, through a Reticulum node that has a LoRa radio. Full Reticulum support is planned.", "aprs": "Receive only until the radio is given a call sign: amateur, or GMRS on a radio modem.", "meshcom": "Receive only until the radio is given an amateur call sign.", "lora-sdr": "Receive only.",
          "adsb": "Receive only. Needs a decoder that is already running.", "ais": "Receive only. Needs a decoder that is already running.",
+         "rtl433": "Receive only. Needs an SDR receiver, and rtl_433 on this server or another computer.",
+         "same": "Receive only. Needs an SDR receiver tuned to a weather radio channel, and multimon-ng on this server or another computer.",
          "sms": "Carrier texting and data rates apply.", "iridium": "Carrier data rates apply: every exchange with the satellite uses a credit of the account."}
 FEEDS = ("adsb", "ais")                                  # these tidy themselves and are left alone here
 
@@ -395,21 +397,26 @@ class Upkeep:
 
     # ---- data: out, in, and gone
     def export(self, days=None):
-        """Nodes, people and messages as one JSON document another MeshFu can merge in. No keys of channels and no secrets are in it."""
+        """Nodes, people and messages as one JSON document another MeshFu can merge in (nodes and messages; the people are in
+        the file for reading, and merge() does not add them). No keys of channels and no secrets are in it."""
         since = time.time() - float(days) * 86400 if days else 0
+        if self.store.lock is not None:
+            self.store.lock.need("export")
         return {"meshfu_export": 1, "t": time.time(), "radios": [{"id": r["id"], "protocol": r["protocol"], "label": r.get("label")} for r in self.store.radios()],
                 "nodes": [{k: v for k, v in n.items() if k != "picture"} for n in self.store._all("SELECT * FROM nodes")], "people": self.store._all("SELECT * FROM people"),
                 "messages": self.store._all("SELECT * FROM messages WHERE t>=? ORDER BY id", (since,))}
 
     def merge(self, data):
         """Add what an export holds to what is here. Nothing here is overwritten: a node already known only gains what it lacked,
-        and a message already stored is skipped. Rows for radios this install does not have are counted and left out."""
+        and a message already stored is skipped. Rows for radios this install does not have are counted and left out.
+        People are not merged (nor which node belongs to whom): they are counted in people_skipped so that is said."""
         if not isinstance(data, dict) or data.get("meshfu_export") != 1:
             raise ValueError("That is not a MeshFu export file.")
         mine = {r["id"]: r["protocol"] for r in self.store.radios()}
         theirs = {r.get("id"): r.get("protocol") for r in data.get("radios") or [] if isinstance(r, dict)}
         ok = {rid for rid, proto in theirs.items() if mine.get(rid) == proto}
-        out = {"nodes_added": 0, "nodes_filled": 0, "messages_added": 0, "skipped_other_radios": 0, "radios": sorted(ok)}
+        out = {"nodes_added": 0, "nodes_filled": 0, "messages_added": 0, "skipped_other_radios": 0, "radios": sorted(ok),
+               "people_skipped": len([p for p in data.get("people") or [] if isinstance(p, dict)])}
         with self.store.tx() as db:
             ncols = [c[1] for c in db.execute("PRAGMA table_info(nodes)")]
             mcols = [c[1] for c in db.execute("PRAGMA table_info(messages)") if c[1] not in ("id", "packet")]
@@ -432,11 +439,13 @@ class Upkeep:
                 if not isinstance(m, dict) or m.get("radio_id") not in ok:
                     out["skipped_other_radios"] += 1
                     continue
-                if db.execute("SELECT 1 FROM messages WHERE radio_id=? AND t=? AND direction IS ? AND from_id IS ? AND text IS ?",
-                              (m["radio_id"], m.get("t"), m.get("direction"), m.get("from_id"), m.get("text"))).fetchone():
+                locked = self.store.lock is not None and self.store.lock.kr     # words locked on disk: the same message is the same moment and sender
+                if db.execute("SELECT 1 FROM messages WHERE radio_id=? AND t=? AND direction IS ? AND from_id IS ?" + ("" if locked else " AND text IS ?"),
+                              (m["radio_id"], m.get("t"), m.get("direction"), m.get("from_id")) + (() if locked else (m.get("text"),))).fetchone():
                     continue
                 keys = [k for k in mcols if k in m and isinstance(m[k], (str, int, float, type(None)))]
-                db.execute("INSERT INTO messages (%s) VALUES (%s)" % (",".join(keys), ",".join("?" * len(keys))), [1 if k == "seen" else m[k] for k in keys])
+                db.execute("INSERT INTO messages (%s) VALUES (%s)" % (",".join(keys), ",".join("?" * len(keys))),
+                           [1 if k == "seen" else self.store._sealed(k, m[k]) if k == "text" else m[k] for k in keys])
                 out["messages_added"] += 1
         self.note("info", "merge: %(nodes_added)d nodes added, %(nodes_filled)d filled in, %(messages_added)d messages added" % out, "upkeep")
         return out
@@ -444,7 +453,7 @@ class Upkeep:
     def clear(self, what, radio_id=None):
         tables = CLEARS.get(what)
         if not tables:
-            raise ValueError("Unknown kind of data.")
+            raise ValueError("Unknown data type.")
         n = 0
         with self.store.tx() as db:
             for t in tables:
@@ -465,7 +474,7 @@ class Upkeep:
                 pass
         return {"version": version, "build": build, "api": api, "license": "GPL-3.0-only", "python": platform.python_version(), "system": "%s %s" % (platform.system(), platform.machine()),
                 "uptime_s": int(time.time() - started), "database_step": self.store.version(), "parts": parts,
-                "page_parts": ["Svelte", "MapLibre GL JS", "uPlot", "emoji-picker-element", "mgrs"]}
+                "page_parts": ["Svelte", "MapLibre GL JS", "uPlot", "emoji-picker-element", "mgrs", "jsQR"]}
 
     def snapshot(self, about):
         """What someone helping with a fault needs, and nothing secret: no connection addresses, keys, names of people, messages or positions."""

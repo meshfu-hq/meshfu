@@ -40,6 +40,8 @@ def test_pure_rules():
     assert wanted({"direction": "rx", "channel": 1, "peer": None, "text": "hi"})
     assert not wanted({"direction": "tx", "channel": 1, "peer": None, "text": "hi"})
     assert not wanted({"direction": "rx", "channel": 1, "peer": None, "text": "»MT A: hi"})
+    assert not wanted({"direction": "rx", "channel": 1, "peer": None, "text": "MFT1 I5;Pk3f7ab,Alpha,44.50000,-72.50000;"})     # a plugin's line for another server's plugin
+    assert wanted({"direction": "rx", "channel": 1, "peer": None, "text": "MFT is what we call it"}) and wanted({"direction": "rx", "channel": 1, "peer": None, "text": "MF1 x"})
     assert not wanted({"direction": "rx", "channel": None, "peer": "!a", "text": "hi"})
     assert clip("é" * 10, 9).encode().__len__() <= 9 and clip("abc", 9) == "abc"
     links = {x["kind"]: x["url"] for x in share_links("A long channel name", bytes(range(16)))}
@@ -117,7 +119,8 @@ def test_people_prefs_export_and_hooks(client):
     assert people[0]["nodes"] == [{"radio": rid, "node_id": "!demo0001", "protocol": "demo"}]
     client.patch("/api/people/%d" % people[0]["id"], json={"remove": [{"radio": rid, "node_id": "!demo0001"}], "name": "Alan"}, headers=H)
     assert client.get("/api/people", headers=H).json()[0] | {"created": 0, "id": 0} == {"id": 0, "name": "Alan", "color": None, "notes": None, "created": 0, "nodes": [], "prefer": None,
-                                                                                "phones": [], "emails": [], "calls": [], "lxmf": [], "pending": [], "networks": []}
+                                                                                "phones": [], "emails": [], "calls": [], "lxmf": [], "pending": [], "networks": [],
+                                                                                "gateway": {"sms": False, "email": False, "send": False, "limit": 6}}
     assert client.put("/api/prefs", json={"mine_color": "red"}, headers=H).status_code == 400
     assert client.put("/api/prefs", json={"mine_color": "#112233"}, headers=H).json()["mine_color"] == "#112233"
     assert client.get("/api/prefs", headers=H).json()["rnx_role"] == "admin"                 # remote commands: admins unless lowered
@@ -230,7 +233,12 @@ def test_messages_sent_later_and_repeating(client):
     client.portal.call(lambda: sch.tick(now + 3650 + 4000))          # more than an hour late: dropped, not sent
     assert "dropped" in {r["text"]: r for r in client.get("/api/scheduled", headers=H).json()}["net check-in"]["last_result"]
     assert client.delete("/api/scheduled/%d" % rows["once"]["id"], headers=H).json()[0]["text"] == "net check-in"
+    # a new server has the default quick responses; a saved list replaces them, and an emptied one stays empty
+    first = client.get("/api/macros", headers=H).json()
+    assert 8 <= len(first) <= 12 and "On my way." in first and any("{coords}" in m for m in first)
     assert client.put("/api/macros", json={"macros": ["On my way", " ", "At the hut"]}, headers=H).json() == ["On my way", "At the hut"]
+    assert client.get("/api/macros", headers=H).json() == ["On my way", "At the hut"]
+    assert client.put("/api/macros", json={"macros": []}, headers=H).json() == [] and client.get("/api/macros", headers=H).json() == []
 
 
 def test_waypoints_and_a_drivers_further_abilities(client):
@@ -385,3 +393,126 @@ def test_the_sounds_that_come_with_meshfu(client):
     for n in names:                                         # every file can be chosen on the page, and every choice has a file
         kind, name = n[:-4].split("-", 1)
         assert "'%s'" % name in src
+
+
+def test_a_received_message_carries_its_signal_strength_and_hop_count(client):
+    """A quick response can hold {rssi} and {hops}, filled from the message being answered. Messages carried no signal
+    strength at all, so {rssi} was never filled; it is kept with the packet the message came in and given with the
+    message, in lists and as it arrives. A hop count of 0 (heard directly) is a count, not a missing one."""
+    rid = client.post("/api/radios", json={"protocol": "demo", "conn": "sig1", "options": {"period": 3600}}, headers=H).json()["id"]
+    wait(lambda: next(r for r in client.get("/api/radios", headers=H).json() if r["id"] == rid)["status"]["state"] == "connected")
+    heard = []
+    client.app.state.hub.listeners.append(lambda radio, kind, data: heard.append(data) if kind == "message" and radio == rid else None)
+    client.post("/api/radios/%s/call" % rid, json={"method": "hear", "args": {"text": "signal check", "channel": 0}}, headers=H)
+    m = wait(lambda: next((x for x in client.get("/api/radios/%s/messages?channel=0" % rid, headers=H).json() if x["text"] == "signal check"), None))
+    assert isinstance(m["rssi"], (int, float)) and -130 <= m["rssi"] <= -30 and isinstance(m["hops"], int) and m["hops"] >= 0
+    assert heard and heard[-1]["rssi"] == m["rssi"]                                  # as it arrives, too
+    assert client.app.state.store.message(m["id"])["rssi"] == m["rssi"]
+    sent = client.post("/api/radios/%s/messages" % rid, json={"text": "an answer", "channel": 0}, headers=H).json()
+    assert sent["rssi"] is None                                                       # what was sent from here has none
+
+
+def test_a_position_that_tells_direction_and_speed(client):
+    """Aircraft and ships say which way they are going and how fast (or it is worked out from their last sighting):
+    kept with the node for the map and the node's box, and cleared by a position that no longer tells it."""
+    rid = client.post("/api/radios", json={"protocol": "demo", "conn": "mv1", "options": {"period": 3600}}, headers=H).json()["id"]
+    wait(lambda: next(r for r in client.get("/api/radios", headers=H).json() if r["id"] == rid)["status"]["state"] == "connected")
+    radios = client.app.state.radios
+    node = lambda: next(n for n in client.get("/api/radios/%s/nodes" % rid, headers=H).json() if n["node_id"] == "!demo0001")
+    say = lambda **more: client.portal.call(lambda: radios.record(rid, {"nolog": True, "t": time.time(), "facts": [dict({"fact": "position", "node_id": "!demo0001", "lat": 47.01, "lon": 8.01, "precision": 32}, **more)]}))
+    say()
+    assert (node()["course"], node()["speed"], node()["motion"]) == (None, None, None)          # an ordinary position says nothing of it
+    say(course=245.0, speed=61.7, motion="reported")
+    assert (node()["course"], node()["speed"], node()["motion"]) == (245.0, 61.7, "reported")
+    say(course=10.0, speed=None, motion="worked out")
+    assert (node()["course"], node()["speed"], node()["motion"]) == (10.0, None, "worked out")
+    say()                                                                                         # a position that does not speak of it leaves it
+    assert node()["course"] == 10.0
+    say(course=None, speed=None, motion=None)                                                     # one that says it is not known clears it
+    assert (node()["course"], node()["speed"], node()["motion"]) == (None, None, None)
+    say(course=999, speed=-4)                                                                     # nonsense is not kept
+    assert (node()["course"], node()["speed"]) == (None, None)
+
+
+def test_where_a_craft_comes_from_and_is_going(client):
+    """A ship says its own destination; a flight's route can be looked up from its call sign. Kept with the node as it
+    was told (and no more than the known fields), and cleared when it is no longer known."""
+    import json as J
+    rid = client.post("/api/radios", json={"protocol": "demo", "conn": "vy1", "options": {"period": 3600}}, headers=H).json()["id"]
+    wait(lambda: next(r for r in client.get("/api/radios", headers=H).json() if r["id"] == rid)["status"]["state"] == "connected")
+    radios = client.app.state.radios
+    node = lambda: next(n for n in client.get("/api/radios/%s/nodes" % rid, headers=H).json() if n["node_id"] == "!demo0001")
+    say = lambda v: client.portal.call(lambda: radios.record(rid, {"nolog": True, "t": time.time(), "facts": [{"fact": "node", "node_id": "!demo0001", "voyage": v}]}))
+    assert node()["voyage"] is None
+    say({"from": "EGLL", "from_name": "London Heathrow", "from_place": "London", "from_country": "GB", "from_at": [51.4706, -0.4619],
+         "to": "KJFK", "to_name": "New York JFK", "via": ["BIKF"], "via_names": ["Reykjavik"], "source": "looked up", "junk": "x" * 500})
+    v = J.loads(node()["voyage"])
+    assert v == {"from": "EGLL", "from_name": "London Heathrow", "from_place": "London", "from_country": "GB", "from_at": [51.4706, -0.4619],
+                 "to": "KJFK", "to_name": "New York JFK", "via": ["BIKF"], "via_names": ["Reykjavik"], "source": "looked up"}       # each end's city, country and position kept
+    say({"to": "ROTTERDAM", "eta": "12-24 18:00", "source": "reported"})
+    assert J.loads(node()["voyage"]) == {"to": "ROTTERDAM", "eta": "12-24 18:00", "source": "reported"}
+    client.portal.call(lambda: radios.record(rid, {"nolog": True, "t": time.time(), "facts": [{"fact": "node", "node_id": "!demo0001", "battery": 50}]}))
+    assert J.loads(node()["voyage"])["to"] == "ROTTERDAM"                       # a fact that does not speak of it leaves it
+    say(None)
+    assert node()["voyage"] is None
+
+
+class _SchedRadios:
+    """Stand-in radios for the scheduler: a slow first send, a call sign added to each message, nothing on the air."""
+    def __init__(self, store, on_send=None):
+        import types
+        self.store, self.on_send, self.sent = store, on_send, []
+        self.hub = types.SimpleNamespace(publish=lambda *a: None, listeners=[])
+
+    def proc(self, rid):
+        import types
+        return types.SimpleNamespace(about={"max_text": 20})
+
+    def identify(self, rid, text):
+        return text + " de W1AW"
+
+    async def send_text(self, rid, text, **k):
+        self.sent.append(text)
+        if self.on_send:
+            self.on_send(text)
+
+
+def test_a_scheduled_message_removed_during_a_round_is_not_sent():
+    import asyncio
+    from meshfu.core.store import Store
+    from meshfu.services.scheduler import Scheduler
+    st = Store(":memory:")
+    now = time.time()
+    holder = {}
+    radios = _SchedRadios(st, on_send=lambda text: holder["s"].remove(holder["second"]) if text == "first" else None)
+    s = holder["s"] = Scheduler(st, radios)
+    for text in ("first", "second"):
+        s.add({"radio": "r", "text": text, "at": now + 1}, "ann")
+    holder["second"] = next(r["id"] for r in s.list() if r["text"] == "second")
+    asyncio.run(s.tick(now + 5))
+    assert radios.sent == ["first"]
+
+
+def test_a_scheduled_message_leaves_room_for_the_call_sign_and_enabling_again_goes_on_from_the_next_time():
+    from meshfu.core.store import Store
+    from meshfu.drivers.base import RadioError
+    from meshfu.services.scheduler import Scheduler
+    st = Store(":memory:")
+    s = Scheduler(st, _SchedRadios(st))
+    with pytest.raises(RadioError, match="one packet"):
+        s.add({"radio": "r", "text": "fifteen letters"}, "ann")      # 15 + " de W1AW" is over the radio's 20
+    now = time.time()
+    (row,) = s.add({"radio": "r", "text": "net", "every_s": 900, "at": now + 60}, "ann")
+    s.update(row["id"], {"enabled": False})
+    st._run("UPDATE scheduled SET at=? WHERE id=?", (now - 7200, row["id"]))     # two hours later it is enabled again
+    (row,) = s.update(row["id"], {"enabled": True})
+    assert row["enabled"] == 1 and now < row["at"] <= now + 900
+
+
+def test_text_room_leaves_space_for_the_call_sign():
+    import types
+    from meshfu.core.radios import Radios
+    r = Radios(None, types.SimpleNamespace(get=lambda rid: types.SimpleNamespace(about={"max_text": 200})), types.SimpleNamespace(listeners=[]))
+    assert r.text_room("x") == 200
+    r.identify = lambda rid, text: (text + " de W1AW") if text else "de W1AW"
+    assert r.text_room("x") == 192
