@@ -9,7 +9,7 @@
   import { SORTS, readSort, pluginOrder, nextSort, sortDir } from '../lib/pluginsort'
 
   const admin = $derived(app.me.role === 'admin')
-  let filter = $state(''), show = $state<'all' | 'on' | 'off' | 'official' | 'third'>('all')
+  let filter = $state(''), show = $state<'all' | 'on' | 'off' | 'missing' | 'official' | 'third'>('all')
   // the order (any column, either way) and the view (cards or a list), both kept for next time
   let sort = $state(readSort(localStorage.getItem('meshfu-plugin-sort')))
   let view = $state<'cards' | 'list'>(localStorage.getItem('meshfu-plugin-view') === 'list' ? 'list' : 'cards')
@@ -30,7 +30,7 @@
   <div class="row top">
     <h2 style="margin:0">Plugin manager</h2><span class="grow"></span>
     <input bind:value={filter} placeholder="Search plugins" aria-label="Search plugins" style="max-width:16em" />
-    <select bind:value={show} style="width:auto" aria-label="Show"><option value="all">All</option><option value="on">Enabled</option><option value="off">Disabled</option><option value="official">Official</option><option value="third">Third party</option></select>
+    <select bind:value={show} style="width:auto" aria-label="Show"><option value="all">All</option><option value="on">Enabled</option><option value="off">Disabled</option><option value="missing">Not installed</option><option value="official">Official</option><option value="third">Third party</option></select>
     <label class="small">Sort <select bind:value={sort} style="width:auto">{#each SORTS as [v, label]}<option value={v}>{label}</option>{/each}</select></label>
     <div class="views" role="group" aria-label="View"><button class:on={view === 'cards'} aria-pressed={view === 'cards'} onclick={() => (view = 'cards')} title="Cards">▦ Cards</button><button class:on={view === 'list'} aria-pressed={view === 'list'} onclick={() => (view = 'list')} title="List">☰ List</button></div>
   </div>

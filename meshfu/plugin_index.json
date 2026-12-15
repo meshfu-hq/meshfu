@@ -1,0 +1,1170 @@
+[
+ {
+  "id": "automation",
+  "name": "Automation",
+  "about": "Things MeshFu does by itself: when a message arrives, a node is first heard, enters or leaves an area, runs low, or a reading such as a temperature goes past a value, answer, send, show an alert or notify you outside (e-mail, ntfy, Signal and more through Apprise)",
+  "version": "1.2.1",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "radios:read",
+   "messages:read",
+   "nodes:read"
+  ],
+  "optional": [
+   {
+    "scope": "positions:read@all?precision=exact",
+    "why": "notice nodes entering and leaving your areas"
+   },
+   {
+    "scope": "messages:send?rate=lora:6/h,hf:3/h,ip:60/h,other:10/h",
+    "why": "answer and send, as your rules say"
+   },
+   {
+    "scope": "alerts:raise",
+    "why": "show alerts on the page, as your rules say"
+   },
+   {
+    "scope": "network:connect@any",
+    "why": "send notifications outside (e-mail, ntfy, Signal...)"
+   },
+   {
+    "scope": "location:read",
+    "why": "start a new area at this server's position"
+   },
+   {
+    "scope": "metrics:read",
+    "why": "notice readings (a temperature, a voltage) going past a value"
+   }
+  ],
+  "icon": "🤖",
+  "lite": false
+ },
+ {
+  "id": "board",
+  "name": "Bulletin board",
+  "about": "Notices that stay: named boards of short posts, read and written on the page, and by nodes on the mesh with direct messages (BB LIST, BB READ, BB POST) to a radio you opt in",
+  "version": "1.0.2",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "radios:read"
+  ],
+  "optional": [
+   {
+    "scope": "messages:read",
+    "why": "hear BB commands sent to the radios you opt in"
+   },
+   {
+    "scope": "messages:send?rate=lora:6/h,hf:3/h,ip:60/h,other:10/h",
+    "why": "answer them (at most three messages for one command)"
+   }
+  ],
+  "icon": "📌",
+  "lite": false
+ },
+ {
+  "id": "contours",
+  "name": "Contour lines",
+  "about": "Contour lines from Contournado, sharp at any zoom and laid over any base map, with heights on them in feet or meters. Fetch a dataset for each administrative division you need (a state, a province…); it works offline after that",
+  "version": "1.2.1",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "map:draw",
+   "internet:fetch@github.com,objects.githubusercontent.com,release-assets.githubusercontent.com"
+  ],
+  "optional": [],
+  "icon": "⛰️",
+  "lite": false
+ },
+ {
+  "id": "coverage",
+  "name": "Coverage estimate",
+  "about": "Estimate where each node's signal reaches, from the terrain and the node's hardware, and draw it on the map; plan a radio link between two places. Elevation data is fetched once per area.",
+  "version": "1.1.0",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "radios:read",
+   "nodes:read",
+   "positions:read",
+   "location:read",
+   "map:draw",
+   "internet:fetch@s3.amazonaws.com"
+  ],
+  "optional": [],
+  "icon": "📶",
+  "lite": false
+ },
+ {
+  "id": "feed",
+  "name": "Data feed",
+  "about": "Hands what MeshFu hears to other tools: MQTT for Node-RED, Home Assistant and Grafana, and readings to Harbor Scale",
+  "version": "1.0.0",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "radios:read"
+  ],
+  "optional": [
+   {
+    "scope": "messages:read",
+    "why": "publish messages to your MQTT broker"
+   },
+   {
+    "scope": "nodes:read",
+    "why": "publish node updates and name the nodes in Harbor Scale"
+   },
+   {
+    "scope": "packets:read",
+    "why": "publish every packet, if you choose that"
+   },
+   {
+    "scope": "positions:read@all?precision=exact",
+    "why": "include positions in the node updates it publishes (left out without this)"
+   },
+   {
+    "scope": "metrics:read",
+    "why": "push readings (battery, temperature) to Harbor Scale"
+   },
+   {
+    "scope": "messages:send?rate=lora:6/h,hf:3/h,ip:60/h,other:10/h",
+    "why": "let tools send messages through MeshFu, if you choose that"
+   },
+   {
+    "scope": "network:connect@local",
+    "why": "reach an MQTT broker on this machine or your network"
+   },
+   {
+    "scope": "network:connect@any",
+    "why": "reach an MQTT broker on the internet"
+   },
+   {
+    "scope": "internet:fetch@harborscale.com,telemetryharbor.com",
+    "why": "push readings to Harbor Scale"
+   }
+  ],
+  "icon": "📤",
+  "lite": false
+ },
+ {
+  "id": "games",
+  "name": "Games",
+  "about": "Tic-tac-toe, checkers and chess with people on the mesh, played by direct messages (tic-tac-toe also with the Mesh-Tac-Toe app)",
+  "version": "1.0.1",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "radios:read",
+   "nodes:read",
+   "messages:read",
+   "messages:send?rate=lora:30/h,ip:240/h"
+  ],
+  "optional": [],
+  "icon": "♟️",
+  "lite": false
+ },
+ {
+  "id": "handhelds",
+  "name": "Handheld radios",
+  "about": "Channel lists for analog handhelds, edited the way CHIRP edits them, and written into radios over their programming cable through CHIRP",
+  "version": "1.0.2",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [],
+  "optional": [
+   {
+    "scope": "devices:serial",
+    "why": "read and write radios over their programming cable"
+   },
+   {
+    "scope": "internet:fetch@github.com,objects.githubusercontent.com,release-assets.githubusercontent.com",
+    "why": "update CHIRP's radio drivers from the MeshFu project's tested releases"
+   }
+  ],
+  "icon": "📻",
+  "lite": false
+ },
+ {
+  "id": "household",
+  "name": "Household",
+  "about": "A family plan (who lives there, where to meet, whom to call, what each person takes), printed as a page and wallet cards; our street, where neighbors share what they can offer and what they might need; weekend groups for a trip or an event; and cards that set up a phone or a radio with one scan",
+  "version": "1.0.0",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "map:draw"
+  ],
+  "optional": [
+   {
+    "scope": "radios:read",
+    "why": "list this server's Meshtastic and MeshCore radios, to set one up for a household or a group"
+   },
+   {
+    "scope": "radios:control",
+    "why": "write a household's or a group's channel into a free slot of a radio on this server, and take a group's off when it ends (needs radios:read as well, to list the radios)"
+   }
+  ],
+  "icon": "🏠",
+  "lite": false
+ },
+ {
+  "id": "irc",
+  "name": "Chat apps (IRC)",
+  "about": "Use the mesh from Pidgin, HexChat or any chat app that speaks IRC: every channel is a room, nodes are nicknames, direct messages are private messages. People sign in with their MeshFu name and password",
+  "version": "1.0.0",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "radios:read",
+   "messages:read",
+   "nodes:read",
+   "network:listen",
+   "signin:check"
+  ],
+  "optional": [
+   {
+    "scope": "messages:send?rate=lora:6/h,hf:3/h,ip:60/h,other:10/h&per=account",
+    "why": "let people send what they type (viewers never can)"
+   }
+  ],
+  "icon": "💬",
+  "lite": false
+ },
+ {
+  "id": "mapfiles",
+  "name": "Map files",
+  "about": "Reads GeoTIFF images, GeoPackages, shapefiles and other map files as map layers (uses GDAL)",
+  "version": "1.0.0",
+  "kind": [
+   "server"
+  ],
+  "requires": [
+   "files:read@layers"
+  ],
+  "optional": [],
+  "icon": "🗂️",
+  "lite": false
+ },
+ {
+  "id": "nearby",
+  "name": "Nearby",
+  "about": "Nodes near this server, with distance and bearing",
+  "version": "1.0.1",
+  "kind": [
+   "frame"
+  ],
+  "requires": [
+   "nodes:read",
+   "positions:read",
+   "location:read"
+  ],
+  "optional": [],
+  "icon": "📍",
+  "lite": false
+ },
+ {
+  "id": "plan",
+  "name": "Plan and print",
+  "about": "Plan routes, print routes and maps, and share routes and offline map exports with users and TAK devices",
+  "version": "1.3.2",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "maps:use",
+   "radios:read"
+  ],
+  "optional": [
+   {
+    "scope": "location:read",
+    "why": "start the planner and new maps at this server's position"
+   },
+   {
+    "scope": "places:read",
+    "why": "search for places by name"
+   },
+   {
+    "scope": "network:connect@local",
+    "why": "reach the route engine and the map print worker on this machine or your network"
+   },
+   {
+    "scope": "radios:control",
+    "why": "send a route's stops to radios as waypoints"
+   },
+   {
+    "scope": "devices:print",
+    "why": "print maps on this machine's printers"
+   },
+   {
+    "scope": "internet:fetch@github.com,objects.githubusercontent.com,release-assets.githubusercontent.com,brouter.de",
+    "why": "fetch the route planner with one press: BRouter-Web, the BRouter engine and a Java runtime from their GitHub releases, and routing data from brouter.de"
+   },
+   {
+    "scope": "map:draw",
+    "why": "show saved routes on the main map"
+   }
+  ],
+  "icon": "🧭",
+  "lite": false
+ },
+ {
+  "id": "public",
+  "name": "Public page",
+  "about": "A read-only page for people without an account: chosen nodes, places rounded as you choose, chosen bulletin boards, behind a long random link you can renew",
+  "version": "1.0.0",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "radios:read",
+   "web:public"
+  ],
+  "optional": [
+   {
+    "scope": "nodes:read",
+    "why": "list the nodes you choose to show"
+   },
+   {
+    "scope": "positions:read@all?precision=exact",
+    "why": "place them on the map, rounded as you choose on the page"
+   },
+   {
+    "scope": "maps:use",
+    "why": "show this server's map behind them"
+   }
+  ],
+  "icon": "🌐",
+  "lite": false
+ },
+ {
+  "id": "radar",
+  "name": "Radar",
+  "about": "Nodes near this server on a radar-style display, north up",
+  "version": "1.0.0",
+  "kind": [
+   "frame"
+  ],
+  "requires": [
+   "nodes:read",
+   "positions:read",
+   "location:read"
+  ],
+  "optional": [],
+  "icon": "🎯",
+  "lite": false
+ },
+ {
+  "id": "radio-analog",
+  "name": "Analog radio",
+  "about": "An analog radio on the server's sound card, keyed by a radio interface: it speaks text messages and carries voice in voice bridges, under your license",
+  "version": "1.0.0",
+  "kind": [
+   "driver"
+  ],
+  "requires": [],
+  "optional": [],
+  "icon": "📻",
+  "lite": false
+ },
+ {
+  "id": "radio-aprs",
+  "name": "APRS",
+  "about": "APRS through APRS-IS, or a KISS modem on the network such as Dire Wolf",
+  "version": "1.0.0",
+  "kind": [
+   "driver"
+  ],
+  "requires": [],
+  "optional": [],
+  "icon": "📍",
+  "lite": false
+ },
+ {
+  "id": "radio-email",
+  "name": "Email",
+  "about": "Email through an ordinary mailbox, as a radio: each address a conversation, replies read back from the mailbox. Email leaves the mesh and is not end-to-end encrypted",
+  "version": "1.0.0",
+  "kind": [
+   "driver"
+  ],
+  "requires": [],
+  "optional": [],
+  "icon": "✉️",
+  "lite": false
+ },
+ {
+  "id": "radio-iridium",
+  "name": "Iridium",
+  "about": "Iridium short burst data through a satellite modem. Carrier data rates apply",
+  "version": "1.0.0",
+  "kind": [
+   "driver"
+  ],
+  "requires": [],
+  "optional": [],
+  "icon": "🛰",
+  "lite": false
+ },
+ {
+  "id": "radio-lora-sdr",
+  "name": "LoRa by SDR",
+  "about": "Receive Meshtastic LoRa traffic with a software-defined radio (receive only)",
+  "version": "1.0.0",
+  "kind": [
+   "driver"
+  ],
+  "requires": [],
+  "optional": [],
+  "icon": "📻",
+  "lite": false
+ },
+ {
+  "id": "radio-meshcom",
+  "name": "MeshCom",
+  "about": "MeshCom nodes (receive and send through their UDP interface)",
+  "version": "1.0.0",
+  "kind": [
+   "driver"
+  ],
+  "requires": [],
+  "optional": [],
+  "icon": "📶",
+  "lite": false
+ },
+ {
+  "id": "radio-meshcore",
+  "name": "MeshCore radios",
+  "about": "MeshCore companion radios over USB, the network or Bluetooth",
+  "version": "1.0.4",
+  "kind": [
+   "driver"
+  ],
+  "requires": [],
+  "optional": [],
+  "icon": "🛰️",
+  "lite": true
+ },
+ {
+  "id": "radio-meshtastic",
+  "name": "Meshtastic radios",
+  "about": "Meshtastic radios over USB, the network or Bluetooth, with push-to-talk voice that stock Meshtastic's Audio module hears",
+  "version": "1.1.6",
+  "kind": [
+   "driver"
+  ],
+  "requires": [],
+  "optional": [],
+  "icon": "📡",
+  "lite": true
+ },
+ {
+  "id": "radio-meshtastic-mqtt",
+  "name": "Meshtastic over MQTT",
+  "about": "Meshtastic channels through an MQTT broker, with no radio",
+  "version": "1.0.0",
+  "kind": [
+   "driver"
+  ],
+  "requires": [],
+  "optional": [],
+  "icon": "☁️",
+  "lite": false
+ },
+ {
+  "id": "radio-reticulum",
+  "name": "Reticulum radios",
+  "about": "Reticulum over LoRa, the local network and the internet, through MeshFu Loom",
+  "version": "1.1.0",
+  "kind": [
+   "driver"
+  ],
+  "requires": [],
+  "optional": [],
+  "icon": "🕸️",
+  "lite": false
+ },
+ {
+  "id": "radio-same",
+  "name": "Weather radio alerts",
+  "about": "The alert codes (SAME) NOAA Weather Radio and Weatheradio Canada broadcast, decoded by multimon-ng from an SDR receiver and raised as MeshFu alerts",
+  "version": "1.0.0",
+  "kind": [
+   "driver"
+  ],
+  "requires": [],
+  "optional": [],
+  "icon": "📢",
+  "lite": false
+ },
+ {
+  "id": "radio-sensors",
+  "name": "Wireless sensors",
+  "about": "Weather stations, thermometers, rain gauges and other wireless sensors, received with an SDR receiver through rtl_433, in Telemetry",
+  "version": "1.0.0",
+  "kind": [
+   "driver"
+  ],
+  "requires": [],
+  "optional": [],
+  "icon": "🌡️",
+  "lite": false
+ },
+ {
+  "id": "radio-sms",
+  "name": "SMS",
+  "about": "Text messages through a cellular modem on this server. Carrier texting and data rates apply",
+  "version": "1.0.0",
+  "kind": [
+   "driver"
+  ],
+  "requires": [],
+  "optional": [],
+  "icon": "💬",
+  "lite": false
+ },
+ {
+  "id": "radio-traffic",
+  "name": "Aircraft and ships",
+  "about": "Aircraft (ADS-B) and ships (AIS) from decoders on the network, or from free online services (adsb.lol, adsb.fi, Open Waters)",
+  "version": "1.1.1",
+  "kind": [
+   "driver"
+  ],
+  "requires": [],
+  "optional": [],
+  "icon": "✈️",
+  "lite": false
+ },
+ {
+  "id": "resources",
+  "name": "Resources",
+  "about": "What MeshFu costs this machine: processor and memory of the server, of each radio, and of the TAK, voice and video servers it manages",
+  "version": "1.0.1",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "stats:read"
+  ],
+  "optional": [],
+  "icon": "📊",
+  "lite": false
+ },
+ {
+  "id": "safety",
+  "name": "Safety",
+  "about": "People looking after each other: I'm OK, need help or pick me up with one press, check-ins with a trip plan, an \"Are you OK?\" sweep, a duress code, net control, geofences, low battery warnings, monthly practice, and cabin and vehicle watch. Everything goes over the mesh to the people you choose",
+  "version": "1.0.1",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "radios:read",
+   "nodes:read",
+   "messages:read",
+   "contacts:read"
+  ],
+  "optional": [
+   {
+    "scope": "messages:send?rate=lora:60/h,hf:6/h,ip:240/h,other:60/h",
+    "why": "tell the people you choose, ask \"Are you OK?\" and answer"
+   },
+   {
+    "scope": "positions:read@all?precision=exact",
+    "why": "say where someone was last heard, and notice geofences"
+   }
+  ],
+  "icon": "🛟",
+  "lite": false
+ },
+ {
+  "id": "signal-log",
+  "name": "Signal log",
+  "about": "Signal quality for each node: the latest packets with their signal readings, and a summary by node",
+  "version": "1.0.1",
+  "kind": [
+   "frame"
+  ],
+  "requires": [
+   "nodes:read",
+   "packets:read"
+  ],
+  "optional": [],
+  "icon": "📶",
+  "lite": false
+ },
+ {
+  "id": "stress",
+  "name": "Network stress test",
+  "about": "How stable a private network is: route requests or test messages to chosen nodes, round after round, with how many answered and how fast",
+  "version": "1.0.1",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "radios:read",
+   "radios:control",
+   "nodes:read",
+   "messages:read",
+   "messages:send?rate=lora:240/h,ip:1200/h"
+  ],
+  "optional": [],
+  "icon": "📈",
+  "lite": false
+ },
+ {
+  "id": "structures",
+  "name": "Places",
+  "about": "Police, fire, hospitals, clinics, pharmacies, shelters, schools, groceries, fuel, drinking water and more on the map, with phone numbers where a source has them, and a list of emergency numbers near you. Also defibrillators, fire hydrants, EV charging, libraries and community places, named summits, passes, falls and springs, dams colored by hazard potential, power plants, and stream gauges with their latest readings when online. Shelter locations from FEMA (unknown status, may not be open), and public lands from PAD-US colored by public access. From place files for each administrative division (OpenStreetMap, HRSA, NCES schools, GNIS names, NREL fuel stations, IMLS libraries, FEMA shelter locations, the National Inventory of Dams, EIA power plants, Statistics Canada, and Overture's places if you choose), the USGS National Structures Dataset, and your own lists, including the CMS hospital file. The same place from several sources is shown once. Works offline once fetched",
+  "version": "1.4.0",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "map:draw",
+   "internet:fetch@tnmaccess.nationalmap.gov,prd-tnm.s3.amazonaws.com"
+  ],
+  "optional": [
+   {
+    "scope": "location:read",
+    "why": "list the emergency numbers near this server's own position"
+   },
+   {
+    "scope": "places:read",
+    "why": "find a municipality to list the numbers near, and put a list's rows without a position at their municipality"
+   },
+   {
+    "scope": "internet:fetch@github.com,objects.githubusercontent.com,release-assets.githubusercontent.com",
+    "why": "fetch the MeshFu project's place files, from this page"
+   },
+   {
+    "scope": "internet:fetch@api.waterdata.usgs.gov,api.water.noaa.gov,api.weather.gc.ca",
+    "why": "show stream gauges' latest water level, flow and flood stage (USGS, NOAA, Water Survey of Canada), only for gauges on the map and never while MeshFu is dark"
+   },
+   {
+    "scope": "internet:fetch@gis.fema.gov",
+    "why": "get the latest list of shelter locations from FEMA when an administrator presses the button (where shelters can be, never whether one is open)"
+   }
+  ],
+  "icon": "📍",
+  "lite": false
+ },
+ {
+  "id": "tak-casualty",
+  "name": "Casualty and ICS to TAK",
+  "about": "Keeps the casualty reports that TAK devices send, shows the patients of Teams and incidents on the TAK devices' maps, and shares ICS forms with them as files",
+  "version": "1.0.0",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "tak:read",
+   "tak:write"
+  ],
+  "optional": [
+   {
+    "scope": "patients:read",
+    "why": "read the patients and the incident forms Teams keeps, to show patients on the TAK maps and share forms (without this, only the plugin's own list is used)"
+   },
+   {
+    "scope": "patients:write",
+    "why": "add a patient to Teams' list for each casualty a TAK report counts (nothing already on the list is changed)"
+   },
+   {
+    "scope": "places:read",
+    "why": "name the place of a casualty report in the list, from this server's own place names (without this, only its coordinates are shown)"
+   }
+  ],
+  "icon": "🚑",
+  "bundle": "tak",
+  "lite": false
+ },
+ {
+  "id": "tak-contacts",
+  "name": "Contacts beyond the mesh",
+  "about": "Puts people who are not on TAK into the TAK apps' contact lists: a mesh node, a phone reached by SMS, an email address. A TAK user writes to one like to any other contact, and the answer comes back into that chat",
+  "version": "1.0.0",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "radios:read",
+   "tak:read",
+   "tak:write"
+  ],
+  "optional": [
+   {
+    "scope": "messages:send?rate=lora:60/h,hf:12/h,ip:120/h,other:60/h",
+    "why": "send what TAK users write to the contacts"
+   },
+   {
+    "scope": "messages:read",
+    "why": "pass the contacts' answers back to TAK users"
+   },
+   {
+    "scope": "nodes:read",
+    "why": "list who was heard on each radio when you add a contact"
+   },
+   {
+    "scope": "positions:read@all?precision=exact",
+    "why": "show mesh node contacts at their position on TAK maps"
+   }
+  ],
+  "icon": "📇",
+  "bundle": "tak",
+  "lite": false
+ },
+ {
+  "id": "tak-coverage",
+  "name": "Coverage to TAK",
+  "about": "Puts the Coverage estimate plugin's pictures of where the mesh should be heard on the maps of the TAK devices connected to this server: an overlay file with areas by signal level and a legend, and as an option each chosen node's outline",
+  "version": "1.0.0",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "tak:write",
+   "nodes:read"
+  ],
+  "optional": [
+   {
+    "scope": "positions:read@all?precision=exact",
+    "why": "make overlays and outlines: a coverage picture shows where its nodes stand, so nothing is made from one unless this plugin may read the exact position of every node in it (without this, nothing can be shared)"
+   }
+  ],
+  "icon": "🗺️",
+  "bundle": "tak",
+  "lite": false
+ },
+ {
+  "id": "tak-drones",
+  "name": "Drones",
+  "about": "Shows drones heard nearby by their Remote ID, and your own vehicle from its MAVLink telemetry, on the maps of the TAK devices connected to this server. One named pilot can send a few commands to that vehicle; control works only over the vehicle's own direct link, never over a mesh radio. Written without access to a vehicle",
+  "version": "1.0.0",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "tak:write"
+  ],
+  "optional": [
+   {
+    "scope": "network:connect@local",
+    "why": "connect to your vehicle's telemetry at the one address you enter (this machine or your local network only)"
+   },
+   {
+    "scope": "web:public",
+    "why": "let a Remote ID receiver, which is not signed in, post what it hears, with the key you make on the page"
+   },
+   {
+    "scope": "alerts:raise@drone",
+    "why": "raise an urgent alert, with the last known position, when the link to the vehicle is lost (it goes to every notification set for alerts)"
+   }
+  ],
+  "icon": "🚁",
+  "bundle": "tak",
+  "lite": false
+ },
+ {
+  "id": "tak-hazards",
+  "name": "Hazards to TAK",
+  "about": "Shows current hazards around this server on the maps of the TAK devices connected to it: weather warnings, earthquakes, wildfire outlines and river gauges from public United States sources, and the weather radio alerts MeshFu decodes. Each source is enabled separately and starts disabled",
+  "version": "1.0.0",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "tak:write"
+  ],
+  "optional": [
+   {
+    "scope": "location:read",
+    "why": "measure the distance limit from this server's position, and put weather radio alerts there (without it, enter a rectangle)"
+   },
+   {
+    "scope": "internet:fetch@api.weather.gov",
+    "why": "fetch weather warnings from the US National Weather Service"
+   },
+   {
+    "scope": "internet:fetch@earthquake.usgs.gov",
+    "why": "fetch the earthquake list from the US Geological Survey"
+   },
+   {
+    "scope": "internet:fetch@services3.arcgis.com",
+    "why": "fetch wildfire outlines from the National Interagency Fire Center's public map service"
+   },
+   {
+    "scope": "internet:fetch@api.waterdata.usgs.gov",
+    "why": "fetch river gauges' latest stage and flow from the US Geological Survey"
+   },
+   {
+    "scope": "alerts:read",
+    "why": "show the weather radio alerts MeshFu decodes (this plugin raises no alert itself)"
+   }
+  ],
+  "icon": "⚠️",
+  "bundle": "tak",
+  "lite": false
+ },
+ {
+  "id": "tak-mesh",
+  "name": "TAK over the mesh",
+  "about": "Shares the positions and chat of the TAK devices connected here with another MeshFu server, and shows that server's devices here, as short text messages on one private mesh channel. The other server needs this plugin and the same channel. It can use Meshtastic's own TAK packets instead, to reach ATAK phones that have their own Meshtastic radio.",
+  "version": "1.0.0",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "radios:read",
+   "tak:read",
+   "tak:write"
+  ],
+  "optional": [
+   {
+    "scope": "messages:read",
+    "why": "show the other server's TAK devices and their chat here, from its messages on the link's channel"
+   },
+   {
+    "scope": "messages:send?rate=lora:60/h,hf:12/h,ip:240/h,other:60/h",
+    "why": "carry the positions and chat of your TAK devices on the link's private channel, when you enable that"
+   },
+   {
+    "scope": "packets:read",
+    "why": "show ATAK phones that have their own Meshtastic radio, and their chat, here"
+   },
+   {
+    "scope": "positions:read@all?precision=exact",
+    "why": "place ATAK phones that have their own Meshtastic radio where their TAK packets say they are (without this, they are not shown)"
+   },
+   {
+    "scope": "radios:control",
+    "why": "send TAK packets through a Meshtastic radio"
+   }
+  ],
+  "icon": "🔗",
+  "bundle": "tak",
+  "lite": false
+ },
+ {
+  "id": "tak-replay",
+  "name": "TAK record and replay",
+  "about": "Keeps a record of what the TAK devices connected to this server report, for a set time: replay it on the map and download it as GPX or KML",
+  "version": "1.0.0",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "tak:read"
+  ],
+  "optional": [
+   {
+    "scope": "map:draw",
+    "why": "show the replay on the map"
+   }
+  ],
+  "icon": "⏪",
+  "bundle": "tak",
+  "lite": false
+ },
+ {
+  "id": "tak-sensors",
+  "name": "Sensors to TAK",
+  "about": "Shows the readings MeshFu collects (battery, temperature, humidity and more, from mesh nodes and wireless sensors) as sensor markers on the maps of the TAK devices connected to this server",
+  "version": "1.0.0",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "metrics:read",
+   "nodes:read",
+   "tak:write"
+  ],
+  "optional": [
+   {
+    "scope": "positions:read@all?precision=exact",
+    "why": "place each sensor's marker at its node's reported position (without this, only sensors you place by hand are shown)"
+   },
+   {
+    "scope": "radios:read",
+    "why": "name the radios in the settings, the list and the markers (without this, their IDs are used)"
+   }
+  ],
+  "icon": "📟",
+  "bundle": "tak",
+  "lite": false
+ },
+ {
+  "id": "tak-terrain",
+  "name": "Elevation and maps for TAK",
+  "about": "Makes elevation files (DTED) for an area from public elevation data, and shares them, map sources and offline map files with the TAK devices connected to this server",
+  "version": "1.0.0",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "tak:write"
+  ],
+  "optional": [
+   {
+    "scope": "internet:fetch@s3.amazonaws.com",
+    "why": "fetch the elevation of a job's area from the public Terrain Tiles set, once an administrator has enabled that source (without this, elevation files are added by hand)"
+   },
+   {
+    "scope": "maps:use",
+    "why": "list this server's map layers, to show which of them a TAK app could use"
+   },
+   {
+    "scope": "files:read@layers",
+    "why": "read the map files of this server's map layers, to share one with the TAK devices"
+   }
+  ],
+  "icon": "🏔️",
+  "bundle": "tak",
+  "lite": false
+ },
+ {
+  "id": "tak-tracks",
+  "name": "Tracks to TAK",
+  "about": "Shows the aircraft, ships, APRS stations and satellite trackers MeshFu knows about as moving markers on the maps of the TAK devices connected to this server",
+  "version": "1.0.0",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "tak:write",
+   "radios:read"
+  ],
+  "optional": [
+   {
+    "scope": "nodes:read",
+    "why": "read the aircraft, ships and APRS stations MeshFu has heard"
+   },
+   {
+    "scope": "positions:read@all?precision=exact",
+    "why": "put each track where it is on the TAK devices' maps"
+   },
+   {
+    "scope": "location:read",
+    "why": "apply the distance limit and keep the nearest tracks"
+   },
+   {
+    "scope": "internet:fetch",
+    "why": "fetch the tracker feeds an administrator adds by address, over https only and never from this machine or a private network"
+   }
+  ],
+  "icon": "🛩️",
+  "bundle": "tak",
+  "lite": false
+ },
+ {
+  "id": "teams",
+  "name": "Teams and incidents",
+  "about": "A status board for people, vehicles and teams; the ICS-205 radio plan, ICS-213 messages and ICS-214 activity log of an incident, sent over the mesh and printed; and START triage tags",
+  "version": "1.0.0",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "radios:read",
+   "nodes:read",
+   "map:draw"
+  ],
+  "optional": [
+   {
+    "scope": "positions:read",
+    "why": "show where each member of the board is, from the node that is theirs"
+   },
+   {
+    "scope": "messages:read",
+    "why": "read status, check-ins, ICS-213 messages and triage tags sent over the mesh, on the radios and channels you choose"
+   },
+   {
+    "scope": "messages:send?rate=lora:20/h,hf:6/h,ip:120/h,other:20/h",
+    "why": "send ICS-213 messages and triage tags, and answer status messages"
+   },
+   {
+    "scope": "contacts:read",
+    "why": "link members of the board to your contacts and their nodes"
+   },
+   {
+    "scope": "incidents:read",
+    "why": "start from an emergency report, and log the reports heard during an incident"
+   }
+  ],
+  "icon": "🦺",
+  "lite": false
+ },
+ {
+  "id": "telemetry",
+  "name": "Telemetry",
+  "about": "What nodes report about themselves (battery, temperature and more), across the fleet and over time, and a forecast of solar nodes' batteries tonight",
+  "version": "1.1.1",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "radios:read",
+   "nodes:read",
+   "metrics:read"
+  ],
+  "optional": [
+   {
+    "scope": "positions:read@all?precision=10km",
+    "why": "the power forecast: rough node positions, for the times of sunrise and sunset there"
+   },
+   {
+    "scope": "location:read",
+    "why": "the power forecast: the home base's position, for nodes with no position"
+   }
+  ],
+  "icon": "📈",
+  "lite": false
+ },
+ {
+  "id": "timer",
+  "name": "Stopwatch and timer",
+  "about": "A stopwatch with laps and a countdown timer with an alarm sound",
+  "version": "1.0.1",
+  "kind": [
+   "frame"
+  ],
+  "requires": [],
+  "optional": [],
+  "icon": "⏱️",
+  "lite": false
+ },
+ {
+  "id": "towns",
+  "name": "Municipalities",
+  "about": "The municipality locator: municipalities near this server with distance and bearing, and search by name",
+  "version": "1.0.2",
+  "kind": [
+   "frame"
+  ],
+  "requires": [
+   "places:read",
+   "location:read"
+  ],
+  "optional": [],
+  "icon": "🏘️",
+  "lite": false
+ },
+ {
+  "id": "translate",
+  "name": "Translation",
+  "about": "Detect the language of chat messages and translate them into your language, on this server with no internet. You can also translate what you write before sending",
+  "version": "1.1.1",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "messages:read"
+  ],
+  "optional": [
+   {
+    "scope": "internet:fetch@raw.githubusercontent.com,argos-net.com",
+    "why": "fetch language models from the Argos Translate project, from this page"
+   }
+  ],
+  "icon": "🌐",
+  "lite": false
+ },
+ {
+  "id": "trip",
+  "name": "Trip",
+  "about": "Trip odometer for this server: distance, time and speed since you pressed Start",
+  "version": "1.0.0",
+  "kind": [
+   "frame"
+  ],
+  "requires": [
+   "location:read"
+  ],
+  "optional": [],
+  "icon": "🛣️",
+  "lite": false
+ },
+ {
+  "id": "wardrive",
+  "name": "Wardrive",
+  "about": "Map where the mesh reaches: while a session runs, every packet heard is logged with this server's position and how well it was heard. Receiving only",
+  "version": "1.0.1",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "packets:read",
+   "location:read",
+   "map:draw"
+  ],
+  "optional": [],
+  "icon": "🚗",
+  "lite": false
+ },
+ {
+  "id": "weather",
+  "name": "Weather",
+  "about": "Rain radar, precipitation, temperature, clouds, fronts, wildfires and wind on the map; weather maps an administrator adds, with a loop of the past hours; the forecast anywhere you point; the warnings in force. Fetched from public services through this server",
+  "version": "1.2.0",
+  "kind": [
+   "server",
+   "page"
+  ],
+  "requires": [
+   "map:draw",
+   "internet:fetch@mesonet.agron.iastate.edu,api.rainviewer.com,tilecache.rainviewer.com,api.open-meteo.com,api.weather.gov,services3.arcgis.com,mapservices.weather.noaa.gov,nowcoast.noaa.gov"
+  ],
+  "optional": [
+   {
+    "scope": "internet:fetch@geo.weather.gc.ca,tile.openweathermap.org",
+    "why": "the ready-made weather maps from Environment Canada and OpenWeatherMap"
+   },
+   {
+    "scope": "internet:fetch",
+    "why": "the weather maps an administrator adds from other addresses"
+   }
+  ],
+  "icon": "🌦️",
+  "lite": false
+ }
+]

@@ -29,7 +29,8 @@ services:
       # - "c 216:* rmw"                 # Bluetooth serial ports (rfcomm)
     network_mode: host                  # radios on the network, UDP feeds and Reticulum work as they do without a container
     environment:
-      MESHFU_PORT: "8200"
+      MESHFU_PORT: "8200"                # the page: https://<this computer>:8200
+      # MESHFU_PORT_SECOND: "8201"       # used when another program holds MESHFU_PORT ("0": none)
       MESHFU_TLS: "self"                # https with a certificate MeshFu makes for itself; remove for plain http behind a proxy
       # MESHFU_TLS_NAMES: "meshfu.example.org,192.168.1.20"
       # MESHFU_TILES: "http://127.0.0.1:8080/styles/osm-bright/{z}/{x}/{y}.png"

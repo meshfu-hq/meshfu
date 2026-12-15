@@ -6,7 +6,7 @@ tokens, roles, live events, examples) is in [API.md](API.md).
 **Role** is the least an account needs: `viewer` < `operator` < `admin`; `simple`: only accounts of the simple view's
 and the kids' screen's levels (adult, kid); `none` means no sign-in. **Plugin**: the route answers 404 while that
 plugin is disabled. A description in italics is the handler's name: that route
-has no written description yet. 457 routes.
+has no written description yet. 462 routes.
 
 ## accounts
 
@@ -462,6 +462,7 @@ has no written description yet. 457 routes.
 |---|---|---|---|---|
 | GET | `/api/plugins` | viewer |  | What the page's left bar and Plugin manager list: the built-in features and the plugins that have a screen. Everyone gets those that are enabled; an administrator gets every one. |
 | GET | `/api/plugins/v2` | viewer |  | The plugins on this server: everyone gets those enabled; an administrator gets every one, with what each was granted, its countdown if superseded, why one cannot run here, and any single-file (interface version 1) plugins still in the data folder (old_files). |
+| GET | `/api/plugins/v2-available` | admin |  | The official plugins that can be fetched and are not here: from this machine's plugin store or the project's release for this version (a Lite install gets the rest this way). {dark, reached, plugins: [{id, name, about, version, bytes, kind, requires, optional: [{scope, why}], source: "here"\|"project"}]}. |
 | GET | `/api/plugins/v2-components` | admin |  | Parts that plugins need but MeshFu may not ship, with their license, site, version and whether they are here. |
 | POST | `/api/plugins/v2-components/{pid}/{cid}/file` | admin |  | Install a part from a file fetched elsewhere: {"data": base64, "accept_license": true}; it must be the version the plugin names. |
 | POST | `/api/plugins/v2-components/{pid}/{cid}/get` | admin |  | Fetch a part from its own project and install it: {"accept_license": true} (its license was shown). |
@@ -569,6 +570,15 @@ has no written description yet. 457 routes.
 | GET | `/api/radios/{radio_id}/voicemail/{mid}` | operator |  | A voicemail message's sound (WAV), from the Reticulum radio's Voice plugin. |
 | POST | `/api/radios/{radio_id}/waypoints` | operator |  | Send a waypoint to the mesh. |
 | DELETE | `/api/radios/{radio_id}/waypoints/{wp_id}` | operator |  | Delete a waypoint on the mesh (?channel= where it was sent). |
+
+## regions
+
+| Method | Path | Role | Plugin | What it does |
+|---|---|---|---|---|
+| GET | `/api/regions` | viewer |  | The regions downloaded (name, bounds, detail, build, size, their styles) and the download under way. |
+| POST | `/api/regions` | admin |  | Download an area's base map: {name, bounds, maxzoom, label}; progress in GET /api/regions. |
+| POST | `/api/regions/plan` | admin |  | How large an area would be: {bounds: [w, s, e, n], maxzoom} -> {build, tiles, bytes}. Reads only the planet's directories. |
+| DELETE | `/api/regions/{rid}` | admin |  | Remove a region: its map file and its light and dark styles. |
 
 ## scheduled
 

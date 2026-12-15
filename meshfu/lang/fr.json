@@ -11993,5 +11993,21 @@
  "{n} of {all}": "{n} sur {all}",
  "Contour lines in the night look": "Courbes de niveau dans l'aspect de nuit",
  "Contour lines in the day look": "Courbes de niveau dans l'aspect de jour",
- "Calculated contour colors": "Couleurs des courbes calculées"
+ "Calculated contour colors": "Couleurs des courbes calculées",
+ "Download a region": "Télécharger une région",
+ "The last download failed": "Le dernier téléchargement a échoué",
+ "The area the map shows": "La zone affichée par la carte",
+ "A state or a town": "Un État ou une ville",
+ "State…": "État…",
+ "States and towns come from the place names on this server (Settings, Place names).": "Les États et les villes viennent des noms de lieux de ce serveur (Réglages, Noms de lieux).",
+ "The area the main map shows now.": "La zone que la carte principale affiche maintenant.",
+ "Towns and main roads": "Villes et routes principales",
+ "All roads": "Toutes les routes",
+ "Streets and paths (recommended)": "Rues et chemins (recommandé)",
+ "Full detail: every building and path": "Tout le détail : chaque bâtiment et chemin",
+ "Check the size": "Vérifier la taille",
+ "tiles": "tuiles",
+ "map data of": "données de carte du",
+ "Remove the region \"{name}\" and its light and dark base maps?": "Retirer la région « {name} » et ses fonds de carte clair et sombre ?",
+ "Choose a region's light or dark base map under Base maps, or for day and night in the map's Layers panel.": "Choisissez le fond de carte clair ou sombre d'une région dans Fonds de carte, ou pour le jour et la nuit dans le panneau Couches de la carte."
 }

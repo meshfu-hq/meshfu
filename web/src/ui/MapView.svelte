@@ -1615,6 +1615,8 @@
   .dotbtn { width: 1.3em; height: 1.3em; border-radius: 50%; padding: 0; border: 2px solid #fff; box-shadow: 0 0 0 1px var(--line); }
   .mapbox { flex: 1; min-width: 0; position: relative; display: flex; }
   .mapctl { position: absolute; top: 10px; right: 50px; z-index: 3; display: flex; gap: 6px; align-items: flex-start; flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 70px); }
+  /* the row grows to the size of an open panel (Layers, drawing): its empty part must not take the map's wheel, drag and touch */
+  .mapctl { pointer-events: none; } .mapctl > :global(*) { pointer-events: auto; }
   .ctl.on { border-color: var(--accent); } .layers { width: 21em; order: 3; } .layers .head { font-weight: 600; margin: 0.6em 0 0.2em; color: var(--soft); text-transform: uppercase; font-size: 0.85em; letter-spacing: 0.04em; } .layers .head:first-child { margin-top: 0; }
   .layers select { padding: 0.25em 0.4em; } .layers .sub { width: auto; padding: 0.05em 0.3em; margin-left: 0.3em; }
   .ctl, .layers { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.3); }

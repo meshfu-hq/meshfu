@@ -162,7 +162,10 @@ function scaled(v: any, k: number): any {
   return v
 }
 const KINDS: [RegExp, keyof VectorPalette][] = [[/rail|transit|hatching/, 'rail'], [/path|track|pedestrian|steps|cycle|bridleway/, 'path'],
-  [/motorway|trunk|primary|secondary/, 'roadMajor'], [/.*/, 'roadMinor']]
+  [/motorway|trunk|primary|secondary|highway|_major/, 'roadMajor'], [/runway|taxiway/, 'path'], [/.*/, 'roadMinor']]
+// Both kinds of vector base: OpenMapTiles' layers (OpenFreeMap) and Protomaps' (downloaded regions): earth is the land,
+// roads the roads, lines in water the rivers, places and pois the names, buildings, boundaries
+const PARKS = /park|green|landcover|wood|forest|grass|beach|zoo|natural/
 /** The paint and layout a style layer should have in a night mode, or null to leave it as the style has it. `ly` is the style's own layer. */
 export function recolorLayer(ly: any, pal: VectorPalette): { paint?: Record<string, any>; layout?: Record<string, any> } | null {
   const sl = ly.source_layer || ly['source-layer'] || '', id = String(ly.id || ''), type = ly.type, p = ly.paint || {}, lay = ly.layout || {}
@@ -171,24 +174,25 @@ export function recolorLayer(ly: any, pal: VectorPalette): { paint?: Record<stri
   if (type === 'fill' || type === 'fill-extrusion') {
     const key = type === 'fill' ? 'fill-color' : 'fill-extrusion-color'
     if (sl === 'water') return { paint: { [key]: pal.water } }
-    if (sl === 'park' || sl === 'landcover') return { paint: { [key]: pal.park } }
+    if (sl === 'earth') return { paint: { [key]: pal.land } }
+    if (sl === 'park' || sl === 'landcover' || (sl === 'landuse' && PARKS.test(id))) return { paint: { [key]: pal.park } }
     if (sl === 'landuse' || sl === 'aeroway') return { paint: { [key]: pal.landuse } }
-    if (sl === 'building') return { paint: { [key]: pal.building } }
+    if (sl === 'building' || sl === 'buildings') return { paint: { [key]: pal.building } }
     if (sl === 'transportation') return { paint: { [key]: pal.roadMinor } }
     return null
   }
   if (type === 'line') {
-    if (sl === 'waterway') return { paint: { 'line-color': pal.river, ...(pal.dashRivers ? { 'line-dasharray': [3, 1.5] } : {}), ...(p['line-width'] !== undefined ? { 'line-width': scaled(p['line-width'], pal.waterScale * 1.4) } : {}) } }
+    if (sl === 'waterway' || sl === 'water') return { paint: { 'line-color': pal.river, ...(pal.dashRivers ? { 'line-dasharray': [3, 1.5] } : {}), ...(p['line-width'] !== undefined ? { 'line-width': scaled(p['line-width'], pal.waterScale * 1.4) } : {}) } }
     if (sl === 'park') return { paint: { 'line-color': pal.park } }
-    if (sl === 'boundary') return { paint: { 'line-color': pal.boundary } }
-    if (sl === 'aeroway' || sl === 'transportation') {
+    if (sl === 'boundary' || sl === 'boundaries') return { paint: { 'line-color': pal.boundary } }
+    if (sl === 'aeroway' || sl === 'transportation' || sl === 'roads') {
       const casing = /casing/.test(id), kind = (KINDS.find(([re]) => re.test(id)) || KINDS[KINDS.length - 1])[1]
       return { paint: { 'line-color': casing ? pal.casing : pal[kind] as string, ...(p['line-width'] !== undefined ? { 'line-width': scaled(p['line-width'], pal.roadScale) } : {}) } }
     }
     return null
   }
   if (type === 'symbol') {
-    const color = sl === 'water_name' || sl === 'waterway' ? pal.waterText : sl === 'transportation_name' ? pal.roadText : pal.text
+    const color = sl === 'water_name' || sl === 'waterway' || sl === 'water' ? pal.waterText : sl === 'transportation_name' || sl === 'roads' ? pal.roadText : pal.text
     const paint: Record<string, any> = { 'text-color': color, 'text-halo-color': pal.halo, 'text-halo-width': +(1 + pal.nameScale).toFixed(2), 'text-opacity': clamp(0.35 + 0.65 * pal.nameScale, 0.2, 1), 'icon-opacity': 0.55 }
     const layout: Record<string, any> = lay['text-size'] !== undefined ? { 'text-size': scaled(lay['text-size'], 0.85 + 0.15 * pal.nameScale) } : {}
     return { paint, layout }

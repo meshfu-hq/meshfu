@@ -24,7 +24,7 @@
 <meta name="twitter:image" content="https://meshfu.com/img/og-meshfu.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebSite", "name": "MeshFu", "url": "https://meshfu.com/"}</script>
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "MeshFu", "softwareVersion": "0.99.2", "applicationCategory": "CommunicationApplication", "operatingSystem": "Linux (Docker); Windows through WSL 2", "description": "Self-hosted web client for mesh radios: Meshtastic, MeshCore, Reticulum, APRS, SMS and more, with offline maps, route planning, TAK server integration and emergency tools.", "url": "https://meshfu.com/", "image": "https://meshfu.com/img/og-meshfu.png", "screenshot": "https://meshfu.com/img/map.png", "license": "https://www.gnu.org/licenses/gpl-3.0.html", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "codeRepository": "https://github.com/meshfu-hq/meshfu"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "MeshFu", "softwareVersion": "0.99.3", "applicationCategory": "CommunicationApplication", "operatingSystem": "Linux (Docker); Windows through WSL 2", "description": "Self-hosted web client for mesh radios: Meshtastic, MeshCore, Reticulum, APRS, SMS and more, with offline maps, route planning, TAK server integration and emergency tools.", "url": "https://meshfu.com/", "image": "https://meshfu.com/img/og-meshfu.png", "screenshot": "https://meshfu.com/img/map.png", "license": "https://www.gnu.org/licenses/gpl-3.0.html", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "codeRepository": "https://github.com/meshfu-hq/meshfu"}</script>
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
 <script src="theme.js"></script>
 <link rel="stylesheet" href="style.css">
@@ -61,7 +61,7 @@
           <a class="btn go" href="install.html">Install</a>
           <a class="btn" href="https://github.com/meshfu-hq/meshfu">Source on GitHub</a>
         </div>
-        <span class="status below">Version 0.99.2 · testing preview</span>
+        <span class="status below">Version 0.99.3 · testing preview</span>
       </div>
       <div class="log" role="img" aria-label="An example of MeshFu's packet log: messages and positions arriving from several radios">
         <div><span class="t">19:02:11</span> <span class="rx">rx</span> meshtastic <b>Hut crew</b> text  snr 6.5  1 hop</div>
@@ -105,14 +105,14 @@
       <div><h3>Report a bug</h3><p>Anyone signed in can file a report with a dump of the server's log. Text that looks like a key, password or position is removed first, and the report stays on your server until you pass it on.</p></div>
     </div>
     <h3 class="sub">Official plugins</h3>
-    <p style="margin-top:0.4rem">MeshFu Lite comes with the Meshtastic and MeshCore radio plugins; MeshFu Super has every official plugin, and a Lite install adds them under Plugins. The radio plugins are in the <a href="#radios">radio table</a>. Built into MeshFu itself, and enabled or disabled the same way: the Provisioner (kits of channels, roles, a TAK server and maps, handed over as a printed sheet of QR codes or written straight into a connected radio; it does not flash firmware), node groups, Pins, the Node manager, the Sensor manager, TAK devices (SifuTAK: a small TAK server of MeshFu's own, for ATAK, iTAK and WinTAK), the connection to a TAK Server, management of the official TAK Server, OpenTAKServer and FreeTAKServer, the Mumble voice server, the video relay and the TAK stress test.</p>
+    <p style="margin-top:0.4rem">MeshFu Lite comes with the Meshtastic and MeshCore radio plugins and lists every other official plugin in its Plugin manager, downloaded when you install it; MeshFu Super has every official plugin. The radio plugins are in the <a href="#radios">radio table</a>. Built into MeshFu itself, and enabled or disabled the same way: the Provisioner (kits of channels, roles, a TAK server and maps, handed over as a printed sheet of QR codes or written straight into a connected radio; it does not flash firmware), node groups, Pins, the Node manager, the Sensor manager, TAK devices (SifuTAK: a small TAK server of MeshFu's own, for ATAK, iTAK and WinTAK), the connection to a TAK Server, management of the official TAK Server, OpenTAKServer and FreeTAKServer, the Mumble voice server, the video relay and the TAK stress test.</p>
     <div class="scroll">
       <table>
         <thead><tr><th>Plugin</th><th>What it does</th></tr></thead>
         <tbody>
           <tr><td>Bulletin board</td><td>Notices that stay: named boards of short posts, read and written on the page and by nodes over the mesh.</td></tr>
           <tr><td>Telemetry</td><td>Battery, voltage, channel use, temperature, humidity, pressure and signal for every node, with charts over time.</td></tr>
-          <tr><td>Automation</td><td>Rules that act by themselves when a message arrives, a new node is heard, or a node enters or leaves an area: reply, alert, notify by email or chat apps through Apprise.</td></tr>
+          <tr><td>Automation</td><td>Rules that act by themselves when a message arrives, a new node is heard, or a node enters or leaves an area: reply, alert, notify by email or chat apps through Apprise. A message rule matches exact text, words and phrases, or a regular expression, and answers each sender, for example everyone doing a range test.</td></tr>
           <tr><td>Public page</td><td>A read-only page for people without an account, to link to or embed: the nodes and bulletin boards you choose, with positions rounded as you choose. Messages are never shown.</td></tr>
           <tr><td>Chat apps (IRC)</td><td>Use the mesh from Pidgin, HexChat or any IRC app: every channel is a room, nodes are nicknames.</td></tr>
           <tr><td>Data feed</td><td>Sends messages, packets and node updates to other tools over MQTT as they happen.</td></tr>

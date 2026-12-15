@@ -44,10 +44,18 @@ def test_get_from_the_store_switches_on_and_runs_at_once(tmp_path, monkeypatch):
     with TestClient(create_app(Config(data_dir=str(tmp_path / "data"), demo=True, token="tok"))) as c:
         c.app.state.plugin_getter.is_dark = lambda: True               # no internet in a test: the store on this machine only
         assert c.get("/api/p/hello/hi", headers=H).status_code == 404
+        # the Plugin manager's "Official plugins to get": what can be fetched and is not here (a Lite install's way to the rest)
+        a = c.get("/api/plugins/v2-available", headers=H).json()
+        offered = {p["id"]: p for p in a["plugins"]}
+        assert a["dark"] and (offered["hello"]["source"], offered["hello"]["version"]) == ("here", "1.0.0")
+        # every official plugin is listed even with nothing to fetch it from: from the list MeshFu carries
+        assert offered["structures"]["source"] == "index" and offered["structures"]["name"] == "Places" and len(offered) >= 50
+        assert c.get("/api/plugins/v2-available").status_code == 401
         assert c.post("/api/plugins/v2-get", json={"id": "nothere"}, headers=H).status_code == 409
         r = c.post("/api/plugins/v2-get", json={"id": "hello"}, headers=H).json()
         assert r["installed"] == ["hello"] and r["enabled"] and r["trust"] == "official"
         assert c.get("/api/p/hello/hi", headers=H).json() == {"hi": "api"}        # running at once, no restart
+        assert "hello" not in {p["id"] for p in c.get("/api/plugins/v2-available", headers=H).json()["plugins"]}      # here now: no longer offered
         assert c.post("/api/plugins/v2-get", json={"id": "hello"}).status_code == 401
     # a file that does not match its list is refused
     rows[0]["sha256"] = "0" * 64

@@ -21,15 +21,35 @@
   let glass = $state({ open: false, confirm: '', reason: '' })
 
   const official = (p: any) => p.trust === 'official'
-  const shows = (p: any) => show === 'all' || (show === 'on' ? !!p.enabled : show === 'off' ? !p.enabled : show === 'official' ? official(p) : !official(p))
-  const list = $derived(data.plugins.filter((p: any) => shows(p) && (!filter.trim() || (p.name + ' ' + p.about + ' ' + (p.bundle_name || '')).toLowerCase().includes(filter.trim().toLowerCase())))
+  const shows = (p: any) => show === 'all' || (show === 'missing' ? !!p.notInstalled : show === 'on' ? !!p.enabled : show === 'off' ? !p.enabled && !p.notInstalled : show === 'official' ? official(p) : !official(p))
+  // every official plugin is listed: those not on this server (a Lite install has few) as "Not installed", fetched when installed
+  const missing = $derived((avail?.plugins || []).map((a: any) => ({ ...a, notInstalled: true, trust: 'official', author: 'The MeshFu project', license: '', enabled: false,
+    machine: 'any', project: '', status: null, reason: '', grants: [], options: [], granted: [], mine: [] })))
+  const list = $derived([...data.plugins, ...missing].filter((p: any) => shows(p) && (!filter.trim() || (p.name + ' ' + p.about + ' ' + (p.bundle_name || '')).toLowerCase().includes(filter.trim().toLowerCase())))
     .sort(pluginOrder(sort)))
+  const size = (n?: number) => (!n ? '' : n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' KB' : mb(n))
+  const whence = (p: any) => p.source === 'index' ? (avail?.dark ? 'MeshFu is dark: install it when it is not' : 'Needs the internet or a plugin store on this machine to install') : p.source === 'here' ? 'From the plugin store on this machine' : 'Downloaded from the MeshFu project when installed'
   const reminders = $derived(admin ? data.plugins.filter((p: any) => p.enabled && p.status?.state === 'remind-unchecked') : [])
 
   let parts = $state<any[]>([])
   async function reload() {
     data = (await attempt(() => api('/api/plugins/v2'))) || data
     if (admin) parts = ((await api('/api/plugins/v2-components').catch(() => ({ components: [] }))).components || [])
+    loadAvail()
+  }
+  // official plugins not here yet (a Lite install has only a few): fetched, signature-checked and enabled in one step
+  let avail = $state<any>(null)
+  let getting = $state<any>(null), getPicks = $state<Record<string, boolean>>({}), getBusy = $state(false)
+  async function loadAvail() { if (admin) avail = await api('/api/plugins/v2-available').catch(() => null) }
+  function openGet(p: any) { getting = p; getPicks = Object.fromEntries(p.optional.map((o: any) => [o.scope, false])) }
+  async function getIt() {
+    const p = getting, chosen = Object.keys(getPicks).filter((k) => getPicks[k])
+    getBusy = true
+    const out = await attempt(() => api('/api/plugins/v2-get', 'POST', { id: p.id }))
+    if (out && chosen.length) await attempt(() => api(`/api/plugins/v2/${p.id}/permissions`, 'PUT', { optional: chosen }))
+    getBusy = false
+    if (out) { say(`${p.name} ${p.version} installed and enabled.`); getting = null; await reload() }
+    else getting = null
   }
   // data packs: translation models and server images, for installs without internet or with a slow one
   let packs = $state<any>(null), packFile = $state<HTMLInputElement>(), packBusy = $state(false), packError = $state('')
@@ -187,6 +207,24 @@
   </div>
 {/if}
 
+{#if getting}
+  <div class="veil" role="presentation" onclick={() => (getting = null)}></div>
+  <div class="dialog card" role="dialog" aria-modal="true" aria-labelledby="geth">
+    <h3 id="geth">Install {getting.name}?</h3>
+    <p class="small"><strong style="color:{TRUST.official?.color}"><span aria-hidden="true">{TRUST.official?.icon}</span> <span>{TRUST.official?.line}</span></strong></p>
+    <p class="small">{getting.version}{getting.bytes ? ' · ' + (getting.bytes < 1048576 ? Math.max(1, Math.round(getting.bytes / 1024)) + ' KB' : mb(getting.bytes)) : ''} · {getting.source === 'here' ? 'from the plugin store on this machine' : 'downloaded from the MeshFu project'}</p>
+    <p class="small">{getting.about}</p>
+    <p><strong>It will have access to:</strong></p>
+    <ul>{#each getting.requires as s}<li><span translate="no">{describe(s)}</span> <span class="soft">(required)</span></li>{/each}
+      {#if !getting.requires.length}<li class="soft">nothing beyond its own screen</li>{/if}</ul>
+    {#if getting.optional.length}
+      <p><strong>Optional</strong> <span class="small soft">(off unless you tick them; it works without them, minus what each is for)</span></p>
+      {#each getting.optional as o}<label class="opt"><input type="checkbox" bind:checked={getPicks[o.scope]} /> <span translate="no">{describeWhy(o.scope, o.why, true)}</span></label>{/each}
+    {/if}
+    <div class="row"><span class="grow"></span><button onclick={() => (getting = null)}>Cancel</button><button class="primary" disabled={getBusy} onclick={getIt}>{getBusy ? 'Installing…' : 'Install and enable'}</button></div>
+  </div>
+{/if}
+
 {#if admin}
   <div class="card">
     <h3>Install a plugin file</h3>
@@ -209,7 +247,8 @@
 {/if}
 
 {#if list.length}
-  <h3 class="group">Plugins <span class="small soft">({list.length})</span></h3>
+  <h3 class="group">Plugins <span class="small soft">({list.length}{missing.length && show === 'all' ? ', ' + missing.length + ' not installed' : ''})</span></h3>
+  {#if admin && avail && !avail.reached && !avail.dark && missing.some((p: any) => p.source === 'index')}<p class="small soft">The MeshFu project could not be reached, so plugins that are not installed can't be downloaded now. They install once this server reaches the internet, or from a plugin file below.</p>{/if}
   {#if view === 'list'}
     <div class="scroll"><table class="plist">
       <thead><tr>
@@ -220,23 +259,23 @@
         <th aria-sort={sortDir(sort, 'author') || 'none'}><button class="sorth" onclick={() => onsort('author')}>Author</button></th>
         <th></th></tr></thead>
       <tbody>{#each list as p (p.id)}
-        <tr class:off={!p.enabled}>
+        <tr class:off={!p.enabled} class:notin={p.notInstalled}>
           <td title={p.about}><span aria-hidden="true">{p.icon || '🧩'}</span> <strong>{p.name}</strong>{#if p.bundle_name} <span class="chip bundle" translate="no">{p.bundle_name}</span>{/if}{#if countdown(p.status) || p.reason}<div class="small bad">{countdown(p.status) || p.reason}</div>{/if}</td>
           <td style="color:{TRUST[p.trust]?.color}" title={TRUST[p.trust]?.line}><span aria-hidden="true">{TRUST[p.trust]?.icon}</span> <span>{TRUST[p.trust]?.label || 'Origin unknown'}</span></td>
-          <td><span class="chip" style="background:{p.reason ? 'var(--bad)' : p.enabled ? 'var(--ok)' : 'var(--soft)'}">{p.reason ? 'Cannot run' : p.enabled ? 'Enabled' : 'Disabled'}</span></td>
+          <td>{#if p.notInstalled}<span class="chip notin">Not installed</span>{:else}<span class="chip" style="background:{p.reason ? 'var(--bad)' : p.enabled ? 'var(--ok)' : 'var(--soft)'}">{p.reason ? 'Cannot run' : p.enabled ? 'Enabled' : 'Disabled'}</span>{/if}</td>
           <td>{p.version}</td><td>{p.author}</td>
-          <td class="acts">{#if p.enabled && p.kind.includes('page')}<button onclick={() => (app.tab = 'plugin:' + p.id)}>Open</button>{/if}
+          <td class="acts">{#if p.notInstalled}{#if admin}<button class="primary" onclick={() => openGet(p)} disabled={p.source === 'index'} title={whence(p)}>Install…</button>{/if}{:else}{#if p.enabled && p.kind.includes('page')}<button onclick={() => (app.tab = 'plugin:' + p.id)}>Open</button>{/if}
             {#if admin}{#if p.enabled}{#if p.optional.length}<button onclick={() => openPerms(p)}>Permissions…</button>{/if}<button onclick={() => disable(p)}>Disable</button>
-              {:else}<button class="primary" onclick={() => open(p)} disabled={!!p.reason}>Enable…</button>{/if}{/if}</td>
+              {:else}<button class="primary" onclick={() => open(p)} disabled={!!p.reason}>Enable…</button>{/if}{/if}{/if}</td>
         </tr>{/each}</tbody>
     </table></div>
   {:else}
   <div class="grid">
     {#each list as p (p.id)}
-      <div class="card plug" class:off={!p.enabled} class:third={!official(p)} style="--origin:{TRUST[p.trust]?.color}">
+      <div class="card plug" class:off={!p.enabled} class:notin={p.notInstalled} class:third={!official(p)} style="--origin:{TRUST[p.trust]?.color}">
         <div class="row"><span class="icon" aria-hidden="true">{p.icon || '🧩'}</span><strong class="grow ellipsis">{p.name}</strong>
           {#if p.bundle_name}<span class="chip bundle" translate="no">{p.bundle_name}</span>{/if}
-          <span class="chip" style="background:{p.reason ? 'var(--bad)' : p.enabled ? 'var(--ok)' : 'var(--soft)'}">{p.reason ? 'Cannot run' : p.enabled ? 'Enabled' : 'Disabled'}</span></div>
+          {#if p.notInstalled}<span class="chip notin">Not installed</span>{:else}<span class="chip" style="background:{p.reason ? 'var(--bad)' : p.enabled ? 'var(--ok)' : 'var(--soft)'}">{p.reason ? 'Cannot run' : p.enabled ? 'Enabled' : 'Disabled'}</span>{/if}</div>
         <p class="small origin"><span aria-hidden="true">{TRUST[p.trust]?.icon}</span> <span>{TRUST[p.trust]?.line || 'Origin unknown'}</span></p>
         <p class="small about">{p.about || 'No description.'}</p>
         {#if countdown(p.status)}<p class="small bad">{countdown(p.status)}</p>{/if}
@@ -250,6 +289,9 @@
               {/if}</li>{/each}</ul>{/if}
         </details>
         {#if p.options?.length}<details class="small"><summary>Options ({p.options.length})</summary><OptionsForm plugin={p} />{#if !admin}<p class="soft">Only administrators can change options.</p>{/if}</details>{/if}
+        {#if p.notInstalled}<div class="row small soft"><span class="grow">{p.version}{p.bytes ? ' · ' + size(p.bytes) : ''} · {whence(p)}</span></div>
+        <div class="row actions">{#if admin}<button class="primary" onclick={() => openGet(p)} disabled={p.source === 'index'}>Install…</button>{:else}<span class="small soft">An administrator can install it.</span>{/if}</div>
+        {:else}
         <div class="row small soft"><span class="grow">{p.version} · {p.author} · {p.license}{p.machine !== 'any' ? ' · ' + p.machine : ''}</span>
           {#if p.project}<a href={p.project} target="_blank" rel="noopener noreferrer">Project page</a>{/if}</div>
         <div class="row actions">
@@ -260,6 +302,7 @@
             {#if p.status?.state === 'superseded' && !p.status.break_glass}<button onclick={() => extend(p)}>Extend…</button>{/if}
           {/if}
         </div>
+        {/if}
       </div>
     {/each}
   </div>
@@ -313,4 +356,6 @@
   .warnbox { border-left: 4px solid var(--accent); padding: 0.4em 0.6em; background: var(--panel); }
   .warnbox.strong { border-left-color: var(--bad); }
   .opt { display: flex; gap: 0.4em; align-items: flex-start; margin: 0.3em 0; }
+  .chip.notin { background: transparent; color: var(--soft); border: 1px dashed var(--soft); }
+  .plug.notin { border-style: dashed; } .plist tr.notin td { opacity: 0.85; }
 </style>

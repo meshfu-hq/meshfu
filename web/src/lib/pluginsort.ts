@@ -31,7 +31,7 @@ export function pluginOrder(sort: string, origin: (p: any) => number = trustRank
   const name = (a: any, b: any) => String(a.name).localeCompare(String(b.name), locale())
   const by: Record<string, (a: any, b: any) => number> = {
     name,
-    state: (a, b) => +!!b.enabled - +!!a.enabled,
+    state: (a, b) => (a.enabled ? 0 : a.notInstalled ? 2 : 1) - (b.enabled ? 0 : b.notInstalled ? 2 : 1),
     origin: (a, b) => origin(a) - origin(b),
     author: (a, b) => String(a.author || '').localeCompare(String(b.author || ''), locale()),
     version: (a, b) => versions(a.version, b.version),

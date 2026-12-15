@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "meshfu"
 description = "Web-native client for Meshtastic and MeshCore radios "
-version = "0.99.2"
+version = "0.99.3"
 requires-python = ">=3.11"
 license = "GPL-3.0-only"
 license-files = ["LICENSE", "LICENSE-EXCEPTION"]
@@ -34,7 +34,7 @@ meshfu = "meshfu.__main__:main"
 include = ["meshfu*"]
 
 [tool.setuptools.package-data]
-meshfu = ["static/*", "static/assets/*", "static/sounds/*", "static/glyphs/*", "static/glyphs/*/*", "mecp_en.json", "plugins/*.html", "lang/*.json", "page_licenses.json", "LICENSE", "LICENSE-EXCEPTION", "plugin_host/keys/*.pub"]
+meshfu = ["static/*", "static/assets/*", "static/sounds/*", "static/glyphs/*", "static/glyphs/*/*", "mecp_en.json", "protomaps-styles.json", "plugin_index.json", "plugins/*.html", "lang/*.json", "page_licenses.json", "LICENSE", "LICENSE-EXCEPTION", "plugin_host/keys/*.pub"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,5 +1,5 @@
 """The plugin host's routes and its place in the app (interface version 2)."""
-import asyncio, base64, logging, mimetypes, os, sys
+import asyncio, base64, json, logging, mimetypes, os, sys
 
 from fastapi import Body, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -15,6 +15,16 @@ LORA = ("meshtastic", "meshcore", "lora-sdr", "meshcom", "demo")
 HF = ("aprs",)
 IP = ("meshtastic-mqtt",)
 
+
+
+def _plugin_index():
+    """Every official plugin as MeshFu carries the list (tools/plugin_index.py writes it at each release)."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugin_index.json"), encoding="utf-8") as fh:
+            rows = json.load(fh)
+        return [r for r in rows if isinstance(r, dict) and r.get("id")]
+    except (OSError, ValueError):
+        return []
 
 def link_kind_of(store):
     def kind(radio_id):
@@ -285,6 +295,31 @@ def attach(app, host, viewer, operator, admin, hub, restart):
         host.store.audit(who["name"], "component installed from file", "%s %s for %s (license %s accepted)" % (c["name"], c["version"], pid, c["license"]))
         await comp_done(pid)
         return {"components": C.listing(host, store_dir(app))}
+
+    @app.get("/api/plugins/v2-available")
+    async def v2_available(who=admin):
+        """The official plugins that can be fetched and are not here: from this machine's plugin store or the
+        project's release for this version (a Lite install gets the rest this way). {dark, reached, plugins: [{id,
+        name, about, version, bytes, kind, requires, optional: [{scope, why}], source: "here"|"project"}]}."""
+        getter = app.state.plugin_getter
+        rows = await asyncio.get_running_loop().run_in_executor(None, getter.catalog)
+        here = {pid for pid, e in host.entries.items() if not e.reason}
+        out = []
+        # every official plugin is listed, always: those that cannot be fetched now (no internet, no plugin store)
+        # come from the list MeshFu carries, marked so (source "index"), and installing them waits for either
+        index = {r["id"]: r for r in _plugin_index()}
+        for pid in sorted(set(rows) | set(index)):
+            if pid in here:
+                continue
+            r = rows.get(pid) or index[pid]
+            opt = [o if isinstance(o, dict) else {"scope": str(o), "why": ""} for o in (r.get("optional") or [])]
+            info = index.get(pid, {})
+            out.append({"id": pid, "name": r.get("name") or pid, "about": r.get("about") or "", "version": r.get("version") or "",
+                        "bytes": r.get("bytes"), "kind": r.get("kind") or [], "requires": r.get("requires") or [], "optional": opt,
+                        "icon": info.get("icon") or "", "bundle": info.get("bundle") or "", "bundle_name": (BUNDLES.get(info.get("bundle") or "") or {}).get("name", ""),
+                        "source": "index" if pid not in rows else "project" if str(r.get("where", "")).startswith("http") else "here"})
+        dark = bool(getattr(getter, "is_dark", lambda: False)())
+        return {"dark": dark, "reached": getattr(getter, "_remote", None) is not None, "plugins": out}
 
     @app.post("/api/plugins/v2-get")
     async def v2_get(body: dict = Body(...), who=admin):

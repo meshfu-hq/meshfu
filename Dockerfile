@@ -55,8 +55,8 @@ RUN --mount=type=bind,from=plugins,source=/,target=/tmp/plugins \
 USER meshfu
 ENV MESHFU_DATA=/data MESHFU_HOST=0.0.0.0 MESHFU_PORT=8200 MESHFU_PLUGINS=/app/plugins PYTHONUNBUFFERED=1
 VOLUME /data
-EXPOSE 8200
+EXPOSE 8200 8201
 # asks the server where it actually listens: the address in MESHFU_HOST when one is named, this machine otherwise
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
-  CMD python -c "import os,ssl,urllib.request as u; h=os.environ.get('MESHFU_HOST','0.0.0.0'); h='127.0.0.1' if h in ('0.0.0.0','','::') else ('['+h+']' if ':' in h else h); p=os.environ.get('MESHFU_PORT','8200'); s='https' if os.environ.get('MESHFU_TLS') or os.environ.get('MESHFU_TLS_CERT') else 'http'; u.urlopen(s+'://'+h+':'+p+'/api/config', timeout=4, context=ssl._create_unverified_context() if s=='https' else None)" || exit 1
+  CMD python -c "import os,ssl,urllib.request as u; h=os.environ.get('MESHFU_HOST','0.0.0.0'); h='127.0.0.1' if h in ('0.0.0.0','','::') else ('['+h+']' if ':' in h else h); f=os.path.join(os.environ.get('MESHFU_DATA','/data'),'listening-port'); p=open(f).read().strip() if os.path.exists(f) else os.environ.get('MESHFU_PORT','8200'); s='https' if os.environ.get('MESHFU_TLS') or os.environ.get('MESHFU_TLS_CERT') else 'http'; u.urlopen(s+'://'+h+':'+p+'/api/config', timeout=4, context=ssl._create_unverified_context() if s=='https' else None)" || exit 1
 CMD ["meshfu"]

@@ -27,3 +27,14 @@ def test_a_part_without_its_own_license_text_says_so():
     text = licenses.notices()
     assert "---- " in text and "(This package carries no license text of its own" in text or all(r["text"] for r in licenses.server_parts(True))
     assert licenses.EXTRA_TEXT["rns"].startswith("Reticulum License") and "2020-2026" in licenses.EXTRA_TEXT["lxmf"]
+
+
+def test_packages_inside_plugins_are_listed(tmp_path, monkeypatch):
+    # since 0.99 a plugin's own packages live in <plugins>/<id>/<version>/site, not beside MeshFu
+    for plugin, ver in (("radio-x", "1.0.0"), ("other", "2.0.0")):
+        info = tmp_path / plugin / ver / "site" / ("examplepkg-%s.dist-info" % ver)
+        info.mkdir(parents=True)
+        (info / "METADATA").write_text("Metadata-Version: 2.1\nName: examplepkg\nVersion: %s\nLicense-Expression: MIT\n" % ver)
+    monkeypatch.setenv("MESHFU_PLUGINS", str(tmp_path))
+    rows = [r for r in licenses.server_parts() if r["name"] == "examplepkg"]
+    assert [(r["version"], r["license"]) for r in rows] == [("1.0.0", "MIT"), ("2.0.0", "MIT")]

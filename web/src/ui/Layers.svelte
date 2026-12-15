@@ -9,6 +9,7 @@
   import { sorter } from '../lib/sorting.svelte'
   import SortPick from './SortPick.svelte'
   import OfflineMaps from './OfflineMaps.svelte'
+  import RegionMaps from './RegionMaps.svelte'
   import PluginPane2 from './PluginPane2.svelte'
 
   const admin = $derived(app.me.role === 'admin')
@@ -233,6 +234,7 @@
   {:else}
   <p class="small soft">All maps are fetched through this server and stored on it, so devices that can only reach this server still get them, and anything viewed once is available offline. Choose the base map and overlays from "Layers" on the map.</p>
 
+  <RegionMaps />
   <OfflineMaps layers={info?.layers || []} />
 
   <div class="card">

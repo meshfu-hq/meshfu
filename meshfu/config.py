@@ -3,6 +3,7 @@
 MULTIMESH_DATA      folder for the database                         (default ~/.local/share/meshfu)
 MULTIMESH_HOST      address to listen on                            (default 127.0.0.1)
 MULTIMESH_PORT      port to listen on                               (default 8200)
+MESHFU_PORT_SECOND  port used when another program holds the first  (default 8201; 0: no second port)
 MULTIMESH_TOKEN     bearer token for other programs (administrator level)
 MULTIMESH_DEMO      1: offer simulated radios
 MULTIMESH_TLS_CERT, MULTIMESH_TLS_KEY   serve https with this certificate and key
@@ -25,6 +26,7 @@ class Config:
     data_dir: str
     host: str = "127.0.0.1"
     port: int = 8200
+    port_second: int = 8201
     token: str = ""
     demo: bool = False
     tls_cert: str = ""
@@ -69,7 +71,7 @@ def from_env(env=None):
     get = lambda name: env.get("MESHFU_" + name) or env.get("MULTIMESH_" + name) or ""
     return Config(
         data_dir=get("DATA") or os.path.join(os.path.expanduser("~"), ".local", "share", "meshfu"),
-        host=get("HOST") or "127.0.0.1", port=int(get("PORT") or 8200),
+        host=get("HOST") or "127.0.0.1", port=int(get("PORT") or 8200), port_second=int(get("PORT_SECOND") or 8201),
         token=get("TOKEN"), demo=get("DEMO") == "1",
         tls_cert=get("TLS_CERT"), tls_key=get("TLS_KEY"),
         tls=get("TLS").lower(), tls_names=get("TLS_NAMES"),

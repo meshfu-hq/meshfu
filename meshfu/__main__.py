@@ -243,6 +243,9 @@ def main(argv=None):
     # one server per data folder: a second one on the same database (the same folder started twice, by hand and by a
     # container, say) would have both writing it and both holding the radios
     guard = hold_folder(cfg)  # noqa: F841  (held while the server runs)
+    from .core import ports
+    cfg.port = ports.choose(cfg.host, cfg.port, cfg.port_second)
+    ports.note(cfg.data_dir, cfg.port)
     uvicorn.run(create_app(cfg), host=cfg.host, port=cfg.port, ssl_certfile=cfg.tls_cert or None, ssl_keyfile=cfg.tls_key or None, log_level="info",
                 timeout_graceful_shutdown=10)       # a stop does not wait for ever on pages that stay open
 

@@ -27,6 +27,8 @@ from ..services.voice_bridges import VoiceBridges
 from ..services.tak import Tak
 from ..services.pins import Pins
 from ..services.sensors import Sensors
+from ..services.regions import MAXZOOM as REGION_MAXZOOM, RegionError, Regions
+from ..services.layers import AGENT as LAYERS_AGENT
 from ..services.scheduler import Scheduler
 from ..services.incidents import Incidents
 from ..services.upkeep import Upkeep, CLEARS
@@ -264,6 +266,7 @@ def create_app(cfg, host_options=None):
     variables = Variables(node=store.node, message=store.message, radio=store.radio, channels=radios.channels, at=places.at, fix=lambda: location.best,
                           me=lambda rid: ((host.get(rid).status or {}).get("me") if host.get(rid) else None))
     layers = Layers(store, cfg, lambda: dark["on"], lambda: phost.overlay_rows(), seal=vault.seal, unseal=vault.open)
+    regions = Regions(layers, LAYERS_AGENT, lambda: dark["on"])     # base maps for an area, cut from the Protomaps planet (services/regions.py)
     offline_maps = OfflineMaps(layers, cfg.data_dir, lambda: dark["on"])        # offline maps in one press (services/offline_maps.py)
     backup_schedule = BackupSchedule(store, cfg, vault, lambda: dark["on"], store.audit)
     sticks = Sticks(store, host, hub, load_profile(cfg.sticks_path), cfg.usb_root)
@@ -413,6 +416,7 @@ def create_app(cfg, host_options=None):
     app.state.places = places
     app.state.pins = pins
     app.state.sensors = sensors
+    app.state.regions = regions
     app.state.store, app.state.auth, app.state.host, app.state.hub, app.state.radios, app.state.bridges, app.state.hooks = store, auth, host, hub, radios, bridges, hooks
 
     @app.exception_handler(RadioError)
@@ -3901,6 +3905,42 @@ def create_app(cfg, host_options=None):
             return job()
         except LayerError as e:
             raise HTTPException(400, str(e))
+
+    # ---- regions: a base map for an area, downloaded once (services/regions.py)
+    @app.get("/api/regions")
+    def regions_list(who=viewer):
+        """The regions downloaded (name, bounds, detail, build, size, their styles) and the download under way."""
+        return {"regions": regions.list(), "job": regions.job(), "maxzoom": REGION_MAXZOOM}
+
+    @app.post("/api/regions/plan")
+    async def regions_plan(body: dict = Body(...), who=admin):
+        """How large an area would be: {bounds: [w, s, e, n], maxzoom} -> {build, tiles, bytes}. Reads only the planet's directories."""
+        try:
+            return await asyncio.to_thread(regions.plan, body.get("bounds"), body.get("maxzoom", 14))
+        except RegionError as e:
+            raise HTTPException(400, str(e))
+        except Exception as e:
+            raise HTTPException(502, "The Protomaps planet could not be read just now: %s" % (str(e)[:120] or e.__class__.__name__))
+
+    @app.post("/api/regions")
+    def regions_start(body: dict = Body(...), who=admin):
+        """Download an area's base map: {name, bounds, maxzoom, label}; progress in GET /api/regions."""
+        try:
+            out = regions.start(body.get("name"), body.get("bounds"), body.get("maxzoom", 14), str(body.get("label") or "")[:80])
+        except RegionError as e:
+            raise HTTPException(400, str(e))
+        store.audit(who["name"], "region download started", str(body.get("name") or "")[:50])
+        return out
+
+    @app.delete("/api/regions/{rid}")
+    def regions_remove(rid: str, who=admin):
+        """Remove a region: its map file and its light and dark styles."""
+        try:
+            regions.remove(rid)
+        except RegionError as e:
+            raise HTTPException(404, str(e))
+        store.audit(who["name"], "region removed", rid)
+        return {"ok": True}
 
     @app.get("/api/layers")
     def layers_list(who=viewer):
