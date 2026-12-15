@@ -195,7 +195,8 @@ export const HELP: HelpSection[] = [
         paras: [
           'The Day | Night switch beside Layers changes the map between its day look and its night look. The rest of the page keeps its own light or dark colors.',
           'Open Layers to set the look of the side shown: its base map and its colors. Normal is the base map as its maker draws it; Dimmed, Dark gray, Red night vision and Inverted are for the dark. Dark gray is the easiest to read at night; Red night vision keeps your eyes used to the dark. Each side keeps its own choice.',
-          'Adjust the day look or Adjust the night look sets the details of that side: on a base map drawn from data, the colors and strength of water, roads and place names; the contour lines and the heights on them, with nothing, an outline or a box behind the heights; on a picture base map (topo, satellite), brightness and contrast. Changes are kept on this device. Reset puts the side back as it comes.',
+          'Adjust the day look or Adjust the night look sets the details of that side: on a base map drawn from data, the colors and strength of water, roads and place names; on a picture base map (topo, satellite), brightness and contrast. Changes are kept on this device. Reset puts the side back as it comes.',
+          'Contour lines have their color and strength in their own group under On the map, beside the contour layers: the lines, and the heights on them with nothing, an outline or a box behind them. They are set for the side shown, so day and night each keep theirs. Calculated contour colors puts them back as they come.',
           'Tick Switch day and night with this device\'s light and dark setting to have the map follow the phone or computer by itself.',
           'Under On the map, open a group to choose what is drawn. Places opens as a tree: tick a whole kind of place, or open it and tick single layers.',
         ],

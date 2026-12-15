@@ -1374,13 +1374,6 @@
                   <label class="strength"><input type="range" min="0.3" max="2.5" step="0.1" value={vset(sk) ?? 1} onchange={(e) => setModeChange(look2, sk as any, +e.currentTarget.value)} aria-label={t(name) + ' ' + t('strength')} /><span class="ends"><span>{t('Softer')}</span><span>{t('Stronger')}</span></span></label></div>
               {/each}
             {/if}
-            <div class="head">{t('Contour lines')}</div>
-            <div class="feat"><span>{t('Lines')}</span>
-              <input type="color" value={lookShown.contourColor} oninput={(e) => setModeChange(look2, 'contourColor', e.currentTarget.value)} aria-label={t('Contour line color')} />
-              <label class="strength"><input type="range" min="0.3" max="2.5" step="0.1" value={lookShown.contourStrength} oninput={(e) => setModeChange(look2, 'contourStrength', +e.currentTarget.value)} aria-label={t('Contour line strength')} /><span class="ends"><span>{t('Softer')}</span><span>{t('Stronger')}</span></span></label></div>
-            <div class="feat"><span>{t('Heights')}</span>
-              <input type="color" value={vset('heightColor') || lookShown.contourColor} oninput={(e) => setModeChange(look2, 'heightColor', e.currentTarget.value)} aria-label={t('Height text color')} />
-              <div class="seg" role="group" aria-label={t('Behind the heights')}>{#each [['none', 'None'], ['outline', 'Outline'], ['box', 'Box']] as [id, name] (id)}<button class:on={(vset('heightBack') || 'outline') === id} aria-pressed={(vset('heightBack') || 'outline') === id} onclick={() => setModeChange(look2, 'heightBack', id === 'outline' ? undefined : id)}>{t(name)}</button>{/each}</div></div>
             {#if base && base.type !== 'style'}
               <div class="head">{t('Picture map')}</div>
               <label class="row pick"><span class="grow">{t('Brightness')}</span> <input type="range" min="0.2" max="1.2" step="0.05" value={lookShown.brightness} oninput={(e) => setModeChange(look2, 'brightness', +e.currentTarget.value)} aria-label={t('Base map brightness')} style="width:9em" /></label>
@@ -1405,6 +1398,18 @@
             <div class="head">{t('On the map')}</div>
             {#snippet fold(id: string, name: string, count: string)}
               <button class="fold" onclick={() => flipOpen(id)} aria-expanded={openSet.has(id)}><span class="grow">{name}</span><span class="soft">{count}</span><span aria-hidden="true" class="arrow">{openSet.has(id) ? '▾' : '▸'}</span></button>
+            {/snippet}
+            {#snippet contourLook()}
+              <div class="clook">
+                <div class="soft cnote">{atNight ? t('Contour lines in the night look') : t('Contour lines in the day look')}</div>
+                <div class="feat"><span>{t('Lines')}</span>
+                  <input type="color" value={lookShown.contourColor} oninput={(e) => setModeChange(look2, 'contourColor', e.currentTarget.value)} aria-label={t('Contour line color')} />
+                  <label class="strength"><input type="range" min="0.3" max="2.5" step="0.1" value={lookShown.contourStrength} oninput={(e) => setModeChange(look2, 'contourStrength', +e.currentTarget.value)} aria-label={t('Contour line strength')} /><span class="ends"><span>{t('Softer')}</span><span>{t('Stronger')}</span></span></label></div>
+                <div class="feat"><span>{t('Heights')}</span>
+                  <input type="color" value={vset('heightColor') || lookShown.contourColor} oninput={(e) => setModeChange(look2, 'heightColor', e.currentTarget.value)} aria-label={t('Height text color')} />
+                  <div class="seg" role="group" aria-label={t('Behind the heights')}>{#each [['none', 'None'], ['outline', 'Outline'], ['box', 'Box']] as [id, name] (id)}<button class:on={(vset('heightBack') || 'outline') === id} aria-pressed={(vset('heightBack') || 'outline') === id} onclick={() => setModeChange(look2, 'heightBack', id === 'outline' ? undefined : id)}>{t(name)}</button>{/each}</div></div>
+                {#if prefs.mapLooks[look2]?.contourColor || prefs.mapLooks[look2]?.contourStrength !== undefined || vset('heightColor') || vset('heightBack')}<button class="mini link" onclick={() => { for (const k of ['contourColor', 'contourStrength', 'heightColor', 'heightBack'] as const) setModeChange(look2, k, undefined) }}>{t('Calculated contour colors')}</button>{/if}
+              </div>
             {/snippet}
             {#snippet layerRow(l: any)}
               <div class="pair"><label class="row pick"><input type="checkbox" checked={prefs.overlays.includes(l.id)} onchange={(e) => flipOverlay(l.id, e.currentTarget.checked)} /> {l.name}{l.refresh_s && l.type !== 'live' ? ' (' + t('live') + ')' : ''}</label>{#if isContours(l)}<label class="pick sub" title={t('Heights on the contour lines')}><input type="checkbox" disabled={!prefs.overlays.includes(l.id)} checked={(prefs.contourHeights || []).includes(l.id)} onchange={(e) => flipHeights(l.id, e.currentTarget.checked)} /> {t('heights')}</label>{/if}</div>
@@ -1446,12 +1451,12 @@
 
             {#each groups.filter((g) => g !== PLACES) as g (g)}
               {@render fold('g:' + g, t(g), shownOf(overs.filter((l) => l.group === g).map((l) => prefs.overlays.includes(l.id))))}
-              {#if openSet.has('g:' + g)}<div class="foldbody">{#each overs.filter((l) => l.group === g) as l (l.id)}{@render layerRow(l)}{/each}</div>{/if}
+              {#if openSet.has('g:' + g)}<div class="foldbody">{#each overs.filter((l) => l.group === g) as l (l.id)}{@render layerRow(l)}{/each}{#if overs.some((l) => l.group === g && isContours(l))}{@render contourLook()}{/if}</div>{/if}
             {/each}
 
             {#if overs.some((l) => !l.group)}
               {@render fold('other', t('Your map layers'), shownOf(overs.filter((l) => !l.group).map((l) => prefs.overlays.includes(l.id))))}
-              {#if openSet.has('other')}<div class="foldbody">{#each overs.filter((l) => !l.group) as l (l.id)}{@render layerRow(l)}{/each}</div>{/if}
+              {#if openSet.has('other')}<div class="foldbody">{#each overs.filter((l) => !l.group) as l (l.id)}{@render layerRow(l)}{/each}{#if overs.some((l) => !l.group && isContours(l))}{@render contourLook()}{/if}</div>{/if}
             {/if}
 
             {@render fold('heat', t('Network coverage'), prefs.heat === 'off' ? t('None') : prefs.heat === 'nodes' ? t('Node density') : (slots.heats[prefs.heat.slice(2)]?.label || ''))}
@@ -1644,4 +1649,5 @@
     .layers { position: fixed; left: 0; right: 0; bottom: 0; width: auto; max-height: 75vh; border-radius: 14px 14px 0 0; z-index: 30; padding: 0.8em 1em 1.2em; font-size: 1em; }
     .fold { min-height: 3em; }
   }
+  .clook { margin-top: 0.4em; padding: 0.4em 0.5em; border-radius: 8px; background: color-mix(in srgb, var(--line) 35%, transparent); } .cnote { font-size: 0.9em; }
 </style>

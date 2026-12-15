@@ -11990,5 +11990,8 @@
  "Network coverage": "Couverture du réseau",
  "Map sources, offline maps and place icons": "Sources de carte, cartes hors ligne et icônes des lieux",
  "The base map exactly as its maker draws it.": "Le fond de carte tel que son auteur le dessine.",
- "{n} of {all}": "{n} sur {all}"
+ "{n} of {all}": "{n} sur {all}",
+ "Contour lines in the night look": "Courbes de niveau dans l'aspect de nuit",
+ "Contour lines in the day look": "Courbes de niveau dans l'aspect de jour",
+ "Calculated contour colors": "Couleurs des courbes calculées"
 }
