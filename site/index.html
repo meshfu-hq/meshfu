@@ -24,7 +24,7 @@
 <meta name="twitter:image" content="https://meshfu.com/img/og-meshfu.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebSite", "name": "MeshFu", "url": "https://meshfu.com/"}</script>
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "MeshFu", "softwareVersion": "0.99", "applicationCategory": "CommunicationApplication", "operatingSystem": "Linux (Docker); Windows through WSL 2", "description": "Self-hosted web client for mesh radios: Meshtastic, MeshCore, Reticulum, APRS, SMS and more, with offline maps, route planning, TAK server integration and emergency tools.", "url": "https://meshfu.com/", "image": "https://meshfu.com/img/og-meshfu.png", "screenshot": "https://meshfu.com/img/map.png", "license": "https://www.gnu.org/licenses/gpl-3.0.html", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "codeRepository": "https://github.com/meshfu-hq/meshfu"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "MeshFu", "softwareVersion": "0.99.2", "applicationCategory": "CommunicationApplication", "operatingSystem": "Linux (Docker); Windows through WSL 2", "description": "Self-hosted web client for mesh radios: Meshtastic, MeshCore, Reticulum, APRS, SMS and more, with offline maps, route planning, TAK server integration and emergency tools.", "url": "https://meshfu.com/", "image": "https://meshfu.com/img/og-meshfu.png", "screenshot": "https://meshfu.com/img/map.png", "license": "https://www.gnu.org/licenses/gpl-3.0.html", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "codeRepository": "https://github.com/meshfu-hq/meshfu"}</script>
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
 <script src="theme.js"></script>
 <link rel="stylesheet" href="style.css">
@@ -39,7 +39,7 @@
         <a href="#radios">Radios</a>
         <a href="#maps">Maps</a>
         <a href="#tak">TAK</a>
-        <a href="#install">Install</a>
+        <a href="install.html">Install</a>
         <a href="loom.html">Loom</a>
         <a href="pocket.html">Pocket</a>
         <a href="radiohead.html">RadioHead</a>
@@ -48,16 +48,20 @@
         <a href="#licenses">Licenses</a>
       </nav>
     </div>
+  </div>
+</header>
+<div class="mast hero-band">
+  <div class="wrap">
     <div class="hero" id="top">
       <div>
         <h1>All your radios <em>in one place</em></h1>
         <p>MeshFu is your LoRa command center. It connects to and can bridge Meshtastic, MeshCore, Reticulum, and more. All your messages, nodes, and maps are on one page that any phone, tablet, or computer can open securely.</p>
         <p>It works with no internet connection, and one press of a button stops every transmitter to go dark instantly.</p>
         <div class="cta">
-          <a class="btn go" href="#install">Install</a>
+          <a class="btn go" href="install.html">Install</a>
           <a class="btn" href="https://github.com/meshfu-hq/meshfu">Source on GitHub</a>
         </div>
-        <span class="status below">Version 0.99 · testing preview</span>
+        <span class="status below">Version 0.99.2 · testing preview</span>
       </div>
       <div class="log" role="img" aria-label="An example of MeshFu's packet log: messages and positions arriving from several radios">
         <div><span class="t">19:02:11</span> <span class="rx">rx</span> meshtastic <b>Hut crew</b> text  snr 6.5  1 hop</div>
@@ -72,7 +76,7 @@
       </div>
     </div>
   </div>
-</header>
+</div>
 
 <main>
 <section id="what">
@@ -81,8 +85,8 @@
     <h2>One page for the whole mesh</h2>
     <p class="lede">The radios usually come with their own required app, and each mesh has its own. MeshFu replaces them with one page that the whole team can sign in to.</p>
     <figure class="shot">
-      <img class="light" loading="lazy" src="img/map.png" alt="The MeshFu map: nodes from a radio shown as dots on a topographic map, with a list of the nodes, their battery levels and when each was last heard." width="1440" height="900">
-      <img class="dark" loading="lazy" src="img/map-dark.png" alt="The MeshFu map: nodes from a radio shown as dots on a topographic map, with a list of the nodes, their battery levels and when each was last heard." width="1440" height="900">
+      <img class="light" loading="lazy" src="img/map.png" alt="The MeshFu map: nodes from a radio shown as dots on a map, with a list of the nodes, their battery levels and when each was last heard." width="1440" height="900">
+      <img class="dark" loading="lazy" src="img/map-dark.png" alt="The MeshFu map: nodes from a radio shown as dots on a map, with a list of the nodes, their battery levels and when each was last heard." width="1440" height="900">
       <figcaption>The map interface.</figcaption>
     </figure>
     <div class="cols">
@@ -94,10 +98,14 @@
       <div><h3>Resources in view</h3><p>A dashboard shows how much processor time and memory MeshFu, each radio and each TAK, voice or video server use.</p></div>
       <div><h3>Plugins</h3><p>Most of what follows is a plugin an administrator enables or disables. You can write your own, with its screen in one HTML file: see the <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/PLUGINS.md">plugin guide</a> and the <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/API.md">API guide</a>.</p></div>
       <div><h3>Honest connection status</h3><p>Every radio shows how it is reached and when it last heard anything, so a link that is up but silent is not mistaken for a working radio.</p></div>
+      <div><h3>Grid view</h3><p>Saved views put several panes on one screen, in a grid of up to six by six. A tile can cover several cells, and each tile keeps its own map position, zoom, text size and scroll. Views are made in Settings, View manager, and switched with a button beside the radio bar.</p></div>
+      <div><h3>Node and Sensor manager</h3><p>The Node manager lists your own and your team's nodes with what needs a look first, and changes the settings of several Meshtastic nodes over the air at once. The Sensor manager shows sensor readings with their history and raises an alert when one crosses a limit you set.</p></div>
+      <div><h3>Pins</h3><p>Sites pinned on the map are kept on the server for everyone. A pinned site can be shown on TAK devices or sent to the mesh as a waypoint.</p></div>
+      <div><h3>Magnifying glass</h3><p>A magnifying glass in the top bar enlarges the screen around the pointer, from 1.5 to 8 times, over any map or pane.</p></div>
       <div><h3>Report a bug</h3><p>Anyone signed in can file a report with a dump of the server's log. Text that looks like a key, password or position is removed first, and the report stays on your server until you pass it on.</p></div>
     </div>
     <h3 class="sub">Official plugins</h3>
-    <p style="margin-top:0.4rem">MeshFu Lite comes with the Meshtastic and MeshCore radio plugins; MeshFu Super has every official plugin, and a Lite install adds them under Plugins. The radio plugins are in the <a href="#radios">radio table</a>. Built into MeshFu itself, and enabled or disabled the same way: the Provisioner (kits of channels, roles, a TAK server and maps, handed over as a printed sheet of QR codes or written straight into a connected radio; it does not flash firmware), node groups, TAK devices (a small TAK server of MeshFu's own, for ATAK, iTAK and WinTAK), the connection to a TAK Server, management of the official TAK Server, OpenTAKServer and FreeTAKServer, the Mumble voice server, the video relay and the TAK stress test.</p>
+    <p style="margin-top:0.4rem">MeshFu Lite comes with the Meshtastic and MeshCore radio plugins; MeshFu Super has every official plugin, and a Lite install adds them under Plugins. The radio plugins are in the <a href="#radios">radio table</a>. Built into MeshFu itself, and enabled or disabled the same way: the Provisioner (kits of channels, roles, a TAK server and maps, handed over as a printed sheet of QR codes or written straight into a connected radio; it does not flash firmware), node groups, Pins, the Node manager, the Sensor manager, TAK devices (SifuTAK: a small TAK server of MeshFu's own, for ATAK, iTAK and WinTAK), the connection to a TAK Server, management of the official TAK Server, OpenTAKServer and FreeTAKServer, the Mumble voice server, the video relay and the TAK stress test.</p>
     <div class="scroll">
       <table>
         <thead><tr><th>Plugin</th><th>What it does</th></tr></thead>
@@ -117,13 +125,13 @@
           <tr><td>Safety</td><td>People looking after each other: I'm OK, need help or pick me up with one press, check-ins with a trip plan, an &ldquo;Are you OK?&rdquo; sweep, a duress code, net control, geofences, low battery nudges, monthly practice, and cabin and vehicle watch.</td></tr>
           <tr><td>Teams and incidents</td><td>A status board for people, vehicles and teams; the ICS-205 radio plan, ICS-213 messages and ICS-214 activity log of an incident, sent over the mesh and printed; and START triage tags.</td></tr>
           <tr><td>Household</td><td>A family plan printed as a page and wallet cards; our street, where neighbors share what they can offer and what they might need; weekend groups for a trip or an event; and cards that set up a phone or a radio with one scan.</td></tr>
-          <tr><td>Places</td><td>Police, fire, hospitals, shelters, fuel, drinking water and other places on the map, with phone numbers where a source has them, and a list of emergency numbers near you. Works offline once its place files are fetched.</td></tr>
+          <tr><td>Places</td><td>Police, fire, hospitals, shelters, fuel, drinking water and other places on the map, with phone numbers where a source has them, and a list of emergency numbers near you. Each kind of place has its own icon, or a dot, by each person's choice. Place files for Washington DC, every US state but Alaska, and every Canadian province and territory, and public lands for the same US states. Works offline once its place files are fetched.</td></tr>
           <tr><td>Contour lines</td><td>Contour lines from Contournado over any base map, with heights in feet or meters, from a dataset for each administrative division you need. Works offline after that.</td></tr>
           <tr><td>Coverage estimate</td><td>Estimate where each node's signal reaches from the terrain and the node's hardware, draw it on the map, and plan a radio link between two places.</td></tr>
           <tr><td>Plan and print</td><td>Plan routes, print routes and maps, and share routes and offline map exports with users and TAK devices.</td></tr>
           <tr><td>Map files</td><td>GeoTIFF images, GeoPackages, shapefiles and other map files as map layers.</td></tr>
           <tr><td>Handheld radios</td><td>Channel lists for analog handhelds, edited the way CHIRP edits them, and written into radios over their programming cable through CHIRP.</td></tr>
-          <tr><td>Nearby</td><td>Nodes near this server, with distance and bearing.</td></tr>
+          <tr><td>Nearby Nodes</td><td>Nodes near this server, with distance and bearing.</td></tr>
           <tr><td>Radar</td><td>Nodes near this server on a radar-style display, north up.</td></tr>
           <tr><td>Signal log</td><td>Signal quality for each node: the latest packets with their signal readings, and a summary by node.</td></tr>
           <tr><td>Stopwatch and timer</td><td>A stopwatch with laps and a countdown timer with an alarm sound.</td></tr>
@@ -144,9 +152,9 @@
       <table>
         <thead><tr><th>Network</th><th>How it connects</th><th>Messages</th><th>Notes</th></tr></thead>
         <tbody>
-          <tr><td>Meshtastic</td><td>USB, network or Bluetooth</td><td class="yes">Send and receive</td><td>Channels, direct messages, replies, reactions, waypoints, radio settings, backup and restore</td></tr>
+          <tr><td>Meshtastic</td><td>USB, network or Bluetooth</td><td class="yes">Send and receive</td><td>Channels, direct messages, replies, reactions, waypoints, radio settings, backup and restore, settings of other nodes over the air (one node or several at once)</td></tr>
           <tr><td>MeshCore</td><td>USB, network or Bluetooth (companion radio)</td><td class="yes">Send and receive</td><td>Channels, direct messages with delivery confirmation, contacts by card, repeater management</td></tr>
-          <tr><td>Reticulum</td><td>LoRa radios, the local network, the internet, packet radio, through <a href="loom.html">MeshFu Loom</a></td><td class="yes">Send and receive</td><td>Conversations, groups, files and pictures; messages held for people who are offline; Nomad Network pages; voice calls with an add-on. Works with Sideband, MeshChat and Nomad Network. Its license conditions are shown for acceptance when it is enabled</td></tr>
+          <tr><td>Reticulum</td><td>LoRa radios, the local network, the internet, packet radio, through <a href="loom.html">MeshFu Loom</a></td><td class="yes">Send and receive</td><td>Conversations, groups, files and pictures; messages held for people who are offline; Nomad Network pages; voice with an add-on (push to talk over LoRa, calls over faster links). Works with Sideband, MeshChat and Nomad Network. Its license conditions are shown for acceptance when it is enabled</td></tr>
           <tr><td>Meshtastic over MQTT</td><td>An MQTT broker</td><td class="yes">Send and receive</td><td>No radio needed. Sending can be disabled with Listen only</td></tr>
           <tr><td>APRS</td><td>The APRS internet service, or a KISS modem such as Direwolf</td><td class="yes">Send and receive</td><td>Receive only until you give your call sign; then it sends too. An amateur call sign works on either source, a GMRS call sign through a radio modem</td></tr>
           <tr><td>SMS</td><td>A cellular modem in the server</td><td class="yes">Send and receive</td><td>A phone number is a conversation; a group of numbers can be bridged to a mesh channel</td></tr>
@@ -164,7 +172,7 @@
     <div class="cols">
       <div><h3>Bridges</h3><p>A private channel on one mesh can be carried to a private channel on another, in one direction or both, with a rate limit. Open channels are never bridged.</p></div>
       <div><h3>Emergency reports</h3><p>MeshFu reads and writes MECP emergency reports. A MAYDAY or URGENT sounds on every open page, opens an incident, and is resent until someone acknowledges it.</p></div>
-      <div><h3>Airtime is respected</h3><p>Anything MeshFu sends by itself goes through a per-radio limit. Automation rules cannot post to an open channel.</p></div>
+      <div><h3>Airtime is respected</h3><p>Anything MeshFu sends by itself goes through a per-radio limit.</p></div>
     </div>
     <figure class="shot">
       <img class="light" loading="lazy" src="img/chat.png" alt="The MeshFu inbox: a list of conversations on the left and a channel's messages on the right." width="1440" height="900">
@@ -178,10 +186,10 @@
   <div class="wrap">
     <div class="kicker">Maps and routes</div>
     <h2>Plan it, print it, send it</h2>
-    <p class="lede">MeshFu uses map tiles you host yourself, so the map keeps working when the internet does not.</p>
+    <p class="lede">Maps come from files on your own machine, or are fetched through MeshFu once and kept on it, so the map keeps working when the internet does not.</p>
     <div class="pair" style="margin-top:1.8rem">
       <figure class="shot" style="margin-top:0">
-        <img class="light" loading="lazy" src="img/planner.png" alt="The route planner inside MeshFu: a hiking route drawn on a map with distance, time and ascent underneath." width="1500" height="1000">
+        <img class="light" loading="lazy" src="img/planner.png" alt="The route planner inside MeshFu: a hiking route drawn on a map with distance, time and ascent underneath." width="1440" height="900">
       <img class="dark" loading="lazy" src="img/planner-dark.png" alt="The route planner inside MeshFu: a hiking route drawn on a map with distance, time and ascent underneath." width="1440" height="900">
         <figcaption>The route planner is BRouter-Web, served by MeshFu behind its sign-in.</figcaption>
       </figure>
@@ -192,7 +200,8 @@
       </figure>
     </div>
     <div class="cols">
-      <div><h3>Map layers</h3><p>Tile servers, MBTiles and PMTiles files, GeoTIFF, GeoPackage, shapefiles, GeoJSON, KML and GPX, stacked on one map.</p></div>
+      <div><h3>Map sources</h3><p>OpenFreeMap vector base maps, tile servers, MBTiles and PMTiles files, GeoTIFF, GeoPackage, shapefiles, GeoJSON, KML and GPX, stacked on one map. Where a source allows it, an area can be downloaded ahead, by the map view or by a state or town.</p></div>
+      <div><h3>Day and night</h3><p>A Day | Night switch beside Layers. Each side has its own base map and colors: Normal, Dimmed, Dark gray, Red night vision or Inverted. On a vector base map, water, roads and place names have a color and a strength for each side, and so do contour lines and their heights.</p></div>
       <div><h3>Routes that last</h3><p>Plan a route by trail, road or water, save it, open it again later and change it. A saved route can be followed with guidance or sent to radios as waypoints.</p></div>
       <div><h3>Paper</h3><p>Print the area in view as a topographic map sheet at 1:24,000, 1:50,000 or 1:100,000, with or without a route drawn on it.</p></div>
       <div><h3>Share and transfer</h3><p>Routes and offline map files can be shared with users and TAK participants, or put on a Provisioner sheet as a download code that works for a day.</p></div>
@@ -207,51 +216,13 @@
     <h2>A bridge to ATAK, iTAK and WinTAK</h2>
     <p class="lede">MeshFu can connect to a TAK server and show mesh nodes to TAK devices as map markers, and TAK devices to the mesh map. ATAK, iTAK and WinTAK can also connect straight to MeshFu.</p>
     <div class="cols">
+      <div><h3>SifuTAK</h3><p>The TAK parts of MeshFu together. ATAK, iTAK and WinTAK connect straight to MeshFu, which handles their stream, files, enrollment, missions, and groups and roles. Its plugins put casualty reports, contacts beyond the mesh, coverage, drones, hazards, sensors, aircraft and ships, and elevation files on the TAK devices' maps, record and replay what they report, and link the TAK devices of two MeshFu servers over a private mesh channel.</p></div>
       <div><h3>The TAK server you have</h3><p>The official TAK Server, OpenTAKServer or FreeTAKServer. MeshFu connects as one of its users. MeshFu does not install a TAK server: yours is installed by its makers' instructions.</p></div>
       <div><h3>Management</h3><p>Users, certificates, onboarding packages, start and stop, health and backups, for a TAK server that runs in containers on the same machine.</p></div>
       <div><h3>Voice and video</h3><p>A Mumble voice server and a video relay can be started beside the TAK server, each with its joining details ready to hand out.</p></div>
       <div><h3>Onboarding on paper</h3><p>The Provisioner creates a TAK account for each user and prints their enrollment code beside their mesh channels and team role.</p></div>
       <div><h3>Load testing</h3><p>The TAK stress test connects simulated devices that report positions and measures how quickly the server answers, before real users depend on it.</p></div>
     </div>
-  </div>
-</section>
-
-<section id="install">
-  <div class="wrap">
-    <div class="kicker">Install</div>
-    <h2>One folder, one command</h2>
-    <p class="lede">MeshFu runs as a container on Linux. Everything it keeps is in one folder, so moving to another machine means copying that folder. To carry only the settings, export them as one YAML file under Settings, Data, and import it on the new server.</p>
-<pre><span class="c"># with Docker Compose: the repository's compose.yaml in an empty folder</span>
-mkdir meshfu &amp;&amp; cd meshfu
-curl -fsSLO https://raw.githubusercontent.com/meshfu-hq/meshfu/main/compose.yaml
-docker compose up -d
-
-<span class="c"># or from an offline bundle, on Linux or inside WSL 2 on Windows</span>
-./install.sh</pre>
-    <div class="cols">
-      <div><h3>Requirements</h3><p>A Linux machine with Docker Engine 28 or newer. Building the image from source is for developers; the <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/CONTAINER.md">container guide</a> says what it needs. A Raspberry Pi class computer is enough for MeshFu itself; a TAK server beside it needs more.</p></div>
-      <div><h3>Container access</h3><p>The Standard setup runs on the computer's own network and is not privileged. It reaches USB radios, Bluetooth, GPS, printers and radios on the network with no per-machine settings, and nothing else of the machine. The Full setup (<code>./install.sh --full</code>) adds a privileged container with the Docker socket for the voice and video servers and TAK server management. That is full control of the machine.</p></div>
-      <div><h3>First visit</h3><p>The first user to open the page creates the administrator account. After that MeshFu asks once where plugins run, and offers once to set up a TAK server. Nothing else is asked.</p></div>
-    </div>
-    <h3 class="sub" id="container-needs">Printers, GPS and radios from a container</h3>
-    <p style="margin-top:0.4rem">With the compose file that comes with MeshFu (the Standard setup, on the computer's own network), everything in this table works as installed, with nothing to set. A container you set up yourself on a network of its own (a bridge network, as most compose files make) needs each thing handed in.</p>
-    <div class="scroll">
-      <table>
-        <thead><tr><th>To use</th><th>What a container on a network of its own needs</th></tr></thead>
-        <tbody>
-          <tr><td>Radios on the network: a radio with Wi-Fi or Ethernet, meshtasticd, a radio head, an MQTT broker</td><td>Nothing, unless a firewall on the computer limits which networks may reach the radios. Then its rule has to name MeshFu's network; pin that network's range in the compose file so it stays the same.</td></tr>
-          <tr><td>Radios and decoders that send to MeshFu: MeshCom, and the decoders for LoRa by SDR, aircraft and ships, wireless sensors and weather radio alerts</td><td>Publish the port each one sends to, for example <code>ports: ["1799:1799/udp"]</code> for MeshCom.</td></tr>
-          <tr><td>Reticulum's automatic interface (finding nodes on the local network)</td><td>Not possible. Reticulum's TCP and radio interfaces work.</td></tr>
-          <tr><td>USB radios, also ones plugged in later</td><td><code>/dev:/dev</code> and the device rules for serial adapters: <code>device_cgroup_rules: ["c 188:* rmw", "c 166:* rmw"]</code></td></tr>
-          <tr><td>Bluetooth radios</td><td><code>/run/dbus:/run/dbus:ro</code></td></tr>
-          <tr><td>GPS, through gpsd on the computer</td><td>gpsd also listening on the container network's address on the computer, or the small relay that comes in MeshFu's image from the next release. The address in MeshFu can stay <code>127.0.0.1:2947</code>.</td></tr>
-          <tr><td>Printers, through CUPS on the computer</td><td><code>/run/cups:/run/cups:ro</code> (the folder, not the socket file in it), or <code>CUPS_SERVER</code> for a print server elsewhere</td></tr>
-          <tr><td>SMS and a cellular modem's position</td><td><code>/run/dbus:/run/dbus:ro</code> and <code>user: "0:0"</code>, or the modem's GPS through gpsd</td></tr>
-        </tbody>
-      </table>
-    </div>
-    <p style="margin-top:1.2rem">A privileged container does not change this list. Privilege lets a container open the computer's devices. gpsd, the print server, Bluetooth and the modem are programs on the computer that answer on its own <code>127.0.0.1</code> or on a socket file, so what decides whether MeshFu reaches them is its network and the folders handed to it. In MeshFu, Settings, Server, Devices check shows what it reaches and says what to do about the rest; Network check does the same for radios with an address. The lines to copy are in the <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/CONTAINER.md#devices-and-the-computers-services">container guide</a>.</p>
-    <p class="note"><strong>Version 0.99 is a testing preview.</strong> Most features work; some bugs remain in less common setups. The source is at <a href="https://github.com/meshfu-hq/meshfu">github.com/meshfu-hq/meshfu</a>. Tell us what breaks. What comes next is on the <a href="roadmap.html">roadmap</a>, and short answers to common questions are in the <a href="faq.html">FAQ</a>.</p>
   </div>
 </section>
 

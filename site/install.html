@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install MeshFu: one folder, one command</title>
+<meta name="description" content="How to install MeshFu with Docker on Linux or WSL 2: requirements, the Standard and Full setups, the first visit, and what a container needs for printers, GPS and radios.">
+<link rel="canonical" href="https://meshfu.com/install.html">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0f1820">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MeshFu">
+<meta property="og:title" content="Install MeshFu: one folder, one command">
+<meta property="og:description" content="How to install MeshFu with Docker on Linux or WSL 2: requirements, the Standard and Full setups, the first visit, and what a container needs for printers, GPS and radios.">
+<meta property="og:url" content="https://meshfu.com/install.html">
+<meta property="og:image" content="https://meshfu.com/img/og-meshfu.png">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Install MeshFu: one folder, one command">
+<meta name="twitter:description" content="How to install MeshFu with Docker on Linux or WSL 2: requirements, the Standard and Full setups, the first visit, and what a container needs for printers, GPS and radios.">
+<meta name="twitter:image" content="https://meshfu.com/img/og-meshfu.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<script src="theme.js"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="mast">
+  <div class="wrap">
+    <div class="bar">
+      <a class="brand" href="./"><img src="img/logo.svg" alt="">MeshFu</a>
+      <nav aria-label="Pages">
+        <a href="./">MeshFu</a>
+        <a href="install.html">Install</a>
+        <a href="loom.html">Loom</a>
+        <a href="pocket.html">Pocket</a>
+        <a href="radiohead.html">RadioHead</a>
+        <a href="roadmap.html">Roadmap</a>
+        <a href="faq.html">FAQ</a>
+        <a href="licenses.html">Licenses</a>
+      </nav>
+    </div>
+  </div>
+</header>
+<div class="mast hero-band">
+  <div class="wrap">
+    <div class="hero single" id="top">
+      <div>
+        <span class="status">Install</span>
+        <h1>One folder, <em>one command</em></h1>
+        <p>MeshFu runs as a container on Linux, or inside WSL 2 on Windows.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<main>
+<section id="install">
+  <div class="wrap">
+    <h2>Install</h2>
+    <p class="lede">MeshFu runs as a container on Linux. Everything it keeps is in one folder, so moving to another machine means copying that folder. To carry only the settings, export them as one YAML file under Settings, Data, and import it on the new server.</p>
+<pre><span class="c"># with Docker Compose: the repository's compose.yaml in an empty folder</span>
+mkdir meshfu &amp;&amp; cd meshfu
+curl -fsSLO https://raw.githubusercontent.com/meshfu-hq/meshfu/main/compose.yaml
+docker compose up -d
+
+<span class="c"># or from an offline bundle, on Linux or inside WSL 2 on Windows</span>
+./install.sh</pre>
+    <div class="cols">
+      <div><h3>Requirements</h3><p>A Linux machine with Docker Engine 28 or newer. Building the image from source is for developers; the <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/CONTAINER.md">container guide</a> says what it needs. A Raspberry Pi class computer is enough for MeshFu itself; a TAK server beside it needs more.</p></div>
+      <div><h3>Container access</h3><p>The Standard setup runs on the computer's own network and is not privileged. It reaches USB radios, Bluetooth, GPS, printers and radios on the network with no per-machine settings, and nothing else of the machine. The Full setup (<code>./install.sh --full</code>) adds a privileged container with the Docker socket for the voice and video servers and TAK server management. That is full control of the machine.</p></div>
+      <div><h3>First visit</h3><p>The first user to open the page creates the administrator account. After that MeshFu asks once where plugins run, and offers once to set up a TAK server. Nothing else is asked.</p></div>
+    </div>
+    <h3 class="sub" id="container-needs">Printers, GPS and radios from a container</h3>
+    <p style="margin-top:0.4rem">With the compose file that comes with MeshFu (the Standard setup, on the computer's own network), everything in this table works as installed, with nothing to set. A container you set up yourself on a network of its own (a bridge network, as most compose files make) needs each thing handed in.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>To use</th><th>What a container on a network of its own needs</th></tr></thead>
+        <tbody>
+          <tr><td>Radios on the network: a radio with Wi-Fi or Ethernet, meshtasticd, a radio head, an MQTT broker</td><td>Nothing, unless a firewall on the computer limits which networks may reach the radios. Then its rule has to name MeshFu's network; pin that network's range in the compose file so it stays the same.</td></tr>
+          <tr><td>Radios and decoders that send to MeshFu: MeshCom, and the decoders for LoRa by SDR, aircraft and ships, wireless sensors and weather radio alerts</td><td>Publish the port each one sends to, for example <code>ports: ["1799:1799/udp"]</code> for MeshCom.</td></tr>
+          <tr><td>Reticulum's automatic interface (finding nodes on the local network)</td><td>Cannot be used: finding Reticulum nodes automatically needs the computer's own network, which the Standard setup gives. Connecting to a known node by its address (TCP) and LoRa radios work on any network.</td></tr>
+          <tr><td>USB radios, also ones plugged in later</td><td><code>/dev:/dev</code> and the device rules for serial adapters: <code>device_cgroup_rules: ["c 188:* rmw", "c 166:* rmw"]</code></td></tr>
+          <tr><td>Bluetooth radios</td><td><code>/run/dbus:/run/dbus:ro</code></td></tr>
+          <tr><td>GPS, through gpsd on the computer</td><td>gpsd also listening on the container network's address on the computer, or the small relay that comes in MeshFu's image from the next release. The address in MeshFu can stay <code>127.0.0.1:2947</code>.</td></tr>
+          <tr><td>Printers, through CUPS on the computer</td><td><code>/run/cups:/run/cups:ro</code> (the folder, not the socket file in it), or <code>CUPS_SERVER</code> for a print server elsewhere</td></tr>
+          <tr><td>SMS and a cellular modem's position</td><td><code>/run/dbus:/run/dbus:ro</code> and <code>user: "0:0"</code>, or the modem's GPS through gpsd</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p style="margin-top:1.2rem">A privileged container does not change this list. Privilege lets a container open the computer's devices. gpsd, the print server, Bluetooth and the modem are programs on the computer that answer on its own <code>127.0.0.1</code> or on a socket file, so what decides whether MeshFu reaches them is its network and the folders handed to it. In MeshFu, Settings, Server, Devices check shows what it reaches and says what to do about the rest; Network check does the same for radios with an address. The lines to copy are in the <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/CONTAINER.md#devices-and-the-computers-services">container guide</a>.</p>
+    <p class="note"><strong>Version 0.99.2 is a testing preview.</strong> Most features work; some bugs remain in less common setups. The source is at <a href="https://github.com/meshfu-hq/meshfu">github.com/meshfu-hq/meshfu</a>. Tell us what breaks. What comes next is on the <a href="roadmap.html">roadmap</a>, and short answers to common questions are in the <a href="faq.html">FAQ</a>.</p>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p><strong>MeshFu</strong> · <a href="./">Home</a> · <a href="roadmap.html">Roadmap</a> · <a href="licenses.html">Licenses and notices</a> · <a href="https://github.com/meshfu-hq/meshfu/issues/new?template=feature_request.yml">Suggest a feature</a></p>
+    <p>MeshFu is an independent project. It is not affiliated with Meshtastic LLC, the MeshCore project, the Reticulum project, the TAK Product Center or any other organization named on this site.</p>
+    <p>This site sets no cookies of its own. The Ko-fi button is loaded from ko-fi.com.</p>
+  </div>
+</footer>
+
+<div class="kofi-foot" style="text-align:center;padding:0 0 40px">
+  <span id="kofi-image"><a href='https://ko-fi.com/X3U521F6CP' target='_blank' rel='noopener'><img height='36' style='border:0px;height:36px;' src='https://storage.ko-fi.com/cdn/kofi5.png?v=6' border='0' alt='Support this project at ko-fi.com' /></a></span>
+  <script type='text/javascript' src='https://storage.ko-fi.com/cdn/widget/Widget_2.js'></script>
+  <script type='text/javascript'>
+    if (window.kofiwidget2) {
+      kofiwidget2.init('Support this project on Ko-fi', '#72a4f2', 'X3U521F6CP');
+      kofiwidget2.draw();
+      document.getElementById('kofi-image').hidden = true; // the button stands in for the picture
+    }
+  </script>
+</div>
+</body>
+</html>

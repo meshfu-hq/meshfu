@@ -29,11 +29,14 @@ a { color: var(--signal); text-underline-offset: 0.15em; }
 a:focus-visible, summary:focus-visible { outline: 3px solid var(--beacon); outline-offset: 2px; }
 .wrap { max-width: 68rem; margin: 0 auto; padding: 0 1.25rem; }
 h1, h2, h3 { font-family: var(--display); font-weight: 700; letter-spacing: -0.01em; text-wrap: balance; margin: 0; }
-p { margin: 0; max-width: 65ch; }
+p { margin: 0; }
 code, .mono { font-family: var(--display); font-size: 0.9em; }
 
 /* masthead */
 .mast { background: var(--night); color: var(--night-ink); }
+/* the menu bar stays at the top while the page scrolls */
+header.mast { position: sticky; top: 0; z-index: 50; box-shadow: 0 1px 0 #22313f; }
+html { scroll-padding-top: 4.5rem; }
 .bar { display: flex; align-items: center; gap: 1.25rem; padding: 0.9rem 0; flex-wrap: wrap; }
 .brand { display: flex; align-items: center; gap: 0.6rem; font-family: var(--display); font-weight: 700; font-size: 1.25rem; color: var(--night-ink); text-decoration: none; margin-right: auto; }
 .brand img { width: 2rem; height: 2rem; }
@@ -118,3 +121,5 @@ h1.pagetitle { font-size: clamp(1.5rem, 3.2vw, 2.1rem); line-height: 1.15; margi
 .faq details { margin-top: 0.7rem; }
 .faq details p { padding: 0 0.9rem 0.85rem; color: var(--soft); }
 .faq summary { font-size: 0.95rem; }
+/* phones: the pinned menu is one row that scrolls sideways */
+@media (max-width: 760px) { .bar { flex-wrap: nowrap; gap: 0.8rem; padding: 0.6rem 0; }  .brand { font-size: 1.05rem; flex: none; } .bar nav { flex: 1; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .bar nav a { flex: none; } html { scroll-padding-top: 3.5rem; } }
