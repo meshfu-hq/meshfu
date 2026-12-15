@@ -12009,5 +12009,9 @@
  "tiles": "tuiles",
  "map data of": "données de carte du",
  "Remove the region \"{name}\" and its light and dark base maps?": "Retirer la région « {name} » et ses fonds de carte clair et sombre ?",
- "Choose a region's light or dark base map under Base maps, or for day and night in the map's Layers panel.": "Choisissez le fond de carte clair ou sombre d'une région dans Fonds de carte, ou pour le jour et la nuit dans le panneau Couches de la carte."
+ "Choose a region's light or dark base map under Base maps, or for day and night in the map's Layers panel.": "Choisissez le fond de carte clair ou sombre d'une région dans Fonds de carte, ou pour le jour et la nuit dans le panneau Couches de la carte.",
+ "Administrative district": "District administratif",
+ "Administrative district…": "District administratif…",
+ "The whole district": "Tout le district",
+ "Choose an administrative district.": "Choisissez un district administratif."
 }

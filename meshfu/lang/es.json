@@ -12012,5 +12012,9 @@
  "tiles": "teselas",
  "map data of": "datos del mapa del",
  "Remove the region \"{name}\" and its light and dark base maps?": "¿Quitar la región «{name}» y sus mapas base claro y oscuro?",
- "Choose a region's light or dark base map under Base maps, or for day and night in the map's Layers panel.": "Elija el mapa base claro u oscuro de una región en Mapas base, o para el día y la noche en el panel Capas del mapa."
+ "Choose a region's light or dark base map under Base maps, or for day and night in the map's Layers panel.": "Elija el mapa base claro u oscuro de una región en Mapas base, o para el día y la noche en el panel Capas del mapa.",
+ "Administrative district": "Distrito administrativo",
+ "Administrative district…": "Distrito administrativo…",
+ "The whole district": "Todo el distrito",
+ "Choose an administrative district.": "Elija un distrito administrativo."
 }

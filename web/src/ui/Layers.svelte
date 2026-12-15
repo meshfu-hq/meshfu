@@ -183,9 +183,9 @@
               {#if areaMode === 'district'}
                 {#if divisions.length}
                   <div class="row small wrap" style="margin-top:0.4em">
-                    <select bind:value={divCode} onchange={() => pickDivision(l)} aria-label="State" style="width:auto"><option value="">Choose a state…</option>
+                    <select bind:value={divCode} onchange={() => pickDivision(l)} aria-label="Administrative district" style="width:auto;max-width:100%"><option value="">Administrative district…</option>
                       {#each divisions as d (d.admin)}<option value={d.admin}>{d.name}</option>{/each}</select>
-                    {#if districts.length}<select bind:value={distPick} onchange={() => refreshEst(l)} aria-label="District" style="width:auto"><option value="">The whole state</option>
+                    {#if districts.length}<select bind:value={distPick} onchange={() => refreshEst(l)} aria-label="Municipality" style="width:auto;max-width:100%"><option value="">The whole district</option>
                       {#each districts as d, i (i)}<option value={String(i)}>{d.name} ({d.kind || d.level})</option>{/each}</select>{/if}
                   </div>
                 {:else}<p class="small soft">No district boundaries are on this server yet. Fetch them under Settings, Place names.</p>{/if}

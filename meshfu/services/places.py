@@ -63,6 +63,19 @@ DIVISIONS = {"AL": ("01", "Alabama"), "AK": ("02", "Alaska"), "AZ": ("04", "Ariz
              "WI": ("55", "Wisconsin"), "WY": ("56", "Wyoming"), "PR": ("72", "Puerto Rico")}
 
 
+def _district_bounds():
+    """Each division's outline box [w, s, e, n], carried with MeshFu (from the US Census Bureau's state boundaries, 2023;
+    Alaska's cut at 180°), so a map can be downloaded for any of them with no boundary files here."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "district_bounds.json"), encoding="utf-8") as fh:
+            return {k: v for k, v in json.load(fh).items() if isinstance(v, list) and len(v) == 4}
+    except (OSError, ValueError):
+        return {}
+
+
+DISTRICT_BOUNDS = _district_bounds()
+
+
 def read_shapes(shp, dbf):
     """The polygons of a shapefile with their attributes: [(attributes, rings)], each ring a list of (lon, lat).
     Reads the two parts that matter (.shp and .dbf); anything that is not a polygon is left out."""

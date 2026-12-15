@@ -14,17 +14,18 @@
   const admin = $derived(app.me?.role === 'admin')
   let regions = $state<any[]>([]), job = $state<any>({ state: 'idle' })
   let name = $state(''), area = $state<'view' | 'district'>('view'), maxzoom = $state(14), plan = $state<any>(null), busy = $state(false)
-  let divisions = $state<any[]>([]), districts = $state<any[]>([]), divCode = $state(''), distPick = $state('')
+  // by district: every administrative district MeshFu knows, each with its outline box (carried with MeshFu)
+  let divisions = $state<any[]>([]), divCode = $state('')
   const DETAIL: [number, string][] = [[12, 'Towns and main roads'], [13, 'All roads'], [14, 'Streets and paths (recommended)'], [15, 'Full detail: every building and path']]
   async function load() { const v = await api('/api/regions').catch(() => null); if (v) { regions = v.regions; job = v.job } }
   onMount(() => { load(); const id = setInterval(() => { if (job?.state === 'running') load() }, 1500); return () => clearInterval(id) })
   async function loadDivisions() { if (!divisions.length) divisions = (await api('/api/districts').catch(() => null))?.divisions || [] }
-  async function pickDivision() { distPick = ''; districts = []; plan = null; if (divCode) districts = (await api('/api/districts?admin=' + encodeURIComponent(divCode)).catch(() => null))?.districts || [] }
-  const bounds = $derived(area === 'view' ? app.mapView?.bounds || null : !divCode ? null : distPick === '' ? divisions.find((d) => d.admin === divCode)?.bounds || null : districts[Number(distPick)]?.bounds || null)
-  const areaName = $derived(area !== 'district' || !divCode ? '' : distPick === '' ? divisions.find((d) => d.admin === divCode)?.name || '' : districts[Number(distPick)]?.name || '')
+  const division = $derived(divisions.find((d) => d.admin === divCode))
+  const bounds = $derived(area === 'view' ? app.mapView?.bounds || null : division?.bounds || null)
+  const areaName = $derived(area === 'district' ? division?.name || '' : '')
   const mb = (b: number) => (b < 1e9 ? (b / 1e6).toLocaleString(locale(), { maximumFractionDigits: 1 }) + ' MB' : (b / 1e9).toLocaleString(locale(), { maximumFractionDigits: 2 }) + ' GB')
   async function check() {
-    if (!bounds) { say(area === 'view' ? 'Open the map and move to the area first.' : 'Choose a state or district.'); return }
+    if (!bounds) { say(area === 'view' ? 'Open the map and move to the area first.' : 'Choose an administrative district.'); return }
     busy = true; plan = null
     plan = await attempt(() => api('/api/regions/plan', 'POST', { bounds, maxzoom }))
     busy = false
@@ -64,14 +65,12 @@
       <label>{t('Name')} <input bind:value={name} maxlength="50" placeholder={areaName || 'For example: Vermont'} /></label>
       <div class="row wrap">
         <label class="row pick"><input type="radio" name="rg-area" checked={area === 'view'} onchange={() => { area = 'view'; plan = null }} style="width:auto" /> {t('The area the map shows')}</label>
-        <label class="row pick"><input type="radio" name="rg-area" checked={area === 'district'} onchange={() => { area = 'district'; plan = null; loadDivisions() }} style="width:auto" /> {t('A state or a town')}</label>
+        <label class="row pick"><input type="radio" name="rg-area" checked={area === 'district'} onchange={() => { area = 'district'; plan = null; loadDivisions() }} style="width:auto" /> {t('An administrative district')}</label>
       </div>
       {#if area === 'district'}
         <div class="row wrap">
-          <select bind:value={divCode} onchange={pickDivision} aria-label={t('State')} style="width:auto"><option value="">{t('State…')}</option>{#each divisions as d (d.admin)}<option value={d.admin}>{d.name}</option>{/each}</select>
-          {#if districts.length}<select bind:value={distPick} onchange={() => (plan = null)} aria-label={t('District')} style="width:auto"><option value="">{t('The whole state')}</option>{#each districts as d, i (i)}<option value={String(i)}>{d.name} ({d.kind || d.level})</option>{/each}</select>{/if}
+          <select bind:value={divCode} onchange={() => (plan = null)} aria-label={t('Administrative district')} style="width:auto;max-width:100%"><option value="">{t('Administrative district…')}</option>{#each divisions as d (d.admin)}<option value={d.admin}>{d.name}</option>{/each}</select>
         </div>
-        {#if !divisions.length}<p class="small soft">{t('States and towns come from the place names on this server (Settings, Place names).')}</p>{/if}
       {:else}<p class="small soft">{app.mapView ? t('The area the main map shows now.') : t('Open the map and move to the area first.')}</p>{/if}
       <label>{t('Detail')} <select bind:value={maxzoom} onchange={() => (plan = null)} style="width:auto">{#each DETAIL as [z, label] (z)}<option value={z}>{t(label)}</option>{/each}</select></label>
       <div class="row wrap">

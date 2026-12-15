@@ -42,7 +42,7 @@ from . import lock_routes
 from ..services.plugins import Plugins, PluginError, BUILT
 from ..services.dark import Dark
 from ..services.takserver import TakServer, TakServerError
-from ..services.places import DIVISIONS, Places
+from ..services.places import DISTRICT_BOUNDS, DIVISIONS, Places
 from ..services.variables import Variables
 from ..services.layers import Layers, LayerError, CATALOG, TYPES as LAYER_TYPES
 from ..services.offline_maps import OfflineMaps
@@ -4047,11 +4047,18 @@ def create_app(cfg, host_options=None):
 
     @app.get("/api/districts")
     def districts_list(admin: str = "", who=viewer):
-        """Administrative districts a map can be downloaded for, from the boundary files kept here (Settings, Place names): no
-        division given, the divisions; a division (VT, NH...), its towns and places, each with its bounds."""
+        """Administrative districts a map can be downloaded for. No division given: every one MeshFu knows, each with its
+        bounds (from its boundary files when they are here, else from the outline box MeshFu carries,
+        district_bounds.json). A division (VT, NH...): its towns and places from the boundary files kept here
+        (Settings, Place names), each with its bounds."""
         if admin and (admin not in DIVISIONS):
             raise HTTPException(404, "No boundaries for that division.")
-        return {"admin": admin, ("districts" if admin else "divisions"): places.districts(admin or None)}
+        if admin:
+            return {"admin": admin, "districts": places.districts(admin)}
+        here = {d["admin"]: d for d in places.districts(None)}
+        out = [dict(here.get(code) or {"admin": code, "name": name, "areas": 0}, bounds=(here.get(code) or {}).get("bounds") or box)
+               for code, (_fips, name) in DIVISIONS.items() for box in [DISTRICT_BOUNDS.get(code)] if box or code in here]
+        return {"admin": "", "divisions": sorted(out, key=lambda d: d["name"])}
 
     offline_routes.attach(app, offline_maps, viewer, admin, store.audit)
     voice_bridge_routes.attach(app, voice_bridges, viewer, admin, store.audit)

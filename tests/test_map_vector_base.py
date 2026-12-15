@@ -202,6 +202,10 @@ def test_a_download_within_the_limits_gets_everything_it_needs(client, stand):
 
 def test_the_districts_a_download_can_be_chosen_by(client):
     places = client.app.state.places
+    # with no boundary files here, every district is still listed, with the outline box MeshFu carries
+    first = {d["admin"]: d for d in client.get("/api/districts", headers=H).json()["divisions"]}
+    assert len(first) == 52 and first["VT"]["bounds"] == [-73.437, 42.727, -71.494, 45.015] and first["VT"]["areas"] == 0
+    assert first["AK"]["bounds"][2] < 0                                 # Alaska's box stops at 180°, not round the globe
     ring = lambda w, s, e, n: [[(w, s), (e, s), (e, n), (w, n), (w, s)]]
     places.add_bounds("VT", "cousub", [({"NAMELSAD": "Barre town", "NAME": "Barre"}, ring(-72.6, 44.1, -72.4, 44.3)),
                                        ({"NAMELSAD": "Berlin town", "NAME": "Berlin"}, ring(-72.8, 44.2, -72.6, 44.4))], "test")

@@ -373,7 +373,7 @@ export const HELP: HelpSection[] = [
       {
         id: 'off-prepare', title: 'What to fetch while you have the internet',
         paras: [
-          'The map of your area, under Map Settings: Download a region keeps a full base map of a state or town, at every zoom level, as a light and a dark base map that need no internet. Check the size first: a state such as Vermont is about 65 MB with streets and paths, 130 MB with every building.',
+          'The map of your area, under Map Settings: Download a region keeps a full base map of an administrative district or of the area the map shows, at every zoom level, as a light and a dark base map that need no internet. Check the size first: a state such as Vermont is about 65 MB with streets and paths, 130 MB with every building.',
           'Some map sources, such as the OpenStreetMap tile servers, may not be downloaded ahead by their terms; what you have looked at is still kept and shown without the internet.',
           "Place names and your administrative division's municipal boundaries, under Admin, Place names.",
           "Contour lines and Places for your administrative division, on those plugins' pages.",
