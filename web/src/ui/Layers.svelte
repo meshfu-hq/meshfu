@@ -11,6 +11,7 @@
   import OfflineMaps from './OfflineMaps.svelte'
   import RegionMaps from './RegionMaps.svelte'
   import PluginPane2 from './PluginPane2.svelte'
+  import MapPlugins from './MapPlugins.svelte'
 
   const admin = $derived(app.me.role === 'admin')
   let info = $state<any>(null), kind = $state('xyz'), name = $state(''), url = $state(''), role = $state('base'), ahead = $state(false), refresh = $state(0)
@@ -41,9 +42,12 @@
   const size = (n: number) => (n < 1048576 ? Math.round(n / 1024) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB')
   const TYPE: Record<string, string> = { xyz: 'Tile server', wms: 'WMS', mbtiles: 'MBTiles file', geojson: 'GeoJSON file', kml: 'KML file', gpx: 'GPX file', pmtiles: 'PMTiles archive', geotiff: 'Georeferenced picture', 'gpkg-tiles': 'GeoPackage tiles', style: 'Vector map style' }
   // the list sorts by anything it shows; its own order is the draw order, the only one the arrows can change
-  // Map Settings has two parts: the map sources, and the Places plugin's page as "Place Icons" (when Places is enabled)
-  const places = $derived(app.plugins.some((p) => p.id === 'structures' && p.enabled))
-  let part = $state<'sources' | 'icons'>(location.hash === '#layers-icons' ? 'icons' : 'sources')
+  // Map Settings: the map sources, and the pages of the map plugins that are enabled, each as a tab of its own
+  const MAP_TABS: [string, string, string][] = [['icons', 'structures', 'Place Icons'], ['contours', 'contours', 'Contour lines'], ['weather', 'weather', 'Weather']]
+  const tabs = $derived(MAP_TABS.filter(([, id]) => app.plugins.some((p) => p.id === id && p.enabled)))
+  let part = $state<string>(location.hash.startsWith('#layers-') ? location.hash.slice(8) : 'sources')
+  const shown = $derived(tabs.find(([k]) => k === part))
+  function openPlugin(id: string) { const tab = MAP_TABS.find(([, pid]) => pid === id); if (tab) part = tab[0]; else app.tab = 'plugin:' + id }
   const layerSort = sorter<any>('layers-list', {
     order: { label: 'Draw order', get: (l) => (info?.layers || []).indexOf(l), kind: 'order' },
     name: { label: 'Name', get: (l) => l.name },
@@ -223,17 +227,18 @@
 
 <div class="page">
   <h2>{t('Map Settings')}</h2>
-  {#if places}
+  {#if tabs.length}
     <div class="row parts" role="tablist" aria-label="Map Settings">
-      <button role="tab" aria-selected={part === 'sources'} class:on={part === 'sources'} onclick={() => (part = 'sources')}>{t('Map sources')}</button>
-      <button role="tab" aria-selected={part === 'icons'} class:on={part === 'icons'} onclick={() => (part = 'icons')}>{t('Place Icons')}</button>
+      <button role="tab" aria-selected={!shown} class:on={!shown} onclick={() => (part = 'sources')}>{t('Map sources')}</button>
+      {#each tabs as [k, , label] (k)}<button role="tab" aria-selected={shown?.[0] === k} class:on={shown?.[0] === k} onclick={() => (part = k)}>{t(label)}</button>{/each}
     </div>
   {/if}
-  {#if places && part === 'icons'}
-    <div class="icons-part"><PluginPane2 id="structures" /></div>
+  {#if shown}
+    {#key shown[1]}<div class="icons-part"><PluginPane2 id={shown[1]} /></div>{/key}
   {:else}
   <p class="small soft">All maps are fetched through this server and stored on it, so devices that can only reach this server still get them, and anything viewed once is available offline. Choose the base map and overlays from "Layers" on the map.</p>
 
+  <MapPlugins onopen={openPlugin} />
   <RegionMaps />
   <OfflineMaps layers={info?.layers || []} />
 

@@ -131,7 +131,7 @@ has no written description yet. 462 routes.
 
 | Method | Path | Role | Plugin | What it does |
 |---|---|---|---|---|
-| GET | `/api/districts` | viewer |  | Administrative districts a map can be downloaded for. No division given: every one MeshFu knows, each with its bounds (from its boundary files when they are here, else from the outline box MeshFu carries, district_bounds.json). A division (VT, NH...): its towns and places from the boundary files kept here (Settings, Place names), each with its bounds. |
+| GET | `/api/districts` | viewer |  | Areas a map can be downloaded for. No division given: every administrative district MeshFu knows (US states, DC, Puerto Rico), each with its bounds (from its boundary files when they are here, else from the outline box MeshFu carries, district_bounds.json), and every country with its box (country_bounds.json). A division (VT, NH...): its towns and places from the boundary files kept here (Settings, Place names), each with its bounds. |
 
 ## drawings
 

@@ -76,6 +76,19 @@ def _district_bounds():
 DISTRICT_BOUNDS = _district_bounds()
 
 
+def _country_bounds():
+    """Each country's box, as published by country-bounding-boxes (Natural Earth 110m, admin 0; the Unlicense), unchanged:
+    {ISO code: (name, [w, s, e, n])}. A country across 180° (Russia, Fiji, Antarctica) has a box round the globe."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "country_bounds.json"), encoding="utf-8") as fh:
+            return {k: (v[0], v[1]) for k, v in json.load(fh).items() if isinstance(v, list) and len(v) == 2 and len(v[1]) == 4}
+    except (OSError, ValueError):
+        return {}
+
+
+COUNTRY_BOUNDS = _country_bounds()
+
+
 def read_shapes(shp, dbf):
     """The polygons of a shapefile with their attributes: [(attributes, rings)], each ring a list of (lon, lat).
     Reads the two parts that matter (.shp and .dbf); anything that is not a polygon is left out."""

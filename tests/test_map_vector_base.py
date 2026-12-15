@@ -206,6 +206,8 @@ def test_the_districts_a_download_can_be_chosen_by(client):
     first = {d["admin"]: d for d in client.get("/api/districts", headers=H).json()["divisions"]}
     assert len(first) == 52 and first["VT"]["bounds"] == [-73.437, 42.727, -71.494, 45.015] and first["VT"]["areas"] == 0
     assert first["AK"]["bounds"][2] < 0                                 # Alaska's box stops at 180°, not round the globe
+    countries = {c["code"]: c for c in client.get("/api/districts", headers=H).json()["countries"]}
+    assert len(countries) == 173 and countries["DE"] == {"code": "DE", "name": "Germany", "bounds": [5.99, 47.3, 15.02, 54.98]}     # as published
     ring = lambda w, s, e, n: [[(w, s), (e, s), (e, n), (w, n), (w, s)]]
     places.add_bounds("VT", "cousub", [({"NAMELSAD": "Barre town", "NAME": "Barre"}, ring(-72.6, 44.1, -72.4, 44.3)),
                                        ({"NAMELSAD": "Berlin town", "NAME": "Berlin"}, ring(-72.8, 44.2, -72.6, 44.4))], "test")
