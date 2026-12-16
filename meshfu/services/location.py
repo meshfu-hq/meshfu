@@ -175,6 +175,7 @@ class Location:
         self.via = {}                               # kind -> the address it is read at, when not the one set
         self.best = None
         self._tasks, self._written = [], {}
+        self._given_again = set()                   # waiting sources given their last position again (see _on_event)
         self._mmcli = mmcli or shutil.which("mmcli")
         self.modem_timeout = 15                  # seconds an mmcli call may take before it is stopped
         self.follow_s = lambda: FOLLOW_S         # set by the server: how often, at most, a following radio is rewritten
@@ -271,6 +272,22 @@ class Location:
                 self._follow()
             except RuntimeError:
                 pass                                 # not on the server's own loop: the next fix or state brings it
+        # a source that waits for a position to begin (online aircraft and ships) and was given one once, not kept
+        # updated: given the same one again after a restart (the driver keeps it only in memory, so every restart of
+        # MeshFu left it waiting until someone gave it again). Only to a source that says it waits, so no radio's own
+        # settings are written at each start.
+        if kind == "status" and radio_id and (data or {}).get("state") == "connected":
+            self._given_again.discard(radio_id)      # it has its area; should it wait again later (its driver restarted), again
+        if kind == "status" and radio_id and (data or {}).get("state") == "connecting" \
+                and str((data or {}).get("error") or "").startswith("Waiting for a position") \
+                and not (self.conf.get("follow") or {}).get(radio_id) and (self.conf.get("written") or {}).get(radio_id) \
+                and radio_id not in self._given_again:
+            self._given_again.add(radio_id)
+            lat, lon = self.conf["written"][radio_id][:2]
+            try:
+                asyncio.get_running_loop().create_task(self._give_again(radio_id, lat, lon))
+            except RuntimeError:
+                self._given_again.discard(radio_id)  # not on the server's own loop: its next word about its state brings it
         # a radio's own position counts as a source when it comes from the radio itself, not from what this server wrote to it
         if kind == "node" and radio_id and data and data.get("lat") is not None:
             p = self.radios.host.get(radio_id)
@@ -278,6 +295,12 @@ class Location:
             echo = wrote and distance_m((data["lat"], data["lon"]), wrote) < 30
             if p and p.status.get("me", {}).get("id") == data.get("node_id") and not echo and not (self.conf.get("follow") or {}).get(radio_id):
                 self.offer("radio", data["lat"], data["lon"], data.get("alt"), who=radio_id, t=data.get("pos_time"))
+
+    async def _give_again(self, radio_id, lat, lon):
+        try:
+            await self.radios.proc(radio_id).call("set_position", lat=lat, lon=lon, alt=None)
+        except Exception:
+            self._given_again.discard(radio_id)
 
     def _follow(self):
         """Keep the radios that follow the server set to where the server is."""

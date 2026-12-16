@@ -419,6 +419,10 @@ def main():
     async def limited(request, exc):
         return JSONResponse({"detail": str(exc), "code": "rate_limited"}, 429)
 
+    @app.exception_handler(OverflowError)
+    async def out_of_range(request, exc):                # an id or number too large for SQLite or the clock
+        return JSONResponse({"detail": "A number in the request is out of range."}, 400)
+
     link.http = lambda req: asgi_call(app, loop, req)
     link.write({"ready": True})
     async def starts():                                  # start hooks run in the plugin's own process, on its event loop:

@@ -45,4 +45,4 @@ def attach(app, store, hearme, viewer, operator, RadioError):
     def my_mesh(days: int | None = None, who=viewer):
         """My mesh: messages sent and received, nodes heard, the friend heard most, the busiest day and the furthest
         message, from what is kept (since days ago, or all of it)."""
-        return hearme.my_mesh(days if days and days > 0 else None)
+        return hearme.my_mesh(min(days, 36500) if days and days > 0 else None)

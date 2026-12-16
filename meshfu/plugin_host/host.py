@@ -1111,7 +1111,10 @@ class Ctx:
 
     def _check(self, want, account=None):
         try:
-            return S.check(self._host.granted(self.id, account or self._account), want)
+            try:
+                return S.check(self._host.granted(self.id, account or self._account), want)
+            except S.ScopeError:                     # a radio or node id from a request that cannot be one: not granted
+                raise S.PermissionDenied(str(want)[:120], "Not something this plugin can be granted: %s" % str(want)[:120])
         except S.PermissionDenied:
             self._host.store.audit(self.id, "permission denied", want)
             pub = self._host.providers.get("publish")

@@ -467,6 +467,12 @@ def create_app(cfg, host_options=None):
                                  installed=bool(e and not e.reason), available=bool(e and not e.reason) or bool(source), source=source,
                                  mode=plugin_web.mode(store)), 409)
 
+    @app.exception_handler(OverflowError)
+    async def out_of_range(request, exc):
+        """A number too large for the database or the clock (an id or a count of days typed or sent by anyone): the
+        request is wrong, not the server."""
+        return JSONResponse({"detail": "A number in the request is out of range."}, 400)
+
     @app.exception_handler(AuthError)
     async def auth_error(request, exc):
         return JSONResponse({"detail": str(exc)}, 400)
@@ -1057,7 +1063,7 @@ def create_app(cfg, host_options=None):
     def people_export(format: str = "vcf", ids: str = "", who=operator):
         """All contacts, or those in ids (1,2,3), as vCards (.vcf) or CSV in MeshFu's columns."""
         lock.need("export")
-        want = {int(x) for x in ids.split(",") if x.strip().isdigit()}
+        want = {int(x) for x in ids.split(",") if x.strip().isascii() and x.strip().isdigit()}
         rows = [p for p in store.people() if not want or p["id"] in want]
         if format == "csv":
             return Response(C.to_csv(rows), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="meshfu-contacts.csv"'})

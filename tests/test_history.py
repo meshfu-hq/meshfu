@@ -9,7 +9,7 @@ from meshfu.services.history import History, conv_key
 
 from test_services import H, client, wait  # noqa: F401  (the fixture)
 
-NOW = 1_800_000_000.0
+NOW = float(int(time.time()))        # now: MeshFu stores no packet dated far ahead of its clock
 OLD = NOW - 3 * 86400              # well past the window
 NEW = NOW - 600                    # inside it
 

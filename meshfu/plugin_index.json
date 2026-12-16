@@ -431,7 +431,7 @@
   "id": "radio-lora-sdr",
   "name": "LoRa by SDR",
   "about": "Receive Meshtastic LoRa traffic with a software-defined radio (receive only)",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": [
    "driver"
   ],
@@ -470,7 +470,7 @@
   "id": "radio-meshtastic",
   "name": "Meshtastic radios",
   "about": "Meshtastic radios over USB, the network or Bluetooth, with push-to-talk voice that stock Meshtastic's Audio module hears",
-  "version": "1.1.7",
+  "version": "1.1.8",
   "kind": [
    "driver"
   ],
@@ -483,7 +483,7 @@
   "id": "radio-meshtastic-mqtt",
   "name": "Meshtastic over MQTT",
   "about": "Meshtastic channels through an MQTT broker, with no radio",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": [
    "driver"
   ],
@@ -522,7 +522,7 @@
   "id": "radio-sensors",
   "name": "Wireless sensors",
   "about": "Weather stations, thermometers, rain gauges and other wireless sensors, received with an SDR receiver through rtl_433, in Telemetry",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": [
    "driver"
   ],
@@ -548,7 +548,7 @@
   "id": "radio-traffic",
   "name": "Aircraft and ships",
   "about": "Aircraft (ADS-B) and ships (AIS) from decoders on the network, or from free online services (adsb.lol, adsb.fi, Open Waters)",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "kind": [
    "driver"
   ],

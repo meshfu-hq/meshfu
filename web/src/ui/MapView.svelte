@@ -459,7 +459,11 @@
       const icon = n.icon || (n.role === 'aircraft' ? '✈️' : n.role === 'ship' ? '🚢' : '')
       dot.classList.toggle('pic', !!n.picture); dot.classList.toggle('ico', !n.picture && !!icon)
       dot.style.backgroundImage = n.picture ? `url(/api/pictures/${n.picture})` : ''
-      dot.textContent = !n.picture && icon ? icon : ''
+      // an aircraft's own symbol turns to point the way it flies (no separate arrow); other icons stay upright
+      const plane = !n.picture && !n.icon && n.role === 'aircraft'
+      if (plane) { if (!dot.querySelector('.craft')) { dot.textContent = ''; const c = document.createElement('span'); c.className = 'craft'; c.textContent = icon; dot.append(c) } }
+      else dot.textContent = !n.picture && icon ? icon : ''
+      dot.classList.toggle('plane', plane)
       dot.style.borderColor = n.picture || icon ? nodeColor(n) : ''
       dot.style.background = n.picture ? '' : icon ? 'transparent' : batteryLow(n.battery) ? '#c0392b' : nodeColor(n)
       if (n.picture) dot.style.backgroundImage = `url(/api/pictures/${n.picture})`
@@ -1579,6 +1583,9 @@
   :global(.node-dot.moving)::after { content: ''; position: absolute; left: 50%; top: 50%; width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent;
     border-bottom: 9px solid var(--accent); transform: translate(-50%, -50%) rotate(calc(var(--course, 0deg) - var(--map-bearing, 0deg))) translateY(-19px);
     filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #000); pointer-events: none; }
+  /* an aircraft points its nose along its course; the ✈️ symbol points up and to the right (45°), hence the turn back */
+  :global(.node-dot .craft) { display: inline-block; transform: rotate(calc(var(--course, 45deg) - var(--map-bearing, 0deg) - 45deg)); transition: transform 0.4s; }
+  :global(.node-dot.plane.moving)::after { display: none; }
   /* nodes fanned out of a pile: their legs and the central point (their shared spot) */
   :global(.fan-hub) { width: 0; height: 0; pointer-events: none; }
   :global(.fan-hub svg) { position: absolute; transform: translate(-50%, -50%); overflow: visible; }

@@ -2,7 +2,7 @@
 messages and readings are the facts a driver read out of that packet, written in the same transaction.
 
 Schema changes are numbered steps, each with the way back, so a step can be undone (Store.migrate(to=n))."""
-import json, os, sqlite3, threading, time
+import math, json, os, sqlite3, threading, time
 
 # (up, down). Never edit a step that has shipped: add a new one.
 STEPS = [
@@ -229,11 +229,18 @@ class Store:
 
     def _all(self, sql, args=()):
         with self._lock:
-            return self._opened([dict(r) for r in self._db.execute(sql, args).fetchall()])
+            try:
+                rows = self._db.execute(sql, args).fetchall()
+            except OverflowError:               # a number beyond SQLite's 64 bits (an id typed or sent by anyone): in no row
+                return []
+            return self._opened([dict(r) for r in rows])
 
     def _one(self, sql, args=()):
         with self._lock:
-            r = self._db.execute(sql, args).fetchone()
+            try:
+                r = self._db.execute(sql, args).fetchone()
+            except OverflowError:
+                return None
             return self._opened([dict(r)])[0] if r else None
 
     def _run(self, sql, args=()):
@@ -339,7 +346,10 @@ class Store:
     # ---- the packet log and what is read out of it
     def record_packet(self, radio_id, pkt):
         """Store one packet and its facts. Returns the events to announce: [(kind, data)]."""
-        t = pkt.get("t") or time.time()
+        now = time.time()
+        t = pkt.get("t")
+        if not isinstance(t, (int, float)) or not 0 < t <= now + 300:     # no time, or a clock far ahead: as it arrives
+            t = now
         raw = pkt.get("raw")
         events = []
         with self.tx() as db:
@@ -375,6 +385,9 @@ class Store:
         if kind == "node":
             return [("node", self._upsert_node(db, radio_id, f["node_id"], t, f, pkt))]
         if kind == "position":
+            lat, lon = f.get("lat"), f.get("lon")
+            if not (isinstance(lat, (int, float)) and isinstance(lon, (int, float)) and -90 <= lat <= 90 and -180 <= lon <= 180):
+                return []                       # no place on Earth (NaN fails these too): from any driver, not kept
             ft = f.get("t") or t
             if f.get("once") and db.execute("SELECT 1 FROM positions WHERE radio_id=? AND node_id=? AND t>=?", (radio_id, f["node_id"], ft)).fetchone():
                 return []                       # already have this one, or a newer one
@@ -423,7 +436,7 @@ class Store:
             return [("waypoints", None)]
         if kind == "metric":
             for k, v in (f.get("values") or {}).items():
-                if v is not None:
+                if isinstance(v, (int, float)) and math.isfinite(v):          # infinity cannot be shown or sent as JSON
                     db.execute("INSERT INTO metrics (radio_id, node_id, t, key, value) VALUES (?,?,?,?,?)", (radio_id, f["node_id"], f.get("t") or t, k, float(v)))
             return []
         if kind == "ack":
