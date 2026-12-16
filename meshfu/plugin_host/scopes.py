@@ -57,6 +57,10 @@ class ScopeError(ValueError):
     pass
 
 
+class CompanionError(RuntimeError):
+    """A plugin's companion container did not answer, or not usably. Answered as HTTP 502 (504 when it was too slow)."""
+
+
 class PermissionDenied(Exception):
     """A call outside the grants. Answered as HTTP 403 with code permission_denied."""
 

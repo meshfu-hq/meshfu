@@ -152,6 +152,8 @@ class VoiceBridges:
         return p
 
     async def _end(self, spec):
+        if not isinstance(spec, dict):
+            raise RadioError("Each end of a voice bridge is {radio, channel or peer}.")
         rid = str((spec or {}).get("radio") or "")
         p = self._proc(rid)
         kind = kind_of(p.about or {})

@@ -7,7 +7,8 @@ of a role refuses them; only the routes simple_access opens for each answer them
 Break glass: when no administrator or operator can be reached, a person AT THE MACHINE runs `meshfu break-glass`,
 which prints a one-time code. Typed at the sign-in page, the code opens a short session at the level it was made
 for. Making a code and using one are both written to the audit list, and administrators are shown it afterwards."""
-import hashlib, hmac, os, secrets, threading, time
+import sqlite3, hashlib, hmac, os, secrets, threading, time
+from concurrent.futures import ThreadPoolExecutor
 
 ROLES = ("viewer", "operator", "admin")
 SIMPLE_ROLES = ("kid", "adult")      # the simplified mode's levels, below viewer (api/simple_access.py opens what each may use)
@@ -27,9 +28,17 @@ def rank(role):
     return ALL_ROLES.index(role) - len(SIMPLE_ROLES) if role in ALL_ROLES else -99
 
 
+# Each password hash takes 16 MB for a moment (scrypt, n=2**14, r=8). Hashed in the request's own thread, many sign-ins
+# at once (one per worker thread) each take their 16 MB at the same time, and the C library keeps memory freed in each
+# of those threads for that thread: the server's memory climbed with every burst of sign-ins. So passwords are hashed
+# in a few threads of their own, one at a time each; the others wait their turn (a hash takes a fraction of a second).
+HASHING_AT_ONCE = 2
+_hashing = ThreadPoolExecutor(HASHING_AT_ONCE, thread_name_prefix="password-hash")
+
+
 def _hash_pw(password, salt=None):
     salt = salt or os.urandom(16)
-    d = hashlib.scrypt(password.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
+    d = _hashing.submit(hashlib.scrypt, password.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32).result()
     return "scrypt$%s$%s" % (salt.hex(), d.hex())
 
 
@@ -68,7 +77,10 @@ class Auth:
             raise AuthError("Enter a name and a password of at least 8 characters.")
         if self.store._one("SELECT 1 AS x FROM accounts WHERE name=?", (name,)):
             raise AuthError("An account named %s already exists." % name)
-        self.store._run("INSERT INTO accounts (name, role, pw, created) VALUES (?,?,?,?)", (name, role, _hash_pw(password), time.time()))
+        try:
+            self.store._run("INSERT INTO accounts (name, role, pw, created) VALUES (?,?,?,?)", (name, role, _hash_pw(password), time.time()))
+        except sqlite3.IntegrityError:                 # the same name made at the same moment by someone else (the check above raced)
+            raise AuthError("An account named %s already exists." % name)
         self.store.audit(by, "account added", "%s (%s)" % (name, role))
 
     def edit_account(self, account_id, by, role=None, password=None, disabled=None):

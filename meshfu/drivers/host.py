@@ -2,8 +2,13 @@
 
 A driver that dies is started again after a growing pause. A driver that grows past its limits (threads, open
 files, memory) is killed and started again, and the reason is kept as the radio's error: one bad library cannot
-take the server or the other radios down."""
-import asyncio, base64, itertools, json, logging, os, re, sys, time
+take the server or the other radios down.
+
+What a driver writes to its error output (a Python traceback, a library's own messages) is read all the time, so a full
+pipe never holds the driver up: the last lines of each radio are kept (GET /api/radios/{id}/driver-log), and each
+traceback and each line at ERROR or CRITICAL goes into MeshFu's own log with the radio's id, at most LOG_PER_MIN lines a
+minute for one radio, so a driver that writes a lot cannot fill the log."""
+import asyncio, base64, collections, itertools, json, logging, os, re, sys, time
 
 from .base import RadioError
 
@@ -11,6 +16,10 @@ LIMITS = {"threads": 128, "files": 256, "rss_mb": 512}
 LINE_MAX = 1 << 20              # the longest line a driver may send; a longer one is dropped (and fails the request it answers)
 log = logging.getLogger("meshfu.drivers")
 BACKOFF = (2, 5, 15, 30, 60)
+STDERR_KEEP = 200               # lines of each driver's error output kept, across its restarts
+STDERR_LINE = 2000              # characters of one such line kept; the rest of a longer line is left out
+LOG_PER_MIN = 20                # lines of it written into MeshFu's log in one minute, for one radio
+ERROR_LINE = re.compile(r"\b(ERROR|CRITICAL|FATAL)\b|^Fatal Python error")
 
 
 def pause_for(fails):
@@ -46,6 +55,10 @@ class RadioProc:
         self._ids = itertools.count(1)
         self._waiting = {}
         self._task = None
+        self.stderr = collections.deque(maxlen=STDERR_KEEP)     # [{t, line}]: the driver's error output, newest last
+        self._tb = None                                         # the lines of a traceback being read
+        self._before = ""                                       # the line before it ("Exception in thread ...")
+        self._budget = [0.0, 0, 0]                              # this minute's start, lines logged in it, lines left out
 
     # ---- life
     def start(self):
@@ -112,7 +125,8 @@ class RadioProc:
         env = dict(os.environ, MESHFU_DRIVER=json.dumps(spec)) if spec else None
         self.proc = await asyncio.create_subprocess_exec(
             sys.executable, "-m", "meshfu.drivers.runner", self.protocol, env=env,
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=LINE_MAX)
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, limit=LINE_MAX)
+        errors = asyncio.create_task(self._read_stderr(self.proc.stderr))
         reader = asyncio.create_task(self._read())
         watcher = asyncio.create_task(self._watch())
         why, self._said, self.about = "The driver stopped.", "", {}
@@ -133,6 +147,10 @@ class RadioProc:
             reader.cancel()
             watcher.cancel()
             await self._kill()
+            try:                                          # what it wrote last (the traceback of a crash) is read to the end
+                await asyncio.wait_for(asyncio.shield(errors), 2)
+            except BaseException:
+                errors.cancel()
             for fut in self._waiting.values():
                 if not fut.done():
                     fut.set_exception(RadioError("The radio's driver stopped."))
@@ -166,6 +184,80 @@ class RadioProc:
                 fut.set_exception(RadioError("The answer from the radio was too large."))
         return None
 
+    async def _read_stderr(self, stream):
+        """Read the driver's error output until it ends, line by line; never stops early on a bad line."""
+        buf, skipping = b"", False
+        try:
+            while True:
+                chunk = await stream.read(65536)
+                if not chunk:
+                    break
+                buf += chunk
+                *whole, buf = buf.split(b"\n")
+                for line in whole:
+                    if skipping:                          # the rest of a line already cut short
+                        skipping = False
+                        continue
+                    self._stderr_line(line)
+                if len(buf) > STDERR_LINE * 4:            # a very long line: keep its start, leave out the rest
+                    if not skipping:
+                        self._stderr_line(buf)
+                    buf, skipping = b"", True
+            if buf and not skipping:
+                self._stderr_line(buf)
+        except Exception as e:                            # the pipe closed under it, or a bug here: never the driver's problem
+            log.debug("radio %s: reading its driver's error output stopped: %s", self.radio_id, e)
+        finally:
+            if self._tb:
+                self._log_lines(self._tb)
+                self._tb = None
+            self._note_left_out(force=True)
+
+    def _stderr_line(self, raw):
+        """One line of the driver's error output: kept; a traceback or an error line also goes into MeshFu's log."""
+        text = raw.decode("utf-8", "replace").rstrip("\r")
+        text = text if len(text) <= STDERR_LINE else text[:STDERR_LINE] + " ..."
+        self.stderr.append({"t": time.time(), "line": text})
+        if self._tb is not None:
+            self._tb.append(text)
+            # a traceback ends with the exception, the first line that is not indented
+            if (text and not text[0].isspace() and not text.startswith("Traceback")) or len(self._tb) >= STDERR_KEEP:
+                self._log_lines(self._tb)
+                self._tb = None
+        elif text.startswith("Traceback (most recent call last):"):
+            self._tb = ([self._before] if re.match(r"Exception (in|ignored)", self._before) else []) + [text]
+        elif ERROR_LINE.search(text):
+            self._log_lines([text])
+        self._before = text
+
+    def _log_lines(self, lines):
+        """Lines into MeshFu's log for this radio, within this minute's allowance; of a long traceback its start and its
+        end (the exception) are kept."""
+        now = time.time()
+        if now - self._budget[0] >= 60:
+            self._note_left_out()
+            self._budget = [now, 0, 0]
+        room = LOG_PER_MIN - self._budget[1]
+        if room <= 0:
+            self._budget[2] += len(lines)
+            return
+        take = lines
+        if len(lines) > room:
+            take = lines[-room:] if room < 3 else lines[:1] + ["  ... (%d lines left out)" % (len(lines) - room + 1)] + lines[-(room - 2):]
+            self._budget[2] += len(lines) - room + (1 if room >= 3 else 0)
+        self._budget[1] += len(take)
+        log.error("radio %s: its driver wrote:\n%s", self.radio_id, "\n".join(take))
+
+    def _note_left_out(self, force=False):
+        if self._budget[2] and (force or time.time() - self._budget[0] >= 60):
+            log.warning("radio %s: %d more lines of its driver's error output were not written to this log (at most %d a minute); "
+                        "the last %d are kept in the radio's driver log", self.radio_id, self._budget[2], LOG_PER_MIN, STDERR_KEEP)
+            self._budget[2] = 0
+
+    def driver_log(self):
+        """The last lines the driver wrote to its error output, oldest first."""
+        return list(self.stderr)
+
     async def _read(self):
         while True:
             line = await self._line()
@@ -195,11 +287,22 @@ class RadioProc:
                 d = msg.get("data") or {}
                 if d.get("raw_b64"):
                     d["raw"] = base64.b64decode(d.pop("raw_b64"))
-                self.host.on_packet(self.radio_id, d)
+                self._hand_on(self.host.on_packet, self.radio_id, d)
             elif msg.get("ev") == "channels":            # the driver's channels changed: read them again (with keys)
                 asyncio.create_task(self._learn())
             elif "ev" in msg:
-                self.host.on_event(self.radio_id, msg["ev"], msg.get("data"))
+                self._hand_on(self.host.on_event, self.radio_id, msg["ev"], msg.get("data"))
+
+    def _hand_on(self, fn, *args):
+        """Pass what the radio heard on. A packet that cannot be kept (a full disk) is lost, but the radio stays
+        connected: the error is logged (at most once a minute), it does not end the driver."""
+        try:
+            fn(*args)
+        except Exception as e:
+            now = time.time()
+            if now - getattr(self, "_failed_at", 0) > 60:
+                self._failed_at = now
+                log.warning("radio %s: what it heard could not be kept: %s", self.radio_id, e)
 
     async def _watch(self):
         """Ends with a reason when the driver is over a limit; never ends otherwise."""

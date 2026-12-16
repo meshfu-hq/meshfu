@@ -27,7 +27,8 @@ def distance_m(a, b):
 
 
 def valid(lat, lon):
-    return isinstance(lat, (int, float)) and isinstance(lon, (int, float)) and -90 <= lat <= 90 and -180 <= lon <= 180 and not (lat == 0 and lon == 0)
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)          # true and false are not coordinates
+    return num(lat) and num(lon) and -90 <= lat <= 90 and -180 <= lon <= 180 and not (lat == 0 and lon == 0)
 
 
 def in_container():
@@ -80,12 +81,13 @@ def parse_gpsd(line):
     """One line of gpsd's JSON -> fix fields, or None."""
     try:
         d = json.loads(line)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
-    if d.get("class") != "TPV" or (d.get("mode") or 0) < 2 or not valid(d.get("lat"), d.get("lon")):
-        return None
-    acc = max((v for v in (d.get("epx"), d.get("epy")) if isinstance(v, (int, float))), default=None)
-    return {"lat": d["lat"], "lon": d["lon"], "alt": d.get("altMSL", d.get("alt")) if d.get("mode") == 3 else None, "accuracy": acc, "speed": d.get("speed")}
+    num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float("inf") else None
+    if not isinstance(d, dict) or d.get("class") != "TPV" or (num(d.get("mode")) or 0) < 2 or not valid(d.get("lat"), d.get("lon")):
+        return None                                  # one odd line is skipped: the link stays up
+    acc = max((v for v in (num(d.get("epx")), num(d.get("epy"))) if v is not None), default=None)
+    return {"lat": d["lat"], "lon": d["lon"], "alt": num(d.get("altMSL", d.get("alt"))) if d.get("mode") == 3 else None, "accuracy": acc, "speed": num(d.get("speed"))}
 
 
 def _nmea_deg(value, hemi):

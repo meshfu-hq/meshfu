@@ -3,7 +3,7 @@ import { t } from './i18n.svelte'
 
 const WHAT: Record<string, string> = {
   'radios:read': 'see the radios and whether they are connected',
-  'radios:configure': "change radios' settings",
+  'radios:configure': "add radios and change radios' settings",
   'radios:control': "use the radios' own tools (such as sending waypoints)",
   'nodes:read': 'read the list of nodes',
   'positions:read': "see where nodes are now",

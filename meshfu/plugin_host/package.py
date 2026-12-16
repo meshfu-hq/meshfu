@@ -133,9 +133,14 @@ def pack(root, out_path):
     return out_path
 
 
-def unpack(data, dest_parent, keys=None, approvals=None, official_only=False):
+RANK = {"unchecked": 0, "approved": 1, "official": 2}
+
+
+def unpack(data, dest_parent, keys=None, approvals=None, official_only=False, installed=None):
     """Unpack .mfp bytes into dest_parent/<id>/<version>/ after checking them. Returns verify_folder's answer plus
-    the folder. official_only: a file not signed by the project is refused before anything installed is replaced."""
+    the folder. official_only: a file not signed by the project is refused before anything installed is replaced.
+    installed(id, version): the trust of a copy of that id and version already installed (anywhere), or None; a file
+    less trusted than it is refused, so an unsigned file can never take the place of a signed one."""
     try:
         z = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
@@ -169,6 +174,16 @@ def unpack(data, dest_parent, keys=None, approvals=None, official_only=False):
     if official_only and info["trust"] != "official":
         shutil.rmtree(tmp, ignore_errors=True)
         raise PackageError("It is not signed by the MeshFu project.")
+    have = installed(man["id"], str(man["version"])) if installed else None
+    if have is None and os.path.isdir(dest):
+        try:
+            have = verify_folder(dest, keys, approvals)["trust"]
+        except PackageError:
+            have = None
+    if have and RANK.get(info["trust"], 0) < RANK.get(have, 0):
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise PackageError("A %s copy of %s %s is already installed and this file is %s: nothing was changed. "
+                           "A file from someone else needs a version number of its own." % (have, man["id"], man["version"], info["trust"]))
     shutil.rmtree(dest, ignore_errors=True)
     os.replace(tmp, dest)
     info["folder"] = dest

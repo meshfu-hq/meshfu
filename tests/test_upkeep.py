@@ -21,8 +21,8 @@ def heard(c, src, text=None, t=None, radio="dm1", name=None):
     c.app.state.radios.record(radio, {"t": t or time.time(), "dir": "rx", "src": src, "dst": "^all", "channel": 0, "kind": "text", "facts": facts})
 
 
-def radio(c, **options):
-    return c.post("/api/radios", json={"protocol": "demo", "conn": "x", "options": dict({"period": 3600}, **options)}, headers=H).json()["id"]
+def radio(c, conn="x", **options):
+    return c.post("/api/radios", json={"protocol": "demo", "conn": conn, "options": dict({"period": 3600}, **options)}, headers=H).json()["id"]
 
 
 def test_kinds_of_radio_are_switched_on_one_by_one(client):
@@ -199,7 +199,7 @@ def test_others_get_only_the_public_part(client):
 
 
 def test_mecp_rebroadcast_bridge(client):
-    a, b = radio(client), radio(client)
+    a, b = radio(client), radio(client, conn="y")       # two radios: the same connection twice would be one
     for _ in range(100):
         if all((client.app.state.host.get(r).status or {}).get("state") == "connected" for r in (a, b)):
             break

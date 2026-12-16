@@ -2,7 +2,7 @@
 messages and readings are the facts a driver read out of that packet, written in the same transaction.
 
 Schema changes are numbered steps, each with the way back, so a step can be undone (Store.migrate(to=n))."""
-import math, json, os, sqlite3, threading, time
+import errno, math, json, os, sqlite3, threading, time
 
 # (up, down). Never edit a step that has shipped: add a new one.
 STEPS = [
@@ -197,6 +197,17 @@ PREFIX = {"meshtastic": "mt", "meshcore": "mc", "meshtastic-mqtt": "mq", "reticu
 PIN_WINDOW_S = 3600          # the pin is the most precise position of the last hour
 
 
+DISK_FULL = "The disk is full: nothing more can be saved until space is made. Reading still works."
+
+
+def disk_full(exc):
+    """Whether an error means the disk (or the database's room on it) is full: SQLite's "database or disk is full"
+    (SQLITE_FULL) or a file write refused for want of space (ENOSPC, or a quota: EDQUOT)."""
+    if isinstance(exc, sqlite3.OperationalError):
+        return "database or disk is full" in str(exc) or getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL
+    return isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT)
+
+
 class Store:
     def __init__(self, path, packet_cap=50000):
         if path != ":memory:":
@@ -261,10 +272,28 @@ class Store:
             return self.s._db
 
         def __exit__(self, kind, exc, tb):
+            db = self.s._db
             try:
-                self.s._db.execute("ROLLBACK" if kind else "COMMIT")
+                if kind is None:
+                    try:
+                        db.execute("COMMIT")
+                    except BaseException:
+                        self._undo(db)           # a COMMIT refused (a full disk) may leave the transaction open
+                        raise
+                else:
+                    self._undo(db)
             finally:
                 self.s._lock.release()
+
+        @staticmethod
+        def _undo(db):
+            # SQLite may have rolled the transaction back by itself (a full disk, an I/O error): a ROLLBACK then fails,
+            # and must not hide the error that caused it. One left open would swallow every later write uncommitted.
+            if db.in_transaction:
+                try:
+                    db.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
 
     def tx(self):
         return Store._Tx(self)

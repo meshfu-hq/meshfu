@@ -31,7 +31,9 @@ ARG EXTRAS="bluetooth,pictures,timezone,maps"
 RUN apt-get update && apt-get install -y --no-install-recommends cups-client modemmanager bluez docker-cli ca-certificates tzdata \
     && if [ "$VARIANT" = "super" ]; then apt-get install -y --no-install-recommends rtl-433 rtl-sdr multimon-ng; fi \
     && rm -rf /var/lib/apt/lists/*
-RUN groupadd -g 1000 meshfu && useradd -u 1000 -g 1000 -G dialout -m -d /home/meshfu meshfu
+# MeshFu's own user, for anyone who runs it without root: number 60000, never the computer's first user (1000), whose
+# process limit and files a plugin would otherwise share
+RUN groupadd -g 60000 meshfu && useradd -u 60000 -g 60000 -G dialout -m -d /home/meshfu meshfu
 WORKDIR /app
 COPY pyproject.toml ./
 COPY meshfu ./meshfu
@@ -52,7 +54,8 @@ RUN --mount=type=bind,from=plugins,source=/,target=/tmp/plugins \
     && meshfu plugins install --official-only --into /app/plugins /tmp/plugins/$M/radio-meshtastic-[0-9]*.mfp /tmp/plugins/$M/radio-meshcore-[0-9]*.mfp \
     && if [ "$VARIANT" = "super" ]; then meshfu plugins install --official-only --into /app/plugins /tmp/plugins/$M/meshfu-super-pack-*-$M.tar; fi \
     && chown -R root:root /app/plugins && chmod -R a+rX,go-w /app/plugins
-USER meshfu
+# root inside the container by default (as compose.yaml runs it): only then does each third-party plugin get a user of
+# its own, so it cannot read MeshFu's files or other plugins', signal MeshFu, or use up anyone's process limit
 ENV MESHFU_DATA=/data MESHFU_HOST=0.0.0.0 MESHFU_PORT=8200 MESHFU_PLUGINS=/app/plugins PYTHONUNBUFFERED=1
 VOLUME /data
 EXPOSE 8200 8201

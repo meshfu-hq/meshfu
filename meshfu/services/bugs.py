@@ -23,6 +23,8 @@ _SCRUBS = [
     (re.compile(r"(?i)\b(bearer|basic)\s+[^\s\",;]+"), r"\1 [removed]"),
     (re.compile(r"(https?://meshtastic\.org/e/\S*|meshcore://\S+|tak://\S+|lxmf?://\S+)", re.I), "[link removed]"),
     (re.compile(r"(?i)\b(pass(?:word|phrase|code|wd)?|token|secret|psk|api[_-]?key|key|authorization|bearer|cookie)(\"?\s*[=:]\s*\"?|\s+)(?!\[)[^\s\",;]{4,}"), r"\1\2[removed]"),
+    # in plain words: "my password is hunter22", "the token was abc123", "PIN is 4711"
+    (re.compile(r"(?i)\b(pass(?:word|phrase|code|wd)?|token|secret|pin|psk|api[_-]?key|key)(\s+(?:is|was|=|:)\s+[\"']?)(?!\[)[^\s\",;']{3,}"), r"\1\2[removed]"),
     (re.compile(r"\b[0-9a-fA-F]{32,}\b"), "[hex removed]"),
     (re.compile(r"(?<![A-Za-z0-9+/_-])(?=[A-Za-z0-9+/_-]*[0-9])(?=[A-Za-z0-9+/_-]*[a-z])(?=[A-Za-z0-9+/_-]*[A-Z])[A-Za-z0-9+/_-]{28,}={0,2}"), "[key-like text removed]"),
     (re.compile(r"-?\b\d{1,3}\.\d{4,}\b"), "[position]"),
@@ -124,7 +126,8 @@ class Bugs:
 
     def list(self, name=None):
         """Reports, newest first; with a name, that person's own only."""
-        return [r for r in self._index() if name is None or r["by"] == name]
+        # titles are scrubbed again as they are read: a report made before a scrub rule was added keeps nothing it would now remove
+        return [dict(r, title=scrub(r.get("title", ""), False)) for r in self._index() if name is None or r["by"] == name]
 
     def report(self, who, body, about):
         """Make and keep a report. Returns its row: {id, t, by, role, title, bytes}."""
@@ -179,7 +182,7 @@ class Bugs:
                 z.writestr("page.json", json.dumps(scrub_all(page, hide), indent=1, default=str))
             with open(os.open(os.path.join(self.dir, rid + "-own.zip"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as fh:
                 fh.write(own.getvalue())
-        row = {"id": rid, "t": now, "by": who["name"], "role": who["role"], "title": " ".join(what.split())[:90], "bytes": len(buf.getvalue()), "issue_title": title}
+        row = {"id": rid, "t": now, "by": who["name"], "role": who["role"], "title": " ".join(scrub(what, hide).split())[:90], "bytes": len(buf.getvalue()), "issue_title": title}
         rows = [row] + self._index()
         for old in rows[KEEP:]:
             self._unlink(old["id"])

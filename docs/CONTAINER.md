@@ -188,13 +188,13 @@ The `--more-serial` rules are kept narrow: ttyS0 to ttyS3 by number (4:64 to 4:6
 also holds the computer's text consoles, and the whole of 204 (ttyAMA and other board serial ports) and 216 (rfcomm).
 
 Instead of root, MeshFu's own user can be let in to ModemManager with a polkit rule on the computer. Polkit knows
-the user by the computer's name for the same number (1000 in MeshFu's image: `getent passwd 1000`), so the rule lets
-that person in too; keep it to the two actions MeshFu needs:
+the user by the computer's name for the same number (60000 in MeshFu's image: `getent passwd 60000`, often no name
+at all, then use the number), so keep the rule to the two actions MeshFu needs:
 
 ```
 // /etc/polkit-1/rules.d/50-meshfu-modem.rules
 polkit.addRule(function (action, subject) {
-  if (subject.user == "NAME_OF_USER_1000" &&
+  if (subject.user == "NAME_OR_NUMBER_OF_USER_60000" &&
       (action.id == "org.freedesktop.ModemManager1.Location" || action.id == "org.freedesktop.ModemManager1.Messaging"))
     return polkit.Result.YES;
 });
@@ -291,7 +291,7 @@ computer's services and devices unless they are handed to it:
       image: ghcr.io/meshfu-hq/meshfu:0.99-super      # the image MeshFu uses
       network_mode: host
       restart: unless-stopped
-      user: "1000:1000"
+      user: "60000:60000"
       cap_drop: [ALL]
       security_opt: ["no-new-privileges:true"]
       entrypoint: ["python", "-m", "meshfu.hostrelay"]
@@ -327,9 +327,13 @@ reads a decoder running outside the container.
 The route planner's page (BRouter-Web) is not in the image: the Plan and print plugin fetches it with one press, or a
 build of it can be put in the plugin's folder, `data/plugin-data/plan/site`.
 
-The image runs as a user without privileges (number 1000), and the data folder must be writable by that user:
-`chown -R 1000:1000 data`. `compose.yaml` runs it as root inside the container instead (with only a few
-capabilities), for serial devices whatever their group and for ModemManager.
+The image runs as root inside the container (compose.yaml drops all but a few capabilities), for serial devices
+whatever their group, for ModemManager, and above all for plugins: only as root can MeshFu give each third-party
+plugin a user of its own, so that a plugin cannot read MeshFu's database, keys or other plugins' files, signal
+MeshFu, or use up a user's process limit on the computer. Plugins without a network grant get no network either way.
+MeshFu can run as its own user without privileges (number 60000: `user: "60000:60000"`, the data folder owned by it:
+`chown -R 60000:60000 data`), but then third-party plugins run with MeshFu's own rights, and the Plugin manager says
+so.
 
 ### Reticulum: Voice and Library
 

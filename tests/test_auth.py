@@ -116,3 +116,24 @@ def test_values_of_another_type_are_refused_not_crashed():
     with pytest.raises(AuthError):
         a.check("ann", b"correct horse")
     assert a.who(12345) is None and a.who(b"tok") is None and a.who("tök") is None
+
+
+def test_the_same_account_made_twice_at_once_is_refused_not_an_error(tmp_path):
+    """Found by racing requests: the second of two at the same moment raced the name check."""
+    import threading
+    from meshfu.core.store import Store
+    from meshfu.core.auth import Auth, AuthError
+    a = Auth(Store(str(tmp_path / "db.sqlite")))
+    out, gate = [], threading.Barrier(8)
+
+    def one():
+        gate.wait()
+        try:
+            a.add_account("racer", "viewer", "long enough pw")
+            out.append("ok")
+        except AuthError:
+            out.append("refused")
+    ts = [threading.Thread(target=one) for _ in range(8)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert out.count("ok") == 1 and out.count("refused") == 7

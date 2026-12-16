@@ -6,7 +6,7 @@ tokens, roles, live events, examples) is in [API.md](API.md).
 **Role** is the least an account needs: `viewer` < `operator` < `admin`; `simple`: only accounts of the simple view's
 and the kids' screen's levels (adult, kid); `none` means no sign-in. **Plugin**: the route answers 404 while that
 plugin is disabled. A description in italics is the handler's name: that route
-has no written description yet. 462 routes.
+has no written description yet. 465 routes.
 
 ## accounts
 
@@ -473,6 +473,8 @@ has no written description yet. 462 routes.
 | POST | `/api/plugins/v2/file` | admin |  | Install a plugin from a .mfp file: {"name", "data": base64}. Only administrators add plugins. |
 | PUT | `/api/plugins/v2/mode` | admin |  | Where plugins run: standard (official plugins inside MeshFu) or high (every plugin in its own process). Takes effect after a restart. |
 | PUT | `/api/plugins/v2/{pid}` | admin |  | Enable a plugin (with the optional permissions allowed) or disable it. |
+| GET | `/api/plugins/v2/{pid}/companion` | admin |  | Whether this plugin's companion container answers: {ok, version or detail}. |
+| PUT | `/api/plugins/v2/{pid}/companion` | admin |  | Where this plugin's companion container is and its token: {url, token} (either; an empty token removes it). |
 | GET | `/api/plugins/v2/{pid}/data/{what}` | viewer |  | Data for a plugin's page part, exactly as its grants allow (positions blurred to its grant). |
 | POST | `/api/plugins/v2/{pid}/extend` | admin |  | Give a superseded plugin more days before it stops: {"days", "reason"} (a reason is required). |
 | PUT | `/api/plugins/v2/{pid}/mine` | operator |  | An operator enables or disables an optional permission the administrator allowed, for themselves only. |
@@ -529,6 +531,7 @@ has no written description yet. 462 routes.
 | GET | `/api/radios/{radio_id}/contact-code` | viewer |  | This radio's own contact code: {link, qr (an SVG picture), node_id, name}. Someone who reads it has this radio's key without any radio traffic. |
 | POST | `/api/radios/{radio_id}/contacts` | operator |  | Add a contact to the radio from a contact card: {card}. |
 | POST | `/api/radios/{radio_id}/disconnect` | operator |  | Disconnect a radio for everyone until it is connected again. |
+| GET | `/api/radios/{radio_id}/driver-log` | admin |  | The last 200 lines the radio's driver wrote to its error output (a crash's traceback, its libraries' own messages), oldest first: [{t, line}]. Kept since MeshFu started, across the driver's restarts. Tracebacks and error lines also go into MeshFu's own log, a limited number a minute. |
 | GET | `/api/radios/{radio_id}/files` | viewer |  | The files received on this radio. |
 | POST | `/api/radios/{radio_id}/files` | operator |  | Send a file to a node: {peer, name, data_b64, text}. |
 | GET | `/api/radios/{radio_id}/files/{file_id}` | viewer |  | A received file, as a download. |

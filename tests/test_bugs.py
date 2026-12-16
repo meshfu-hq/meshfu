@@ -16,6 +16,11 @@ def client(tmp_path):
         yield c
 
 
+def test_scrub_plain_words():
+    out = scrub("my password is Xy9kQ2abcd and the PIN is 4711, the token was abc123; a token of thanks; the keyboard is fine")
+    assert "Xy9kQ2abcd" not in out and "4711" not in out and "abc123" not in out and "a token of thanks" in out and "keyboard is fine" in out
+
+
 def test_scrub():
     out = scrub("login password=hunter22 ok; psk: abcd1234 at 10.1.2.3 from aa:bb:cc:dd:ee:ff pos 12.345678, -98.765432 key %s b64 %s link https://meshtastic.org/e/#CgMSAQE Authorization: Bearer abc.def.ghi" % (HEX, B64))
     for secret in ("hunter22", "abcd1234", "10.1.2.3", "aa:bb:cc:dd:ee:ff", "12.345678", "98.765432", HEX, B64, "CgMSAQE", "abc.def.ghi"):
@@ -100,3 +105,9 @@ def test_a_viewer_gets_no_log_or_snapshot_through_a_report(client):
     assert "log.txt" in full.namelist() and "admin-only line" in full.read("log.txt").decode()     # the administrator keeps the whole report
     client.delete("/api/bugs/%s" % r["id"], headers=H)
     assert not [f for f in os.listdir(client.app.state.bugs.dir) if f.startswith(r["id"])]
+
+
+def test_the_list_of_reports_holds_no_secret(client):
+    pw = "Hunter2Secret99"
+    assert client.post("/api/bugs", json={"what": "it broke after I typed my password is %s into the box" % pw}, headers=H).status_code == 200
+    assert pw not in client.get("/api/bugs", headers=H).text

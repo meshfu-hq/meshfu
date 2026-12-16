@@ -88,7 +88,7 @@
   "id": "coverage",
   "name": "Coverage estimate",
   "about": "Estimate where each node's signal reaches, from the terrain and the node's hardware, and draw it on the map; plan a radio link between two places. Elevation data is fetched once per area.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "kind": [
    "server",
    "page"
@@ -418,7 +418,7 @@
   "id": "radio-iridium",
   "name": "Iridium",
   "about": "Iridium short burst data through a satellite modem. Carrier data rates apply",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": [
    "driver"
   ],
@@ -457,7 +457,7 @@
   "id": "radio-meshcore",
   "name": "MeshCore radios",
   "about": "MeshCore companion radios over USB, the network or Bluetooth",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "kind": [
    "driver"
   ],
@@ -509,7 +509,7 @@
   "id": "radio-same",
   "name": "Weather radio alerts",
   "about": "The alert codes (SAME) NOAA Weather Radio and Weatheradio Canada broadcast, decoded by multimon-ng from an SDR receiver and raised as MeshFu alerts",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": [
    "driver"
   ],
@@ -535,7 +535,7 @@
   "id": "radio-sms",
   "name": "SMS",
   "about": "Text messages through a cellular modem on this server. Carrier texting and data rates apply",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": [
    "driver"
   ],
@@ -548,7 +548,7 @@
   "id": "radio-traffic",
   "name": "Aircraft and ships",
   "about": "Aircraft (ADS-B) and ships (AIS) from decoders on the network, or from free online services (adsb.lol, adsb.fi, Open Waters)",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "kind": [
    "driver"
   ],
@@ -560,8 +560,8 @@
  {
   "id": "resources",
   "name": "Resources",
-  "about": "What MeshFu costs this machine: processor and memory of the server, of each radio, and of the TAK, voice and video servers it manages",
-  "version": "1.0.1",
+  "about": "What MeshFu costs this machine: processor and memory of the server, of each radio and plugin, the ports MeshFu uses, network traffic, and of the TAK, voice and video servers it manages",
+  "version": "1.0.2",
   "kind": [
    "server",
    "page"

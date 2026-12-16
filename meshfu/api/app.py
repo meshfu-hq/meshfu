@@ -1,6 +1,6 @@
 """The web API. Paths, row shapes and event names follow Multimesh's docs/API.md (version 1) wherever they can;
 what is new here is marked NEW in docs/API.md of this repository."""
-import asyncio, base64, json, logging, os, re, sys, time
+import asyncio, base64, json, logging, os, re, sqlite3, sys, threading, time
 from collections import deque
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
@@ -14,7 +14,7 @@ from ..core.auth import SIMPLE_ROLES, Auth, AuthError, rank
 from ..core.hub import Hub
 from ..core.radios import Radios
 from ..core.secrets import Vault
-from ..core.store import Store, PREFIX
+from ..core.store import DISK_FULL, Store, PREFIX, disk_full
 from ..drivers.base import RadioError
 from ..drivers.host import DriverHost
 from ..services.bridges import Bridges
@@ -406,6 +406,7 @@ def create_app(cfg, host_options=None):
     app.state.scheduler, app.state.incidents = scheduler, incidents
     darkness = Dark(store, host, radios, tak, hub, dark)
     darkness.skip = upkeep.off
+    darkness.companions = phost.companions_dark
     takserver = TakServer(store, cfg.data_dir)
     tak.account = takserver
     # "TAK Server" (the connection to an external TAK server) is disabled on a fresh install since 2026-12-12, as every
@@ -467,11 +468,33 @@ def create_app(cfg, host_options=None):
                                  installed=bool(e and not e.reason), available=bool(e and not e.reason) or bool(source), source=source,
                                  mode=plugin_web.mode(store)), 409)
 
+    from ..plugin_host.scopes import CompanionError
+
+    @app.exception_handler(CompanionError)
+    async def companion_failed(request, exc):
+        """A plugin's companion container did not answer usably: said plainly, not as a server error."""
+        return JSONResponse({"detail": str(exc), "code": "companion"}, 504 if "timed out" in str(exc) else 502)
+
     @app.exception_handler(OverflowError)
     async def out_of_range(request, exc):
         """A number too large for the database or the clock (an id or a count of days typed or sent by anyone): the
         request is wrong, not the server."""
         return JSONResponse({"detail": "A number in the request is out of range."}, 400)
+
+    full_said = {"t": 0.0}
+
+    async def no_room(request, exc):
+        """A write refused because the disk is full: said plainly (507), once a minute in the log, and the connection
+        kept (a server error would close it, and the next request on it would go unanswered). Reading goes on working,
+        and writing works again by itself once there is space. Any other database or file error stays a server error."""
+        if not disk_full(exc):
+            raise exc
+        if time.time() - full_said["t"] > 60:
+            full_said["t"] = time.time()
+            logging.getLogger("meshfu").error("the disk is full: %s %s refused (%s)", request.method, request.url.path, exc)
+        return JSONResponse({"detail": DISK_FULL, "code": "disk_full"}, 507)
+    app.add_exception_handler(sqlite3.OperationalError, no_room)
+    app.add_exception_handler(OSError, no_room)
 
     @app.exception_handler(AuthError)
     async def auth_error(request, exc):
@@ -484,6 +507,15 @@ def create_app(cfg, host_options=None):
     USES = re.compile(r"^/api/(people|history|search|inbox|radios/[^/]+/(messages|conversations))")
     # what a page or another server sends by itself (a shared position, a read mark, a backup push, signing in): not use
     AUTOMATIC = re.compile(r"^/api/(location/offer|simple/seen|backups/receive|login|logout|setup)$")
+
+    @app.middleware("http")
+    async def safe_headers(request: Request, call_next):
+        """Two headers on every answer that cannot get in anyone's way: no guessing of a file's type from its contents,
+        and no address of a MeshFu page sent to another site. (Framing is left allowed: dashboards show MeshFu in a frame.)"""
+        resp = await call_next(request)
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "same-origin")
+        return resp
 
     @app.middleware("http")
     async def lock_use(request: Request, call_next):
@@ -667,6 +699,26 @@ def create_app(cfg, host_options=None):
     @app.post("/api/radios")
     async def radio_add(body: dict = Body(...), who=admin):
         """Add a radio: {protocol, conn, label, options}."""
+        return add_radio_checked(body, who["name"])
+
+    async def plugin_radio_add(body, by):
+        """A plugin with radios:configure adds a radio (a companion container's stick, say): the same checks as an
+        administrator's; a radio with the same kind and connection is not added twice."""
+        for r in store.radios():
+            if r["protocol"] == body.get("protocol") and (r.get("conn") or "").strip() == (body.get("conn") or "").strip():
+                return radio_view(r)
+        try:
+            r = add_radio_checked(body, by)
+        except HTTPException as e:
+            raise ValueError(e.detail)
+        # the label a plugin gives is a placeholder: it follows the node's own name until a person renames the radio
+        store.set_pref("radio_label_auto", sorted(set(store.pref("radio_label_auto") or []) | {r["id"]}))
+        return r
+    phost.providers["radio_add"] = plugin_radio_add
+
+    radio_add_mu = threading.Lock()
+
+    def add_radio_checked(body, by):
         protocol, conn = body.get("protocol"), (body.get("conn") or "").strip()
         if protocol not in kinds() or (protocol == "demo" and not cfg.demo):
             raise HTTPException(400, "Unknown radio type.")
@@ -684,8 +736,14 @@ def create_app(cfg, host_options=None):
                     if not row:
                         raise HTTPException(404, "That key library entry no longer exists.")
                     c["name"], c["key_b64"] = c.get("name") or row["name"], row["key_b64"]
-        r = store.add_radio(protocol, conn, body.get("label"))
-        store.audit(who["name"], "radio added", "%s %s" % (r["id"], conn))
+        with radio_add_mu:                       # the check and the adding as one: a radio added twice at once is added once
+            for had in store.radios():
+                # the same kind, connection and settings is the same radio: a second one would start a second driver
+                # on it (two programs on one serial port or one account fight; a double click would add two)
+                if had["protocol"] == protocol and (had.get("conn") or "").strip() == conn and (radio_options(had) or None) == (options or None):
+                    raise HTTPException(409, "This radio is already here: %s (%s)." % (had.get("label") or had["id"], had["id"]))
+            r = store.add_radio(protocol, conn, body.get("label"))
+        store.audit(by, "radio added", "%s %s" % (r["id"], conn))
         if protocol == "reticulum":              # each Reticulum radio keeps its identity in its own private folder
             options = dict(options or {}, dir=os.path.join(cfg.data_dir, "reticulum", r["id"]), name=(options or {}).get("name") or body.get("label") or "MeshFu")
         if options:
@@ -704,6 +762,8 @@ def create_app(cfg, host_options=None):
         if body.get("color") and not re.fullmatch(r"#[0-9a-fA-F]{6}", str(body["color"])):
             raise HTTPException(400, "Enter the color as #rrggbb.")
         fields = {k: (str(body[k]).strip()[:60] if k == "label" else body[k]) for k in ("label", "color") if k in body}
+        if "label" in fields and radio_id in (store.pref("radio_label_auto") or []):        # a person named it: keep that
+            store.set_pref("radio_label_auto", [x for x in store.pref("radio_label_auto") if x != radio_id])
         if "bar" in body:
             fields["bar"] = (str(body["bar"] or "").strip()[:40] or None) if body["bar"] is not None else None
         r = store.update_radio(radio_id, **fields)
@@ -717,6 +777,8 @@ def create_app(cfg, host_options=None):
         r = store.radio(radio_id)
         await host.remove(radio_id)
         store.remove_radio(radio_id)
+        if radio_id in (store.pref("radio_label_auto") or []):
+            store.set_pref("radio_label_auto", [x for x in store.pref("radio_label_auto") if x != radio_id])
         if r["conn"].startswith("ble:"):         # so it can be added again from scratch
             try:
                 await asyncio.get_running_loop().run_in_executor(None, bluetooth.forget, r["conn"][4:].split("/")[0])
@@ -2432,6 +2494,15 @@ def create_app(cfg, host_options=None):
     def my_id(radio_id):
         p = host.get(radio_id)
         return (p.status.get("me") or {}).get("id") if p else None
+
+    @app.get("/api/radios/{radio_id}/driver-log")
+    def radio_driver_log(radio_id: str, who=admin):
+        """The last 200 lines the radio's driver wrote to its error output (a crash's traceback, its libraries' own
+        messages), oldest first: [{t, line}]. Kept since MeshFu started, across the driver's restarts. Tracebacks and
+        error lines also go into MeshFu's own log, a limited number a minute."""
+        radio_or_404(radio_id)
+        p = host.get(radio_id)
+        return p.driver_log() if p else []
 
     @app.get("/api/radios/{radio_id}/stats")
     def radio_stats(radio_id: str, hours: int = 24, who=viewer):
@@ -4188,13 +4259,28 @@ def create_app(cfg, host_options=None):
         layers=lambda: layers.list(False), deployment=lambda: {"router": cfg.router, "printer": cfg.printer, "tiles": bool(cfg.tiles), "tiles_attribution": cfg.tiles_attribution,
                                                                "planner_site": cfg.planner_site, "planner_profiles": getattr(cfg, "planner_profiles", "")},
         printers=plugin_printers, print_file=plugin_print, containers=plugin_containers, restart_kinds=restart_kinds,
-        stats=lambda: sysstats.snapshot(store, host, cfg.data_dir, {k: v if isinstance(v, str) else str(v) for k, v in kinds().items()}), server_stats=lambda: sysstats.servers(takadmin))
+        stats=lambda: sysstats.snapshot(store, host, cfg.data_dir, {k: v if isinstance(v, str) else str(v) for k, v in kinds().items()},
+                                                plugins=lambda: sysstats.plugin_parts(phost, getattr(app.state, "plugin_procs", None))), server_stats=lambda: sysstats.servers(takadmin))
 
     def plugins_after_dark(radio_id, kind, data):              # going light again starts what waited for it
         loop = phost.providers.get("loop")
         if kind == "dark" and data and not data.get("on") and not data.get("busy") and loop is not None:
             loop.call_soon_threadsafe(lambda: asyncio.ensure_future(phost.run_starts()))
     hub.listeners.append(plugins_after_dark)
+
+    def label_follows_node(radio_id, kind, data):
+        """A radio whose label no person chose (one a plugin added, such as a USB stick) takes the name its own node
+        reports, and follows it when the node is renamed. Renaming the radio in MeshFu ends that (see radio_edit)."""
+        if kind != "status" or not radio_id:
+            return
+        name = str(((data or {}).get("me") or {}).get("name") or "").strip()[:60]
+        if not name or name.startswith("!") or radio_id not in (store.pref("radio_label_auto") or []):
+            return
+        r = store.radio(radio_id)
+        if r and r.get("label") != name:
+            store.update_radio(radio_id, label=name)
+            hub.publish(None, "radios", None)
+    hub.listeners.append(label_follows_node)
     tak.plugin_on = phost.enabled                    # what a disabled plugin showed to TAK devices goes with it
     plugin_web.attach(app, phost, viewer, operator, admin, hub, lambda: app.state.restart())
     plugin_web.load_enabled(app, phost)

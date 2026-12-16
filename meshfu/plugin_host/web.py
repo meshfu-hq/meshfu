@@ -153,6 +153,12 @@ def view(host, pid, who):
     v.update(api=2, options=e.manifest["options"], values=host.options(pid), enabled=host.enabled(pid), status=host.status(pid), loaded=pid in host.loaded, missing=host.missing(pid),
              granted=[str(s) for s in host.granted(pid)], mine=[str(s) for s in host.granted(pid, who["name"])])
     v["grants"] = host.store.grants(pid) if who["role"] == "admin" else []
+    comp = e.manifest.get("companion")
+    if comp:                                     # a companion container: what to add to compose, and where it is
+        v["companion"] = {k: comp.get(k) for k in ("name", "image", "about", "compose", "token", "dark")}
+        if who["role"] == "admin":
+            c = host.companion_conf(pid)
+            v["companion"].update(url=c["url"], has_token=bool(c["token"]))
     if v["enabled"]:
         # with the list, so the page starts every plugin from one answer: the routes its screen may call, and the
         # fingerprint of its files (for a browser to keep its page part until the files change)
@@ -176,6 +182,7 @@ def attach(app, host, viewer, operator, admin, hub, restart):
         plugins still in the data folder (old_files)."""
         out = [view(host, pid, who) for pid in sorted(host.entries) if who["role"] == "admin" or host.enabled(pid)]
         return {"mode": mode(store), "first_start": store.pref("plugin_mode") is None, "break_glass": store.pref("break_glass"),
+                "fenced": os.geteuid() == 0,     # only as root can each third-party plugin get a user of its own
                 "plugins": out, "problems": [{"folder": os.path.basename(os.path.dirname(f)) + "/" + os.path.basename(f), "reason": r}
                                             for f, r in host.problems] if who["role"] == "admin" else [],
                 "old_files": old_files(store_dir(app)) if who["role"] == "admin" else []}
@@ -382,7 +389,10 @@ def attach(app, host, viewer, operator, admin, hub, restart):
         except ValueError:
             raise HTTPException(400, "The file did not arrive whole.")
         try:
-            info = P.unpack(data, os.path.join(store_dir(app), "plugins"), host.keys, host.approvals)
+            def installed(pid, version):
+                e = host.entries.get(pid)
+                return e.trust if e is not None and str(e.manifest.get("version")) == version else None
+            info = P.unpack(data, os.path.join(store_dir(app), "plugins"), host.keys, host.approvals, installed=installed)
         except P.PackageError as ex:
             raise HTTPException(400, str(ex))
         host.scan()
@@ -390,6 +400,34 @@ def attach(app, host, viewer, operator, admin, hub, restart):
         store.audit(who["name"], "plugin installed", "%s %s (%s)" % (pid, info["manifest"]["version"], info["trust"]))
         hub.publish(None, "plugins", None)
         return dict(view(host, pid, who), restart="server" in info["manifest"]["kind"] and host.enabled(pid))
+
+    @app.get("/api/plugins/v2/{pid}/companion")
+    def v2_companion_check(pid: str, who=admin):
+        """Whether this plugin's companion container answers: {ok, version or detail}."""
+        e = entry(pid)
+        comp = e.manifest.get("companion")
+        if not comp:
+            raise HTTPException(404, "This plugin has no companion container.")
+        try:
+            st, ans = host.companion_call(pid, "GET", comp.get("health") or "/", timeout=6)
+        except Exception as ex:
+            return {"ok": False, "detail": "No answer from %s: %s" % (host.companion_conf(pid)["url"] or "(no address)", str(ex)[:160])}
+        if st >= 300:
+            return {"ok": False, "detail": "It answered %d%s" % (st, (": " + str((ans or {}).get("detail", ""))) if isinstance(ans, dict) else "")}
+        return {"ok": True, "version": (ans or {}).get("version", "") if isinstance(ans, dict) else ""}
+
+    @app.put("/api/plugins/v2/{pid}/companion")
+    def v2_companion_set(pid: str, body: dict = Body(...), who=admin):
+        """Where this plugin's companion container is and its token: {url, token} (either; an empty token removes it)."""
+        e = entry(pid)
+        if not e.manifest.get("companion"):
+            raise HTTPException(404, "This plugin has no companion container.")
+        try:
+            host.companion_set(pid, url=body.get("url"), token=body.get("token"))
+        except ValueError as ex:
+            raise HTTPException(400, str(ex))
+        store.audit(who["name"], "companion set", "%s%s%s" % (pid, " address" if "url" in body else "", " token" if "token" in body else ""))
+        return view(host, pid, who)
 
     @app.put("/api/plugins/v2/{pid}/options")
     def v2_options(pid: str, body: dict = Body(...), who=admin):

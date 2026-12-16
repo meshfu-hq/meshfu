@@ -449,3 +449,18 @@ def test_the_call_sound_socket_closes_when_its_session_ends(client, monkeypatch)
             assert e.value.code == 1008
     finally:
         t.loop.call_soon_threadsafe(stop.set_result, None)
+
+
+def test_a_radios_driver_log_is_for_administrators(client):
+    """What a radio's driver wrote to its error output (a traceback of a crash) is kept and read back here."""
+    H = {"Authorization": "Bearer tok"}
+    rid = demo_radio(client)
+    p = client.app.state.host.get(rid)
+    p._stderr_line(b"Traceback (most recent call last):")
+    p._stderr_line(b"ValueError: no")
+    rows = client.get("/api/radios/%s/driver-log" % rid, headers=H).json()
+    assert [x["line"] for x in rows][-2:] == ["Traceback (most recent call last):", "ValueError: no"] and all(x["t"] for x in rows)
+    client.post("/api/accounts", json={"name": "opal", "role": "operator", "password": "a long password"}, headers=H)
+    op = {"Authorization": "Bearer " + client.app.state.auth.login("opal", "a long password")}
+    assert client.get("/api/radios/%s/driver-log" % rid, headers=op).status_code == 403
+    assert client.get("/api/radios/nope/driver-log", headers=H).status_code == 404

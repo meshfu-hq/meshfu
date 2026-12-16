@@ -18,8 +18,9 @@ services:
     stop_grace_period: 30s
     user: "0:0"                         # root inside the container only: to open serial devices whatever their group, and
                                         # because ModemManager (SMS, a modem's position) answers only root over the message bus
+    pids_limit: 1024                    # every process and thread of MeshFu, its radios and its plugins together
     cap_drop: [ALL]
-    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, NET_BIND_SERVICE]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, NET_BIND_SERVICE, KILL]     # KILL: to stop plugins, which run as users of their own
     security_opt: ["no-new-privileges:true"]
     device_cgroup_rules:                # USB serial radios, also plugged in after the start: ttyUSB (188) and ttyACM (166)
       - "c 188:* rmw"

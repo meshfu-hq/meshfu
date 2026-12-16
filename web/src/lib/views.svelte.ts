@@ -2,6 +2,7 @@
 // a tile holds one pane of the left bar (any of them) or is empty. A pane is in a view's grid at most once (two copies
 // of one pane would fight over the same state). Defined in Settings, View manager; switched by the buttons at the right
 // of the radio bar; tiles are dragged onto each other to swap them, and a left-bar item dragged onto a tile puts it there.
+import { untrack } from 'svelte'
 import { app } from './state.svelte'
 
 export const MAX = 6
@@ -163,9 +164,13 @@ export function bringIn(pane: string, instead?: string) {
 
 /** Keep part of a tile's state in a view (saved a moment later, so scrolling or panning does not write on every step). */
 let soon: ReturnType<typeof setTimeout> | null = null
+// Untracked: it reads the view's state to write it back, so an effect that calls it (the map tile's position) must
+// not come to depend on that state, or each write would run the effect again without end.
 export function keepTile(id: string, pane: string, patch: Partial<TileState>) {
-  const v = get(id); if (!v || !v.cells.includes(pane)) return
-  v.state = { ...v.state, [pane]: { ...(v.state[pane] || {}), ...patch } }
+  untrack(() => {
+    const v = get(id); if (!v || !v.cells.includes(pane)) return
+    v.state = { ...v.state, [pane]: { ...(v.state[pane] || {}), ...patch } }
+  })
   if (soon) clearTimeout(soon)
   soon = setTimeout(() => { soon = null; save() }, 800)
 }

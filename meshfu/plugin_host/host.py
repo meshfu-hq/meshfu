@@ -165,6 +165,87 @@ class Host:
                     self.store.plugin_set(e.id, False, "[]")
                 self.store.audit("meshfu", "plugin disabled", "%s %s is %s, the copy before was %s: its permissions were withdrawn" % (e.id, e.version, e.trust, row.get("trust")))
 
+    # ---- companion containers (manifest kind companion): a program beside MeshFu that the plugin talks to over HTTP
+    def companion_conf(self, pid):
+        """{url, token} for a companion plugin: what an administrator set (the token sealed), else the manifest's url."""
+        e = self.entries.get(pid)
+        comp = (e.manifest.get("companion") if e else None) or {}
+        saved = self.store.pref("companion:" + pid) or {}
+        token = ""
+        if saved.get("token"):
+            opener = self.providers.get("unseal")
+            try:
+                token = json.loads(opener(saved["token"]) or "{}").get("v", "") if opener else ""
+            except Exception:
+                token = ""
+        if not token and comp.get("token_env"):     # the same env file given to both containers in compose: nothing to type
+            token = os.environ.get(comp["token_env"], "")
+        return {"url": (saved.get("url") or comp.get("url") or "").rstrip("/"), "token": token}
+
+    def companion_set(self, pid, url=None, token=None):
+        e = self.entries.get(pid)
+        if not e or not e.manifest.get("companion"):
+            raise KeyError(pid)
+        saved = dict(self.store.pref("companion:" + pid) or {})
+        if url is not None:
+            import re as _re
+            url = str(url).strip().rstrip("/")
+            if url and not _re.fullmatch(r"https?://[A-Za-z0-9.\-]+(:\d{1,5})?", url):
+                raise ValueError("Write the address as http://name:port.")
+            saved["url"] = url
+        if token is not None:
+            seal = self.providers.get("seal")
+            saved["token"] = seal(json.dumps({"p": pid, "v": str(token)})) if token and seal else ""
+        self.store.set_pref("companion:" + pid, saved)
+
+    def companion_call(self, pid, method, path, body=None, timeout=15):
+        """One HTTP call to a plugin's companion container (JSON in and out). Not refused while dark: going dark is
+        itself one of the things a companion is told. Returns (status, answer)."""
+        import urllib.error, urllib.request
+        conf = self.companion_conf(pid)
+        if not conf["url"]:
+            raise RuntimeError("No address is set for this plugin's companion container.")
+        if not str(path).startswith("/") or ".." in str(path):
+            raise ValueError("A companion path starts with /.")
+        data = None if body is None else json.dumps(body).encode()
+        headers = {"Content-Type": "application/json", "User-Agent": "MeshFu plugin " + pid}
+        if conf["token"]:
+            headers["Authorization"] = "Bearer " + conf["token"]
+        req = urllib.request.Request(conf["url"] + path, data=data, method=method.upper(), headers=headers)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))      # straight to the container, never a proxy
+        try:
+            with opener.open(req, timeout=timeout) as r:
+                raw = r.read(4 * 1024 * 1024 + 1)
+                status = r.status
+        except urllib.error.HTTPError as e:
+            raw, status = e.read(65536), e.code
+        except Exception as e:                       # no answer, too slow, cut off: one plain error for the plugin and its page
+            raise S.CompanionError("The companion container at %s did not answer (%s)." % (conf["url"], str(e)[:120] or type(e).__name__))
+        if len(raw) > 4 * 1024 * 1024:
+            raise S.CompanionError("The companion container's answer is larger than 4 MB.")
+        try:
+            return status, json.loads(raw or b"null")
+        except (ValueError, RecursionError):
+            return status, {"detail": raw[:300].decode("utf-8", "replace")}
+
+    def companions_dark(self, on):
+        """Tell every enabled companion that offers it to go dark (stop every transmitter) or come back. Lines for the
+        dark report."""
+        out = []
+        for pid, e in sorted(self.entries.items()):
+            comp = e.manifest.get("companion") or {}
+            if not comp.get("dark") or not self.enabled(pid):
+                continue
+            name = e.manifest.get("name", pid)
+            try:
+                status, ans = self.companion_call(pid, "POST", comp["dark"], {"on": bool(on)}, timeout=20)
+                ok = status < 300
+                out.append("%s (companion container): %s" % (name, ("transmitters stopped." if on else "transmitters allowed again.") if ok
+                                                             else "answered %s; %s" % (status, (ans or {}).get("detail", "") if isinstance(ans, dict) else "")))
+            except Exception as ex:
+                out.append("%s (companion container): could not be told (%s). Stop it by hand if it transmits." % (name, str(ex)[:80] or "no answer"))
+        return out
+
     # ---- switched on, and grants
     def enabled(self, pid):
         e = self.entries.get(pid)
@@ -700,6 +781,22 @@ class Ctx:
         if pub:
             pub(None, "%s.%s" % (self.id, kind), data)
 
+    def companion(self, method, path, body=None, timeout=15):
+        """Call this plugin's companion container (manifest kind companion): (status, answer). Its address and token
+        are set by an administrator in the Plugin manager; works while dark."""
+        e = self._host.entries.get(self.id)
+        if not e or not e.manifest.get("companion"):
+            raise S.PermissionDenied("companion", "%s has no companion container." % self.id)
+        return self._host.companion_call(self.id, method, path, body, timeout)
+
+    def companion_host(self):
+        """The host name of this plugin's companion container, as MeshFu reaches it (for the radios it offers)."""
+        import urllib.parse
+        e = self._host.entries.get(self.id)
+        if not e or not e.manifest.get("companion"):
+            raise S.PermissionDenied("companion", "%s has no companion container." % self.id)
+        return urllib.parse.urlsplit(self._host.companion_conf(self.id)["url"]).hostname or ""
+
     def seal(self, text):
         """Encrypt a secret (a password, a key) with MeshFu's own key, to keep in the plugin's storage. Only this plugin
         can open it again."""
@@ -1187,6 +1284,20 @@ class Ctx:
         return await self._host.providers["layer_tile"](str(layer_id), int(z), int(x), int(y))
 
     # ---- reading
+    def radio_add(self, protocol, conn, label=None, options=None):
+        """Add a radio to MeshFu (radios:configure): {protocol, conn, label, options} as an administrator would. One with
+        the same kind and connection is not added again: its row is returned. Returns the radio's row."""
+        self._check("radios:configure")
+        fn, loop = self._host.providers.get("radio_add"), self._host.providers.get("loop")
+        if not fn or not loop:
+            raise RuntimeError("Radios cannot be added from here.")
+        import asyncio as _a
+        body = {"protocol": str(protocol), "conn": str(conn), "label": (str(label)[:60] if label else None),
+                "options": options if isinstance(options, dict) else None}
+        r = _a.run_coroutine_threadsafe(fn(body, "plugin " + self.id), loop).result(60)
+        self._host.store.audit(self.id, "radio added by plugin", "%s %s" % (r.get("id"), conn))
+        return r
+
     def radios(self):
         self._check("radios:read")
         live = self._host.providers.get("radio_state", lambda rid: {})

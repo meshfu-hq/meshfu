@@ -6,7 +6,7 @@ from .scopes import Scope, ScopeError
 ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 VERSION = re.compile(r"^\d+(\.\d+){0,3}([-+][0-9A-Za-z.]+)?$")
 MACHINES = ("any", "x86_64", "arm64")
-KINDS = ("server", "page", "driver", "frame")
+KINDS = ("server", "page", "driver", "frame", "companion")
 RESERVED = ("api", "assets", "plugins", "ws", "p", "public-key", "sw.js", "index.html")    # top-level paths MeshFu itself uses
 SETTING_KINDS = ("text", "secret", "number", "bool", "list", "channels", "choice")
 OPTION_TYPES = ("text", "number", "bool", "select", "list")
@@ -92,6 +92,24 @@ def check(m):
     for o in m.setdefault("options", []):
         if not isinstance(o, dict) or not re.fullmatch(r"[a-z][a-z0-9_]{0,23}", str(o.get("key", ""))) or o.get("type") not in OPTION_TYPES:
             raise ManifestError("Option %r is not valid." % (o,))
+    comp = m.get("companion")
+    if "companion" in m["kind"] or comp is not None:
+        # a companion container: a program of its own (for devices MeshFu cannot reach from its own container, such as
+        # raw USB radios) that runs beside MeshFu and that this plugin talks to over HTTP (ctx.companion)
+        if "companion" not in m["kind"] or not isinstance(comp, dict):
+            raise ManifestError("A companion plugin has kind companion and a companion block.")
+        if not re.fullmatch(r"[a-z][a-z0-9-]{1,31}", str(comp.get("name", ""))) or not str(comp.get("image", "")).strip():
+            raise ManifestError("companion names its container (name: lower-case letters, digits, dashes) and image.")
+        if not re.fullmatch(r"https?://[A-Za-z0-9.\-]+(:\d{1,5})?", str(comp.get("url", ""))):
+            raise ManifestError("companion.url is the container's address, http://name:port.")
+        for k in ("health", "dark"):
+            if comp.get(k) is not None and not re.fullmatch(r"/[A-Za-z0-9/_\-]{0,63}", str(comp[k])):
+                raise ManifestError("companion.%s is a path such as /api/%s." % (k, k))
+        comp["compose"] = str(comp.get("compose") or "")[:6000]
+        comp["about"] = str(comp.get("about") or "")[:600]
+        comp["token"] = bool(comp.get("token", True))
+        if comp.get("token_env") is not None and not re.fullmatch(r"[A-Z][A-Z0-9_]{2,63}", str(comp["token_env"])):
+            raise ManifestError("companion.token_env is the name of an environment variable (capitals, digits, _).")
     protos = m.setdefault("protocols", {})
     if not isinstance(protos, dict):
         raise ManifestError("protocols maps a radio kind to its description.")

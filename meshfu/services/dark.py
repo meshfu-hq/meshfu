@@ -4,7 +4,8 @@ Going dark, in this order:
 1. Sending stops at once: people's messages are refused, scheduled and automatic ones are skipped (not saved up).
 2. Each connected radio is told to stop transmitting by itself, where its firmware can (a radio left alone keeps
    sending beacons). What could not be silenced is reported, so that it can be switched off by hand.
-3. Every radio is disconnected and is not reconnected.
+3. Every radio is disconnected and is not reconnected. Companion containers that drive radios of their own (USB
+   LoRa sticks) are told to stop every transmitter.
 4. Nothing is fetched from outside: weather, online maps, web hooks. The TAK gateway is closed.
 
 The state is stored, so a restart while dark stays dark. Going live undoes it: radios that were connected are
@@ -17,6 +18,14 @@ class Dark:
     def __init__(self, store, host, radios, tak, hub, flag):
         self.store, self.host, self.radios, self.tak, self.hub, self.flag = store, host, radios, tak, hub, flag
         self.busy = False
+        self.companions = None                   # callable(on) -> report lines: the plugins' companion containers (set by the app)
+
+    async def _companions(self, on, d):
+        if self.companions:
+            try:
+                d["report"] += await asyncio.get_running_loop().run_in_executor(None, self.companions, on)
+            except Exception as e:
+                d["report"].append("Companion containers could not be told: %s" % str(e)[:120])
 
     def view(self):
         d = self.store.pref("dark") or {}
@@ -66,6 +75,7 @@ class Dark:
             await self.tak.close()
         except Exception:
             pass
+        await self._companions(True, d)
         self.store.set_pref("dark", d)
         self.store.audit(by, "WENT DARK", "; ".join(d["report"])[:400])
         return self.view()
@@ -87,7 +97,9 @@ class Dark:
             await self.tak.start()
         except Exception:
             pass
-        self.store.audit(by, "went live", "")
+        back = {"report": []}
+        await self._companions(False, back)
+        self.store.audit(by, "went live", "; ".join(back["report"])[:400])
         return self.view()
 
     @staticmethod

@@ -14,7 +14,7 @@ from . import scopes as S
 
 log = logging.getLogger("meshfu.plugins")
 CALLS = ("granted", "radios", "nodes", "tracks", "location", "messages", "metrics_latest", "metrics_series", "send", "alert", "audit", "options", "subscribe", "emit", "dark", "fetch", "call", "channels", "channel_members", "serial_ports", "connect", "metrics_since", "seal", "unseal", "stats", "server_stats", "offer", "use", "tile", "layer_tile", "listen", "sign_in", "overlay", "overlay_remove", "places", "place_near", "fill", "layers", "deployment", "printers", "print_file", "containers", "has", "folder", "download", "contacts", "incidents",
-         "tak_devices", "tak_put", "tak_drop", "tak_say", "tak_file", "tak_file_drop")
+         "tak_devices", "tak_put", "tak_drop", "tak_say", "tak_file", "tak_file_drop", "companion", "companion_host", "radio_add")
 MEMORY = 2 << 30
 LINE_MAX = 64 << 20                 # the longest message a plugin's process may send: an answer with a map picture or a file in it
 BODY_MAX = 48 << 20                 # the largest request body passed to a plugin's process: it goes in one message, as base64 (64 MB)
@@ -75,19 +75,73 @@ def harden(data_dir, run_dir):
         log.exception("the data folder could not be closed to plugins")
 
 
-def _sandbox(note_path, own_user=False):
+PROCESSES = 64                      # a plugin with its own user starts at most this many processes and threads
+# seccomp: the system calls numbers and audit architectures this filter knows (other machines: no filter, said so)
+_SECCOMP_ARCH = {"x86_64": (0xC000003E, 41, 425), "aarch64": (0xC00000B7, 198, 425)}      # (arch, socket, io_uring_setup)
+
+
+def no_network_filter():
+    """A seccomp filter for a plugin without a network grant: socket() only for local (Unix) sockets, no io_uring (it
+    can open sockets around the filter), no system calls of another architecture. Everything a plugin may reach goes
+    through MeshFu (ctx.fetch, ctx.connect), which checks its grants; this keeps it from opening its own. Installed
+    without any privilege (after no_new_privs), unlike a network namespace, which Docker's defaults refuse.
+    Returns the filter program (bytes) or None on a machine it does not know."""
+    import platform, struct
+    known = _SECCOMP_ARCH.get(platform.machine())
+    if not known:
+        return None
+    arch, nr_socket, nr_uring = known
+    LD, JEQ, RET = 0x20, 0x15, 0x06
+    ALLOW, DENY = 0x7FFF0000, 0x00050000 | 13                     # SECCOMP_RET_ERRNO(EACCES)
+    prog = [
+        (LD, 0, 0, 4),                    # arch
+        (JEQ, 1, 0, arch),
+        (RET, 0, 0, DENY),                # another architecture's system calls: refused
+        (LD, 0, 0, 0),                    # the system call number
+        (JEQ, 0, 1, nr_uring),
+        (RET, 0, 0, DENY),
+        (JEQ, 0, 3, nr_socket),
+        (LD, 0, 0, 16),                   # socket(): its first argument, the address family
+        (JEQ, 1, 0, 1),                   # AF_UNIX: allowed
+        (RET, 0, 0, DENY),
+        (RET, 0, 0, ALLOW),
+    ]
+    return b"".join(struct.pack("<HBBI", *ins) for ins in prog)
+
+
+def _install_filter(libc, program):
+    import struct
+    class Prog(ctypes.Structure):
+        _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.c_char_p)]
+    buf = ctypes.create_string_buffer(program, len(program))
+    p = Prog(len(program) // 8, ctypes.cast(buf, ctypes.c_char_p))
+    return libc.prctl(22, 2, ctypes.byref(p), 0, 0) == 0           # PR_SET_SECCOMP, SECCOMP_MODE_FILTER
+
+
+def _sandbox(note_path, own_user=False, network=False):
     """Runs in the child just before the plugin starts, already as its own user when MeshFu is root (subprocess
-    switched it): its own user and network namespaces where the kernel allows them, then limits."""
+    switched it): its own user and network namespaces where the kernel allows them, else (no network grant) a filter
+    that refuses it network sockets; then limits, a process cap included when it has a user of its own (the cap counts
+    every process of that user, so not when it shares MeshFu's)."""
     def apply():
         libc = ctypes.CDLL(None, use_errno=True)
         parts = ["own user"] if own_user else []
-        if libc.unshare(CLONE_NEWUSER | CLONE_NEWNET) == 0:
+        if not network and libc.unshare(CLONE_NEWUSER | CLONE_NEWNET) == 0:      # a granted network is left as it is
             parts.append("no network")
-        isolated = ", ".join(parts) or "none"
         libc.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
+        if "no network" not in parts and not network:
+            prog = no_network_filter()
+            if prog and _install_filter(libc, prog):
+                parts.append("no network")
+        if network:
+            parts.append("network (granted)")
         resource.setrlimit(resource.RLIMIT_AS, (MEMORY, MEMORY))
         resource.setrlimit(resource.RLIMIT_NOFILE, (256, 256))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        if own_user:
+            resource.setrlimit(resource.RLIMIT_NPROC, (PROCESSES, PROCESSES))
+            parts.append("at most %d processes" % PROCESSES)
+        isolated = ", ".join(parts) or "none"
         try:
             with open(note_path, "w") as fh:
                 fh.write(isolated)
@@ -159,8 +213,15 @@ class PluginProcess:
         import subprocess
         ids = dict(user=uid, group=uid, extra_groups=[PLUGIN_GID]) if uid is not None else {}
         self.proc = await asyncio.to_thread(subprocess.Popen, [sys.executable, "-m", "meshfu.plugin_host.runner", e.folder], env=env, cwd=data,
-                                            preexec_fn=_sandbox(note, uid is not None), stdout=subprocess.DEVNULL, stderr=None, **ids)
+                                            preexec_fn=_sandbox(note, uid is not None, self.wants_network()), stdout=subprocess.DEVNULL, stderr=None, **ids)
         asyncio.get_running_loop().create_task(self._watch(note))
+
+    def wants_network(self):
+        """Whether the plugin was granted any network or internet scope: only then may it open sockets of its own."""
+        try:
+            return any(str(s).split(":")[0] in ("network", "internet") for s in self.host.granted(self.pid))
+        except Exception:
+            return False
 
     async def _watch(self, note):
         code = await asyncio.to_thread(self.proc.wait)
@@ -276,6 +337,10 @@ class PluginProcess:
                     base64.b64decode(args["data"]) if args.get("data") else None, args.get("headers") or {}, min(180, float(args.get("timeout") or 20)),
                     int(args.get("max_bytes") or 10 * 1024 * 1024), bool(args.get("https_only"))))
                 result = {"status": st, "headers": hd, "body": base64.b64encode(body).decode()}
+            elif name == "companion":                  # this plugin's own companion container only (see Host.companion_call)
+                st, ans = await asyncio.get_running_loop().run_in_executor(None, lambda: self.ctx.companion(str(args.get("method", "GET")), str(args.get("path", "")),
+                    args.get("body"), min(120, float(args.get("timeout") or 15))))
+                result = {"status": st, "answer": ans}
             elif name == "download":                   # into the plugin's own folder, under a plain name
                 result = await asyncio.get_running_loop().run_in_executor(None, lambda: self.ctx.download(args.get("url", ""), args.get("name", ""),
                     min(int(args.get("max_bytes") or 4 * 1024 ** 3), 16 * 1024 ** 3)))
@@ -335,6 +400,8 @@ class PluginProcess:
             self._write({"re": mid, "ok": False, "error": str(e), "code": "permission_denied"})
         except S.RateLimited as e:
             self._write({"re": mid, "ok": False, "error": str(e), "code": "rate_limited"})
+        except S.CompanionError as e:
+            self._write({"re": mid, "ok": False, "error": str(e), "code": "companion"})
         except Exception as e:
             self._write({"re": mid, "ok": False, "error": str(e)})
 
@@ -373,11 +440,15 @@ class PluginProcess:
             self.fd_server = None
         self.stopping = True
         if self.proc and self.proc.poll() is None:
-            self.proc.terminate()
             try:
-                await asyncio.wait_for(asyncio.to_thread(self.proc.wait), 5)
-            except asyncio.TimeoutError:
-                self.proc.kill()
+                self.proc.terminate()
+                try:
+                    await asyncio.wait_for(asyncio.to_thread(self.proc.wait), 5)
+                except asyncio.TimeoutError:
+                    self.proc.kill()
+            except PermissionError:          # root without CAP_KILL cannot signal a plugin's own user: say so, plainly
+                log.error("plugin %s could not be stopped: MeshFu may not signal its process (add KILL to the container's "
+                          "cap_add, as compose.yaml has it); it keeps running until MeshFu restarts", self.pid)
         if self.server:
             self.server.close()
         if os.path.exists(self.sock_path):

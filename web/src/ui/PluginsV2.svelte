@@ -6,6 +6,7 @@
   import { app, attempt, say } from '../lib/state.svelte'
   import { api } from '../lib/api'
   import OptionsForm from './OptionsForm.svelte'
+  import CompanionBox from './CompanionBox.svelte'
   import SifuTakSetup from './SifuTakSetup.svelte'
   import { t } from '../lib/i18n.svelte'
   import { describe, describeWhy, TRUST, WARN_STANDARD, WARN_APPROVED, WARN_UNCHECKED, REMIND_UNCHECKED } from '../lib/scopes'
@@ -164,6 +165,11 @@
   <div class="card glass"><strong>Break glass is on.</strong> Superseded plugins keep running with no end date{data.break_glass.reason ? ` (${data.break_glass.reason})` : ''}.
     {#if admin}<button onclick={() => setGlass(false)}>Disable it</button>{/if}</div>
 {/if}
+{#if admin && data.fenced === false && data.plugins.some((p: any) => p.enabled && !official(p))}
+  <div class="card warn"><strong>Third-party plugins run with MeshFu's own rights here.</strong> MeshFu is not running as root in its container,
+    so it cannot give each plugin a user of its own: an enabled third-party plugin can read MeshFu's database and keys. Run MeshFu as the
+    standard compose.yaml does (user "0:0"), or use only official plugins.</div>
+{/if}
 {#if restart && admin}
   <div class="card note"><span class="grow">Restart MeshFu to start the plugins just enabled.</span><button class="primary" onclick={doRestart}>Restart now</button></div>
 {/if}
@@ -288,6 +294,7 @@
                 <label class="mine"><input type="checkbox" checked={p.mine.includes(o.scope)} onchange={(e) => mine(p, o.scope, e.currentTarget.checked)} /> use it for me</label>
               {/if}</li>{/each}</ul>{/if}
         </details>
+        {#if p.companion}<CompanionBox plugin={p} {admin} onchange={reload} />{/if}
         {#if p.options?.length}<details class="small"><summary>Options ({p.options.length})</summary><OptionsForm plugin={p} />{#if !admin}<p class="soft">Only administrators can change options.</p>{/if}</details>{/if}
         {#if p.notInstalled}<div class="row small soft"><span class="grow">{p.version}{p.bytes ? ' · ' + size(p.bytes) : ''} · {whence(p)}</span></div>
         <div class="row actions">{#if admin}<button class="primary" onclick={() => openGet(p)} disabled={p.source === 'index'}>Install…</button>{:else}<span class="small soft">An administrator can install it.</span>{/if}</div>

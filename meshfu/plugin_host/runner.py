@@ -141,6 +141,9 @@ class RemoteCtx:
             if e.code == "rate_limited":
                 from .scopes import RateLimited
                 raise RateLimited(60)
+            if e.code == "companion":
+                from .scopes import CompanionError
+                raise CompanionError(str(e))
             raise
 
     def granted(self, account=None):
@@ -148,6 +151,9 @@ class RemoteCtx:
 
     def radios(self):
         return self._call("radios")
+
+    def radio_add(self, protocol, conn, label=None, options=None):
+        return self._call("radio_add", protocol=protocol, conn=conn, label=label, options=options)
 
     def nodes(self, radio=None, heard_since=None):
         return self._call("nodes", radio=radio, heard_since=heard_since)
@@ -223,6 +229,14 @@ class RemoteCtx:
     async def layer_tile(self, layer_id, z, x, y):
         r = await asyncio.get_running_loop().run_in_executor(None, lambda: self._call("layer_tile", layer_id=layer_id, z=z, x=x, y=y))
         return base64.b64decode(r["data"]), r["type"]
+
+    def companion(self, method, path, body=None, timeout=15):
+        """This plugin's companion container (manifest kind companion): (status, answer)."""
+        r = self._call("companion", method=method, path=path, body=body, timeout=timeout)
+        return r["status"], r["answer"]
+
+    def companion_host(self):
+        return self._call("companion_host")
 
     def seal(self, text):
         return self._call("seal", text=text)
@@ -418,6 +432,12 @@ def main():
     @app.exception_handler(RateLimited)
     async def limited(request, exc):
         return JSONResponse({"detail": str(exc), "code": "rate_limited"}, 429)
+
+    from .scopes import CompanionError
+
+    @app.exception_handler(CompanionError)
+    async def companion_failed(request, exc):        # its companion container did not answer usably: said plainly
+        return JSONResponse({"detail": str(exc), "code": "companion"}, 504 if "timed out" in str(exc) else 502)
 
     @app.exception_handler(OverflowError)
     async def out_of_range(request, exc):                # an id or number too large for SQLite or the clock
