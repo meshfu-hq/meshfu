@@ -48,7 +48,10 @@ with `403`. The `/api/simple` routes in turn refuse `viewer`, `operator` and `ad
 
 - JSON in and out (`Content-Type: application/json`). Times are seconds since 1970 (UTC); positions are decimal
   degrees.
-- Errors answer with a status code and `{"detail": "a sentence saying what is wrong"}`.
+- Errors answer with a status code and `{"detail": "a sentence saying what is wrong"}`, some with a `code` as well.
+  `409` means the request conflicts with what is there (a radio with the same kind and connection already exists, a
+  kind of radio that is not enabled, MeshFu is dark); `507` with `code: disk_full` means a write was refused because
+  the disk is full (reading goes on working, and writing works again once there is space).
 - **Other websites are refused.** A request that carries an `Origin` header from another site gets `403`, so a web
   page elsewhere cannot use a signed-in browser's session. Scripts send no `Origin` header and are not affected.
 - **Plugin routes** answer `404` while their plugin is disabled. For the plugins built into MeshFu (the TAK cluster,
@@ -148,8 +151,7 @@ asyncio.run(follow())
 
 - **Web hooks** (`/api/hooks`, administrators): MeshFu POSTs each chosen event (`message`, `node`, `status`, `tool`,
   `alert`, `incident`) to your URL as the same JSON as `/ws`. With a secret set, the header `X-Multimesh-Signature`
-  carries `sha256=` and the HMAC-SHA256 of the body (the header keeps its older name so existing receivers go on
-  working).
+  carries `sha256=` and the HMAC-SHA256 of the body.
 - **Data feed** plugin: messages, packets and node changes on an MQTT broker.
 - **Chat apps (IRC)** plugin: every channel as an IRC room.
 - **Plugins** have their own interface: a plugin with a one-file screen (a folder with a manifest, kind `frame`)

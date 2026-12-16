@@ -13,12 +13,11 @@ checkin/
 ```
 
 This is a plugin of kind `frame` on the plugin interface every MeshFu plugin uses (interface version 2). Plugins
-with a server part, a page built as a module or a radio driver are described in [PLUGIN-HOST.md](PLUGIN-HOST.md);
-the manifest and the permissions are the same for all of them.
+with a server part, a page built as a module, a radio driver or a companion container are described in
+[PLUGIN-HOST.md](PLUGIN-HOST.md); the manifest and the permissions are the same for all of them.
 
-Before MeshFu 1.0 a plugin could also be a single HTML file with its name and permissions in comment lines at the
-top (interface version 1). MeshFu no longer loads those; see [Moving a single-file plugin](#moving-a-single-file-plugin)
-below.
+A plugin written as a single HTML file with its name and permissions in comment lines (interface version 1) is no
+longer loaded; see [Moving a single-file plugin](#moving-a-single-file-plugin).
 
 ## Your first plugin, step by step
 
@@ -35,8 +34,7 @@ below.
    tools show the plugin's console messages and errors (the plugin is the frame inside the page).
 6. **Share it.** Zip the contents of the folder, with `meshfu-plugin.json` at the top of the zip, and name the file
    `<id>-<version>-any.mfp`. An administrator installs that file in the Plugin manager under **Install a plugin
-   file**. A plugin that is not signed by the MeshFu project is shown as third party, with a warning, and only an
-   administrator can add it.
+   file**. A plugin that is not signed by the MeshFu project is shown as third party (unchecked), with a warning.
 
 ## What a plugin looks like
 
@@ -118,12 +116,12 @@ scopes the `meshfu` object of a frame uses:
 A call the plugin was not granted is refused. A scope granted for one radio, channel or peer
 (`messages:read@mt1/channel/3`) gives that one only, and a `precision` (`positions:read?precision=3km`,
 `location:read?precision=3km`) blurs every position the plugin gets to that size. A plugin never gets more than the
-signed-in account may do: a read-only account cannot send through a plugin either. Every scope there is, with its rules, is in
-[API-PLAN.md](API-PLAN.md).
+signed-in account may do: a read-only account cannot send through a plugin either. Every scope, with its settings,
+is in [PLUGIN-HOST.md](PLUGIN-HOST.md#permissions).
 
 ## Limits
 
-They are what keeps a plugin from harming the server or leaking from it, so they are not adjustable.
+These limits are fixed.
 
 - **No network.** The frame can make no request of any kind: no pictures, scripts, styles or fonts from
   elsewhere, no `fetch`. Everything must be in the file itself (`data:` pictures are fine). One thing a browser does
@@ -228,9 +226,9 @@ can be deleted.
 
 ## Built-in features (for contributors)
 
-A few features are still part of MeshFu's own source and are enabled and disabled in the Plugin manager like a
-plugin (TAK devices, TAK Server and its management, voice and video relays, node groups, the Provisioner). They are becoming
-separate plugins one by one; new features are written as plugins from the start. A built-in feature has:
+A few features are part of MeshFu's own source and are enabled and disabled in the Plugin manager like a plugin
+(TAK devices, TAK Server and the server management screens, voice and video relays, TAK stress test, node groups, the
+Provisioner). A built-in feature has:
 
 - an entry in `BUILT` in `meshfu/services/plugins.py` (name, icon, the words for what it does, whether a new
   install starts with it enabled, an `about` line, and the `bundle` it belongs to, if any: the TAK features are the

@@ -1,6 +1,5 @@
 """Get it: parts a plugin needs that MeshFu may not ship (LXST for Loom Voice, for example), fetched from their own
-project onto this server after the license is shown and accepted (docs/RELEASE-PLAN.md, "Parts that cannot be
-bundled").
+project onto this server after the license is shown and accepted.
 
 A plugin lists them in its manifest:
   "components": [{"id", "name", "why", "version", "license", "license_url", "site", "file_type", "url", "sha256",

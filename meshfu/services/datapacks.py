@@ -1,5 +1,5 @@
 """Data packs: large data the project prepares and signs, kept apart from MeshFu and its plugins, for installs that
-are offline or slow (docs/RELEASE-PLAN.md).
+are offline or slow.
 
 A data pack is a tar file (.mfdata) of a folder with
   pack.json    {"pack": 1, "id", "name", "kind", "version", "made", "about", "machine", "files": [{"name", "bytes", "meta"}]}

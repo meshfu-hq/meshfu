@@ -86,6 +86,12 @@ class Driver:
     def set_settings(self, values):
         raise RadioError("%s radios have no settings that can be changed from MeshFu." % self.title)
 
+    def regions(self):
+        """Regional defaults this kind of radio offers: [{id, name, values: {settings key: value}, note, source}]. The
+        page fills the settings form with a region's values and nothing is sent until Save. Each plugin takes its list
+        from its own project's published presets, kept in the plugin so it works without the internet."""
+        return []
+
     def action(self, name):
         raise RadioError("Unknown action.")
 
@@ -130,7 +136,7 @@ class Driver:
         if len(key) not in self.key_lengths:
             raise RadioError("%s channel keys must be %s bytes long; this one is %d." % (self.title, " or ".join(str(n) for n in self.key_lengths), len(key)))
 
-    CALLABLE = ("send_text", "describe", "channels", "set_channel", "clear_channel", "settings", "set_settings", "action", "node_tool",
+    CALLABLE = ("send_text", "describe", "channels", "set_channel", "clear_channel", "settings", "set_settings", "regions", "action", "node_tool",
                 "forget_node", "set_position", "notify_rules", "snapshot", "restore", "import_contact", "export_card")
 
 

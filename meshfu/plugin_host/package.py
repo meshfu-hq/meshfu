@@ -2,7 +2,7 @@
 
 A .mfp file is a zip of a plugin folder. Beside the manifest it holds SIGNATURES: the SHA-256 of every other file
 and one or more signatures over that list. Each signature names its algorithm and key, so algorithms can change
-(docs/API-PLAN.md, "Cryptography that can change"). Ed25519 now; a post-quantum signature can be added beside it.
+Ed25519 now; a post-quantum signature can be added beside it.
 
 Trust:
   official   signed with one of the project's keys (meshfu/plugin_host/keys/*.pub)

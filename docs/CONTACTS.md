@@ -71,12 +71,12 @@ and line breaks are written `%3B`, `%3D`, `%25` and `%0A`. Values that would not
 ## Contact codes, and a node's key before the first message
 
 Newer Meshtastic firmware sends a private message only when the radio holds the other node's public key. A node's key
-arrives with its details, which nodes send every few hours, so a first message to a new contact used to wait. MeshFu
-has the key there sooner in five ways:
+arrives with its details, which nodes send every few hours, so a first message to a new contact can wait that long.
+MeshFu has the key there sooner in five ways:
 
 - **When a conversation is opened**, the radio is given a key MeshFu already holds, or the node is asked for its
   details. Always on. Current firmware answers such a request from one asker once in 12 hours, and a request it
-  ignores starts that time over (firmware source, NodeInfoModule), so asking again sooner only puts the answer off.
+  ignores starts that time over (NodeInfoModule in the firmware), so asking again sooner only puts the answer off.
   MeshFu therefore asks a node once in 12 hours by itself, remembers it across restarts, and the conversation says
   when it asked and when it would ask again; "Request again" on a message asks once more after a quarter of an hour, in
   case the first request never arrived. A message sent meanwhile waits up to 15 minutes and goes by itself if the key arrives in that time.
@@ -128,7 +128,7 @@ Three more things follow from how the radios behave:
 - `POST /api/people/card/read` `{text}`: a card received, read: `card` and `vcard` (for the import's preview).
 - `POST /api/radios/{id}/keys/ready` `{peer}`: the key before the first message: `needed`, `ready`, `asked`,
   `asked_at`, `ask_again_at`, `from` (code | mqtt), `changed`, `changed_at`.
-- `POST /api/radios/{id}/nodes/{node}/key` `{use: "new" | "old"}`: a node that announced another key, decided.
+- `POST /api/radios/{id}/nodes/{node}/key` `{use: "new" | "old"}`: which key to use for a node that announced another one.
 - `POST /api/contact-code/read` `{text}`: what a contact code says, and what adding it would do on each radio of its
   kind (`radios`: `connected`, `own`, `has` none | same | other). Nothing is changed.
 - `POST /api/contact-code/add` `{text, radios, name}`: the key goes into those radios (all of its kind when left out)

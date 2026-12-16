@@ -106,6 +106,24 @@
   "lite": false
  },
  {
+  "id": "escrima",
+  "name": "USB LoRa sticks (Escrima)",
+  "about": "USB LoRa sticks such as the MeshStick, with no firmware of their own, as Meshtastic, MeshCore or Reticulum radios: choose for each stick, and it becomes a radio in MeshFu. The sticks are driven by MeshFu Escrima, a companion container beside MeshFu",
+  "version": "1.1.0",
+  "kind": [
+   "server",
+   "page",
+   "companion"
+  ],
+  "requires": [
+   "radios:read",
+   "radios:configure"
+  ],
+  "optional": [],
+  "icon": "📡",
+  "lite": false
+ },
+ {
   "id": "feed",
   "name": "Data feed",
   "about": "Hands what MeshFu hears to other tools: MQTT for Node-RED, Home Assistant and Grafana, and readings to Harbor Scale",
@@ -457,7 +475,7 @@
   "id": "radio-meshcore",
   "name": "MeshCore radios",
   "about": "MeshCore companion radios over USB, the network or Bluetooth",
-  "version": "1.0.5",
+  "version": "1.0.7",
   "kind": [
    "driver"
   ],
@@ -470,7 +488,7 @@
   "id": "radio-meshtastic",
   "name": "Meshtastic radios",
   "about": "Meshtastic radios over USB, the network or Bluetooth, with push-to-talk voice that stock Meshtastic's Audio module hears",
-  "version": "1.1.8",
+  "version": "1.1.9",
   "kind": [
    "driver"
   ],
@@ -496,7 +514,7 @@
   "id": "radio-reticulum",
   "name": "Reticulum radios",
   "about": "Reticulum over LoRa, the local network and the internet, through MeshFu Loom",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "kind": [
    "driver"
   ],

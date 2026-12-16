@@ -1,4 +1,4 @@
-"""Scopes: what an app or plugin may do (interface version 2; docs/API-PLAN.md).
+"""Scopes: what an app or plugin may do (interface version 2; docs/PLUGIN-HOST.md, Permissions).
 
 A scope is written  area:action[@target][?key=value&key=value]
 

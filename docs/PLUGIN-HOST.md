@@ -1,26 +1,39 @@
 # The plugin host, interface version 2
 
-Status: in use since 0.99. Decided 2026-12-09: **full isolation before 0.99** (every plugin, official included, uses only the checked interface, so any can run in its own process) and **a stable page interface** (plugins bring their own panes and their additions to the main views). The permissions and API rules are in [API-PLAN.md](API-PLAN.md), the release
-shape (Lite and Super) in [RELEASE-PLAN.md](RELEASE-PLAN.md). This page says how the server and the page load and
-run plugins.
+How MeshFu loads, checks and runs plugins, on the server and in the page. A plugin whose whole screen is one HTML
+file (kind `frame`) is described on its own in [PLUGINS.md](PLUGINS.md); the manifest and the permissions here apply
+to every plugin.
+
+Every plugin, official or not, uses only the interface below, so any plugin can run in a process of its own. The
+official plugins are in the [meshfu-plugins](https://github.com/meshfu-hq/meshfu-plugins) repository. MeshFu Lite
+ships with the Meshtastic and MeshCore radio plugins; MeshFu Super ships with every official plugin. A Lite install
+lists every official plugin in the Plugin manager and downloads one when an administrator installs it (see
+[Getting official plugins](#getting-official-plugins)).
 
 ## What a plugin is, on disk
 
-A plugin is a folder with a manifest, `meshfu-plugin.json`, and up to three parts:
+A plugin is a folder with a manifest, `meshfu-plugin.json`, and some of these parts:
 
 ```
 weather/
   meshfu-plugin.json      the manifest (below)
-  server/                 a Python package: the server part (optional)
-  page/                   the page part: one ES module, page/index.js, with its own assets (optional)
-  driver/                 a radio driver (optional; radio plugins)
-  wheels/                 Python dependencies for this machine type (optional)
+  server/                 a Python package: the server part (kind server)
+  page/index.js           the page part: one ES module, with its own assets (kind page)
+  page/index.html         a one-file screen run in a locked frame (kind frame, PLUGINS.md)
+  driver/                 a radio driver (kind driver)
+  site/                   its Python dependencies for this machine type (made by the release tool)
 ```
 
-Shipped as one file, `<id>-<version>-<any|x86_64|arm64>.mfp`: a zip of the folder, with `SIGNATURES` beside the
-manifest (the SHA-256 of every file, signed). Installed to `<data>/plugins/<id>/<version>/`; dependencies unpacked
-into `<data>/plugins/<id>/<version>/site/`. Plugins bundled with an image (Lite's and the Super pack) live in
-`/app/plugins/<id>/<version>/` the same way; one in the data folder with a higher version wins.
+It is shipped as one file, `<id>-<version>-<any|x86_64|arm64>.mfp`: a zip of the folder, with `SIGNATURES` beside the
+manifest (the SHA-256 of every file, signed with Ed25519). A file holding compiled Python (`.pyc`) is refused, since
+the signature does not cover it. A plugin is installed to `<data>/plugins/<id>/<version>/`. Plugins bundled with an
+image live in `/app/plugins/<id>/<version>/` the same way; a copy in the data folder with a higher version wins.
+
+**Trust.** A plugin file is *official* when it is signed with one of the project's keys
+(`meshfu/plugin_host/keys/`), *approved* when its file list is in the project's signed approvals list, and *unchecked*
+otherwise. Only an administrator adds a plugin, and an unchecked one comes with a stronger warning. A file less
+trusted than the copy already installed under the same id and version is refused, and a less trusted copy that turns
+up under an id starts disabled with nothing granted.
 
 ## The manifest
 
@@ -44,24 +57,96 @@ into `<data>/plugins/<id>/<version>/site/`. Plugins bundled with an image (Lite'
   "optional": [{"scope": "map:draw", "why": "show warning areas on the map"}],
   "options": [{"key": "units", "label": "Units", "type": "select", "choices": [["us", "US"], ["si", "Metric"]], "default": "us"}],
   "on": false,
-  "protocols": {},
   "lite": false
 }
 ```
 
-- `routes`: the API prefixes the plugin owns. They keep today's paths (`/api/weather`), so nothing that calls them
-  breaks; new plugins use `/api/p/<id>/...`.
-- `protocols`: for radio plugins, the radio kinds they provide, `{"meshtastic": "Meshtastic"}`.
-- `lite`: true for the plugins MeshFu Lite ships with.
-- `bundle`: the id of the bundle the plugin belongs to (`tak` is SifuTAK). The Plugin manager shows the bundle's name
-  as a label and the left bar lists the plugin in the bundle's box. Only an official plugin carries the label; in any
-  other plugin the key is read and ignored.
-- `on`: how a fresh install starts (every new one starts off, by the project's rule; a few long-standing ones keep
-  their current start).
+Required: `manifest` (2), `id`, `name`, `version`, `api` (2), `author` and `license`. The rest:
+
+| Key | What it says |
+|---|---|
+| `id` | lowercase letters, digits, `-` or `_`, up to 32; the folder's name |
+| `version` | up to four numbers, with an optional `-tag` (a tag sorts before the release) |
+| `meshfu` | the MeshFu versions it runs on, as conditions separated by commas: `>=0.99,<2` |
+| `machine` | `any`, `x86_64` or `arm64` |
+| `kind` | some of `server`, `page`, `frame`, `driver`, `companion` |
+| `routes` | the API prefixes the plugin owns (`/api/weather`); new plugins use `/api/p/<id>/...`, which every plugin owns without listing it. Besides `/api/`, only `/<id>` itself is allowed (a page of its own) |
+| `requires`, `optional` | the scopes it cannot work without, and those an administrator may leave out (`{scope, why}`); see [Permissions](#permissions) |
+| `options` | settings shown in the Plugin manager: `{key, label, type, default, choices, quick}` with type `text`, `number`, `bool`, `select` or `list` |
+| `depends`, `uses` | ids of plugins it needs, and of plugins whose services it uses when they are there |
+| `protocols` | for a radio plugin, the radio kinds it provides (see [Radio plugins](#radio-plugins)) |
+| `companion` | for a companion plugin, its container (see [Companion plugins](#companion-plugins)) |
+| `components` | parts the project may not ship, fetched from their own project with **Get it** after their license is shown: `{id, name, site, version, license, install: wheel\|file, sha256, url}` |
+| `instance` | tables of its own database that are settings, carried by **Export instance settings** |
+| `replaces`, `adopts` | for a plugin that took over a feature once built into MeshFu: the built-in ids, and the tables, folders (`dir:`) and settings (`pref:`) it takes over |
+| `bundle` | the bundle it belongs to (`tak` is SifuTAK): shown as a label in the Plugin manager, and the left bar lists the plugin in the bundle's box. Read only for official plugins |
+| `on` | whether a fresh install starts with it enabled |
+| `lite` | true for the plugins MeshFu Lite ships with |
+| `project`, `about`, `icon` | where its source is, one line on what it does, and an emoji |
+
+A plugin whose manifest or signatures do not pass these checks is not loaded. One that cannot run here (another
+machine type, a MeshFu version outside its range, a plugin it depends on missing) is listed with the reason.
+
+## Permissions
+
+A scope is written `area:action[@target][?setting=value&...]`:
+
+    messages:send@mt1/channel/3?rate=lora:6/h,ip:60/h
+    positions:read@all?precision=1500m
+    tracks:read@mt1?since=24h
+    internet:fetch@api.weather.gov,api.open-meteo.com
+    network:connect@local
+
+A grant covers a request when the area and action match and its target covers the request's: no target or `all`
+covers everything, a path covers itself and everything below it (`mt1` covers `mt1/channel/3`), and a list covers
+each of its members. The covering grant's settings then apply:
+
+- `precision`: positions are blurred to a grid of that size (`exact`, `none`, or a size in `m` or `km`, rounded up to
+  the next coarser step). The blur always gives the same point for the same cell.
+- `since`: how far back history reaches (`24h`, `7d`).
+- `rate`: how many messages it may send, per kind of link: `lora`, `hf`, `ip`, `other`, or `*` for all
+  (`lora:6/h,ip:60/h`). Without one: 6 an hour over LoRa, 3 over HF, 60 over IP and 10 over anything else.
+  `lora:0/h` never allows a send.
+- `per`: `account` (default) or `app`, whether the rate is counted for each signed-in account or for the plugin.
+
+| Area | Actions | Covers |
+|---|---|---|
+| `radios` | `read`, `configure`, `control` | the radios and their channels; adding radios; a driver's own methods and node tools |
+| `nodes` | `read` | the node list (never private notes, pins or public keys) |
+| `positions` | `read`, `request` | nodes' positions; asking one named node for its position (never `@all`) |
+| `tracks` | `read` | trails |
+| `location` | `read` | this server's position |
+| `messages` | `read`, `send` | stored and live messages; sending |
+| `packets` | `read` | the packet log |
+| `metrics` | `read` | telemetry readings |
+| `contacts` | `read`, `write` | contacts |
+| `history` | `read` | the message history |
+| `incidents` | `read` | the incident list |
+| `patients` | `read`, `write` | patients and incident forms another plugin keeps (guarded on that plugin's services) |
+| `tak` | `read`, `write` | the TAK devices connected to this server; showing things on their maps, chat, files |
+| `alerts` | `read`, `raise` | alerts (`alerts:raise@<kind>`) |
+| `map` | `draw` | shapes and layers on the main map |
+| `maps` | `use` | MeshFu's map layers and tiles |
+| `places` | `read` | place names kept on the server |
+| `files` | `read`, `write` | one of MeshFu's data folders, by name |
+| `internet` | `fetch` | HTTP to the hosts named (`@all` for any public host) |
+| `network` | `connect`, `listen` | a TCP connection, `@local` (this machine and private networks) or `@any`; a listening port of 1024 or above |
+| `web` | `public` | routes that answer people who are not signed in |
+| `signin` | `check` | checking a MeshFu name and password (for a gateway) |
+| `containers` | `manage` | the container tool on this machine (official plugins only) |
+| `stats` | `read` | this machine's and MeshFu's resource use |
+| `logs` | `read` | MeshFu's log |
+| `devices` | `serial`, `print` | serial ports; printers |
+
+Accounts, plugins, settings, backups, secrets and keys can never be granted.
+
+An administrator sees the scopes before enabling a plugin and can allow or withdraw the optional ones at any time.
+A plugin never gets more than the signed-in account may do. A call outside the grants raises `PermissionDenied`
+(HTTP 403, `code: permission_denied`) and is written to the audit log.
 
 ## The server part
 
-The package exposes `setup(ctx)`. `ctx` is the whole interface version 2, and the only thing a plugin may use:
+The package exposes `setup(ctx)`. `ctx` is the whole server interface, and the only thing a plugin may use:
 
 | `ctx.` | What it gives | Scope checked |
 |---|---|---|
@@ -96,9 +181,11 @@ The package exposes `setup(ctx)`. `ctx` is the whole interface version 2, and th
 | `routed()` | `with ctx.routed():` connections that this thread's libraries open go through `connect` | `network:connect` |
 | `sign_in(name, password)` | checks a MeshFu name and password (for a gateway): name and role, or nothing | `signin:check` |
 | `overlay(...)`, `overlay_remove(id)` | a map layer listed with MeshFu's own | `map:draw` |
-| `layers()`, `deployment()`, `tile(z, x, y)`, `layer_tile(...)` | MeshFu's map layers and tiles, and how it was set up for maps | `maps:use` |
+| `layers()`, `deployment()`, `tile(z, x, y)`, `layer_tile(layer, z, x, y)` | MeshFu's map layers and tiles, and how it was set up for maps | `maps:use` |
 | `printers()`, `print_file(path, printer)` | this machine's printers | `devices:print` |
 | `serial_ports()` | serial devices on the server | `devices:serial` |
+| `radio_add(protocol, conn, label=None, options=None)` | adds a radio as an administrator would; one with the same kind and connection is not added twice (its row is returned) | `radios:configure` |
+| `companion(method, path, body=None)`, `companion_host()` | one HTTP call to the plugin's companion container: `(status, answer)`; the host name MeshFu reaches it by (see Companion plugins) | its own (kind `companion`) |
 | `folder(name, write=False)` | one of MeshFu's data folders by name (never those with keys, backups or other plugins' data) | `files:read@<name>` / `files:write@<name>` |
 | `containers(args, ...)` | the container tool (official plugins only) | `containers:manage` |
 | `alert(kind, text, ...)` | raise an alert | `alerts:raise@<kind>` |
@@ -114,37 +201,132 @@ The package exposes `setup(ctx)`. `ctx` is the whole interface version 2, and th
 
 Every call checks the plugin's grants first and raises `PermissionDenied` (HTTP 403, `code: permission_denied`).
 
-## Two ways to run, chosen at first start
+## Where a plugin runs
 
-- **Standard:** official plugins are imported into MeshFu's process and called directly through `ctx`. Third-party
-  plugins always run in a child process.
-- **High security:** every plugin runs in a child process.
+The mode is chosen at first start, in the Plugin manager, and can be changed there (it takes effect after a restart):
 
-A child process runs `python -m meshfu.plugin_host.runner <folder>`: the same `setup(ctx)`, with a `ctx` whose calls go
-over a local socket to MeshFu with the plugin's app key, and whose router is served by MeshFu passing requests on. The
-plugin's code is the same either way. The child gets `no_new_privs` and limits on memory and open files (no limit on
-processor time). When MeshFu runs as root (its container) the child runs as a user of its own, with its own folder
-as the only writable place; when MeshFu runs as a normal user (installed with pip, or on a desktop) the child runs as
-that same user and can read and write everything MeshFu can, its database and keys included: there is no file
-separation then. It has no network of its own only where the kernel lets it make a user namespace (see below); its
-`ctx.fetch` and `ctx.connect` go through MeshFu either way. Disabling a plugin stops its process at once. A request to a
-child's routes is passed on in one message, so its body is held in memory: an upload over 48 MB is refused (413).
+- **Standard:** official plugins are imported into MeshFu's process and called directly through `ctx`. Every other
+  plugin runs in a process of its own.
+- **High security:** every plugin runs in a process of its own.
 
-**Dependencies in one process:** plugins imported into MeshFu share its Python. Official plugins are built against
-one constraints file (the versions MeshFu ships), so they agree. MeshFu does not detect a plugin whose dependencies
-cannot agree with its own: run such a plugin in high-security mode.
+A plugin in its own process runs `python -m meshfu.plugin_host.runner <folder>`: the same `setup(ctx)`, with a `ctx`
+whose calls go over a private Unix socket to MeshFu with the plugin's app key (a new key at every start), and whose
+router is served by MeshFu passing requests on without the caller's cookies or tokens (only the caller's name and
+role go along). The plugin's code is the same either way. A request body passed on is held in memory: an upload over
+48 MB is refused (413). Disabling a plugin stops its process at once; a process that stops by itself is started again
+after a growing wait, up to five times.
+
+The process is limited before the plugin starts:
+
+| | |
+|---|---|
+| Privileges | `no_new_privs` |
+| Memory | 2 GB of address space |
+| Open files | 256 |
+| Processes and threads | 64, when it runs as a user of its own |
+| Core dumps | none |
+| Network | none unless it was granted a `network:` or `internet:` scope: its own network namespace where the kernel allows one, otherwise a seccomp filter that allows only local (Unix) sockets and refuses io_uring and system calls of another architecture (x86-64 and arm64) |
+| User | a user of its own when MeshFu runs as root (below) |
+
+**A user of its own.** When MeshFu runs as root (the container image's default) each such plugin runs as a user of
+its own, from uid 61000 (kept in the settings, so a plugin keeps its uid), in group 60999. The data folder is closed
+to it: it can pass through, not list it, and MeshFu's database, keys, backups and other folders keep nothing for other
+users. It reads its own code and writes only its own folder under `plugin-data/<id>/`. It cannot signal MeshFu or
+another plugin, and its process limit counts only its own processes. When MeshFu runs as an ordinary user (its own,
+uid 60000, or installed with pip) a plugin in its own process runs as that same user and can read and write what
+MeshFu can, its database and keys included; the Plugin manager says so.
+
+What a plugin asks MeshFu for (`ctx.fetch`, `ctx.connect` and the rest) is checked against its grants however it runs.
+
+**Dependencies.** Plugins imported into MeshFu share its Python. The release tool leaves out of each plugin the
+packages MeshFu itself brings, so the interpreter holds one copy of each. A third-party plugin whose dependencies
+cannot agree with MeshFu's runs in its own process, where its `site/` folder comes first.
+
+**Radio drivers** run in MeshFu's radio processes with MeshFu's own access, so only an official or approved plugin may
+provide one.
+
+**Routes.** A plugin whose routes would catch MeshFu's own (templated ones such as `/api/radios/{radio_id}/...`
+included), another plugin's, or anything under `/api/p/` but its own `/api/p/<id>`, is held back. A route added outside
+the manifest's `routes`, or one that does not check who is asking (`ctx.need`) without `web:public`, stops the plugin
+from loading.
+
+**What it serves.** Its page files and the answers of its routes are sent with `X-Content-Type-Options: nosniff`, and
+anything that could be a document (HTML, SVG, XML, any type that is not a script, style sheet, font, picture or plain
+data) with `Content-Security-Policy: sandbox allow-scripts allow-forms`, so a link straight to it runs in an origin of
+its own, never with the signed-in person's session.
+
+**Plugins inside Loom** (MeshFu Loom, the Reticulum node) run in Loom's process: their permissions keep a plugin to
+what it was allowed and show what it does, but do not contain code written to get around them.
 
 ## Radio plugins
 
-A radio plugin's `driver/` is a package with a `Driver` class (today's `meshfu.drivers.base.Driver`). Drivers already
-run in a child process each (`meshfu.drivers.runner`); the runner now finds the driver through the plugin registry
-instead of the built-in list. `PROTOCOLS` in `/api/config` lists the kinds that installed radio plugins provide.
+A radio plugin's `driver/` holds a package with a driver class, a subclass of `meshfu.drivers.base.Driver`. Each
+radio runs in a process of its own (`meshfu.drivers.runner`), which finds the driver through the plugin's manifest:
+
+```json
+"protocols": {
+  "meshtastic": {"name": "Meshtastic", "prefix": "mt", "module": "mfdrv_meshtastic.meshtastic_driver", "class": "MeshtasticDriver",
+                 "settings": [{"key": "region", "label": "Region", "kind": "choice", "choices": [["US", "United States"]]}]}
+}
+```
+
+`prefix` is the two letters of the radio ids MeshFu gives radios of that kind (`mt1`). `settings` are the connection
+options shown in the radio's settings (`kind` one of `text`, `secret`, `number`, `bool`, `list`, `channels`,
+`choice`; `conn` limits one to addresses that start with it). `services` lists online services a kind can read from
+instead of a device (`{id, name, key: none|optional|required, tiers}`). `PROTOCOLS` in `GET /api/config` lists the
+kinds the installed radio plugins provide. A new install has only Meshtastic enabled; an administrator enables the
+other kinds under Settings, Server, Radio types, and a kind that is off has no driver processes.
+
+What a driver writes to its error output (a traceback, its libraries' own messages) is kept, the last 200 lines across
+its restarts, and shown to administrators (`GET /api/radios/{id}/driver-log`); tracebacks and error lines also go into
+MeshFu's log.
+
+A driver can offer regional defaults with `regions()`: `[{id, name, values, note, source}]`, where `values` maps its
+settings keys to values. The radio's settings show them in a **Region** menu; **Load defaults** fills the settings form
+and nothing is sent to the radio until the settings are saved (`GET /api/radios/{id}/regions`).
+
+A radio with the same kind and connection as one already there is refused (409).
+
+## Companion plugins
+
+A companion plugin (kind `companion`) works with a container of its own that runs beside MeshFu, for what MeshFu
+cannot reach from its own container (raw USB radios, for example). The plugin talks to it over HTTP with
+`ctx.companion(method, path, body)`; MeshFu adds the token and refuses paths that leave the container's own. The
+manifest describes the container:
+
+```json
+"companion": {
+  "name": "escrima",
+  "image": "ghcr.io/meshfu-hq/meshfu-escrima:0.1",
+  "url": "http://escrima:8790",
+  "health": "/api/health",
+  "dark": "/api/dark",
+  "token": true,
+  "token_env": "ESCRIMA_TOKEN",
+  "about": "What the container does and what it reaches of the machine",
+  "compose": "  escrima:\n    image: ...\n"
+}
+```
+
+- `compose`: the service to add to `compose.yaml`, shown to the administrator in the Plugin manager. MeshFu does not
+  start, stop or change the container.
+- `url`: where MeshFu reaches it; an administrator can change it in the Plugin manager.
+- `token`, `token_env`: a shared secret sent as `Authorization: Bearer`. It is entered in the Plugin manager (kept
+  sealed), or read from the environment variable named, so one env file given to both containers is enough.
+- `health`: checked by the Plugin manager's **Check** (`GET /api/plugins/v2/{id}/companion`).
+- `dark`: when MeshFu goes dark or comes back, it POSTs `{"on": true|false}` there, and the answer is part of the
+  go-dark report. `ctx.companion` also works while MeshFu is dark.
+
+An answer over 4 MB, or no answer, raises an error the page shows plainly (HTTP 502, or 504 when it was too slow).
+The first companion plugin is **USB LoRa sticks (Escrima)**, with the container
+[MeshFu Escrima](https://github.com/meshfu-hq/meshfu-escrima): it drives USB LoRa sticks with no firmware of their own
+as Meshtastic, MeshCore or Reticulum radios and adds each one to MeshFu as a radio (`ctx.radio_add`).
 
 ## The page part
 
 `page/index.js` is an ES module exporting `mount(element, meshfu)` and `unmount()`, built by the plugin's own build
-(Svelte compiled with its runtime, so the plugin does not depend on MeshFu's copy). `meshfu` is the page-side
-interface version 2: `get(what)` reads what the matching `ctx` call gives (`radios`, `nodes`, `tracks`, `location`,
+(Svelte compiled with its own runtime, so the plugin does not depend on MeshFu's copy). `meshfu` is the page side of
+the interface: `get(what)` reads what the matching `ctx` call gives (`radios`, `nodes`, `tracks`, `location`,
 `messages`, `granted`, `channels`, `members`, `ports`) and `send(...)` sends, both through the server with the grants
 checked there; `api(path)` calls the plugin's own routes and nothing else (the path is resolved first, so `..` or an
 encoded slash never reaches another route).
@@ -152,78 +334,63 @@ encoded slash never reaches another route).
 - **Official plugins, standard mode:** loaded into the page with `import()`.
 - **Third-party plugins, and every plugin in high-security mode:** loaded in a locked frame, talking to the page by
   messages. That frame has only `api(path)` (its own routes), `me()`, `theme()`, `say(text)` and `granted()`: it
-  reads and does everything else through its own server routes, where its grants are checked. The page additions
-  below (`map`, `bar`, `settings`, `node`, `chat`, `on`) are for module page parts only.
+  reads and does everything else through its own server routes, where its grants are checked. The places below are
+  for module page parts only.
 
 A plugin of kind `frame` has a `page/index.html` in place of `index.js`: one HTML file, run in the locked frame with
 the `meshfu` object of [PLUGINS.md](PLUGINS.md). Nearby, Radar, Trip, Signal log, Stopwatch and timer and
 Municipalities are of this kind.
 
 Besides `get` and `send`, a module page part has `me()`, `prefs()` (units, language, clock), `format` (dates, times,
-distances in the person's units), `map`, `bar`, `chat`, `settings` and `node`. `languages()` lists the languages this
-server has, and `usePrefs({lang, units})` switches the page to them; call it only after the person agreed on the page
-(the Household plugin does it when a card brings a household's settings).
-
-## Loading and switching
-
-- At start MeshFu reads every manifest, checks the signatures, the machine type, the `meshfu` version range and
-  the interface version, and lists the plugins with their state and any reason one is held back.
-- Server parts of plugins switched on are set up at start; their routes answer 404 while the plugin is off.
-  Enabling a plugin starts its server part at once; installing a new version of a plugin that is on, or changing
-  the mode, takes effect after a restart, which the Plugin manager offers (the radios keep running in their own
-  processes).
-- Grants belong to the copy they were given to: a copy less trusted than the one before under the same id (an
-  unchecked file named like an official plugin) starts disabled with nothing granted.
-- Grants, app keys, operators' own choices, superseded countdowns and break glass are stored in MeshFu's database
-  (`plugin_grants`, `app_keys`, `plugin_choices`, `plugin_versions`).
-
-## What a plugin in its own process can reach (checked 2026-12-09)
-
-- **Files:** when MeshFu runs as root (its container), each such plugin runs as a user of its own (from uid 61000,
-  kept in the settings). The data folder is closed to it: it can pass through, not list it; MeshFu's database, keys,
-  backups and other folders keep nothing for other users. It reads its own code and writes only its own folder
-  under `plugin-data/`. Tested in the Standard setup with a plugin trying to read `meshfu.db`, `secret.key` and
-  `web-tls`: all refused.
-- **Network:** it has no network of its own only where the kernel lets it make a user namespace. Docker's default
-  restrictions (the Standard setup) don't, so there it can open connections itself, outside its `network:` and
-  `internet:` grants. Its grants still govern everything it asks MeshFu for.
-- **Radio drivers** run in MeshFu's radio processes with MeshFu's access, so only plugins signed or approved by the
-  project may provide one.
-- **Routes:** a plugin whose routes would catch MeshFu's own (templated ones such as `/api/radios/{radio_id}/...`
-  included), another plugin's, or anything under `/api/p/` but its own `/api/p/<id>`, is held back.
-- **Its pages:** what it serves on MeshFu's origin (its page files, and the answers of its routes) is sent with
-  `X-Content-Type-Options: nosniff`, and anything that could be a document (HTML, SVG, XML, any type that is not a
-  script, style sheet, font, picture or plain data) with `Content-Security-Policy: sandbox allow-scripts
-  allow-forms`, so a link straight to it runs in an origin of its own, never with the signed-in person's session.
-- **Plugins inside Loom** run in Loom's process: their permissions keep a well-meaning plugin to what was allowed
-  and show what it does, but can't stop code written to get around them.
-
-## Interface version 1
-
-Version 1 (a plugin as one HTML file, with its permissions as `needs` words in comment lines) was deprecated in 0.99
-and is removed. MeshFu no longer loads such a file; the Plugin manager names any still in `<data>/plugins/`, and
-[PLUGINS.md](PLUGINS.md) says how to make one into a folder with a manifest. What stays of version 1 is in use by
-version 2: the `meshfu` object of a frame, and the small store a page keeps for each account
-(`/api/plugins/<id>/store`).
-
-## The page interface (decided 2026-12-09)
-
-A plugin's visible parts come with the plugin, through fixed places MeshFu offers. These places are offered to a module
-loaded into the page (official plugins, standard mode). A plugin in a locked frame (third-party plugins, and every
-plugin in high-security mode) has only `api`, `me`, `theme`, `say` and `granted` (see The page part):
+distances in the person's units), `languages()` (the languages this server has) and `usePrefs({lang, units})`, which
+switches the page to them; call it only after the person agreed on the page. It adds to MeshFu's views through these
+places:
 
 | Place | What a plugin adds |
 |---|---|
-| `pane` | its own pane, opened from the sidebar |
+| `pane` | its own pane, opened from the left bar |
 | `map.layer(id, {data, style})` | a layer on the main map: GeoJSON and a MapLibre style, updated when it wants |
 | `map.control(...)` | a small control on the map (a legend, a button) |
 | `node.action(id, {label, icon, protocols}, run)` | a button in a node's box; MeshFu calls it with the node |
 | `bar.show(id, {text, tone, buttons}, press)`, `bar.hide(id)` | a strip above the main views (a call bar, a countdown) |
 | `settings.section(id, title, mount)` | a section in Settings |
+| `chat` | additions to a conversation |
 | `on(event, fn)`, `get(...)` | live events and the state it was granted (nodes, positions blurred to its grant, ...) |
-| `on('granted', fn)` | a page part loaded as a module is told when an administrator changes what it may do (fn gets its permissions now); in a frame, `granted()` always answers with what it may do now. No reload needed |
+| `on('granted', fn)` | told when an administrator changes what it may do (fn gets its permissions now); no reload needed. In a frame, `granted()` always answers with what it may do now |
 | `open({permissions: true})` | for an administrator: the Plugin manager, at this plugin's permissions (to ask for an optional one) |
 | `api(path, ...)` | its own server routes only |
 
-Each plugin's page part is built by the plugin with its own copy of Svelte (or none), so it never depends on MeshFu's
-page internals; data reaches it only through this interface, checked against its grants.
+## Loading and switching
+
+- At start MeshFu reads every manifest, checks the signatures, the machine type, the `meshfu` version range and
+  the interface version, and lists the plugins with their state and any reason one is held back.
+- Server parts of enabled plugins are set up at start; their routes answer 404 while the plugin is disabled.
+  Enabling a plugin starts its server part at once. Installing a new version of an enabled plugin, or changing the
+  mode, takes effect after a restart, which the Plugin manager offers; the radios keep running in their own processes.
+- Grants belong to the copy they were given to: a copy less trusted than the one before under the same id starts
+  disabled with nothing granted.
+- Grants, app keys and each account's own choices among the optional scopes are kept in MeshFu's database
+  (`plugin_grants`, `app_keys`, `plugin_choices`).
+- The Resources page shows each plugin's memory, and the ports and network MeshFu uses.
+
+## Getting official plugins
+
+MeshFu carries the list of every official plugin (`meshfu/plugin_index.json`, written at each release), so a Lite
+install lists them all. Installing one fetches its file, and the plugins it depends on first, from:
+
+1. folders on this machine: those named in `MESHFU_PLUGIN_STORE` (separated by `:`), `<data>/plugin-store` and
+   `/app/plugin-store`, each holding the release's `plugins-<machine>.json` (or `plugins.json`) and `.mfp` files, as
+   an offline bundle or a USB stick brings them;
+2. the [meshfu-plugins](https://github.com/meshfu-hq/meshfu-plugins/releases) release for this MeshFu version on
+   GitHub, while MeshFu is not dark.
+
+Only files signed with the project's key are installed this way, each after its size and SHA-256 match the list.
+Nothing is enabled beyond what the plugin requires: its optional scopes stay off until an administrator allows them.
+An administrator can also install a `.mfp` file in the Plugin manager (**Install a plugin file**) or with
+`meshfu plugins install FILE.mfp` (a Super pack `.tar` works the same way).
+
+## Interface version 1
+
+Version 1, a plugin as one HTML file with its permissions as `needs` words in comment lines, is no longer loaded. The
+Plugin manager names any such file still in `<data>/plugins/`, and [PLUGINS.md](PLUGINS.md#moving-a-single-file-plugin)
+says how to turn one into a folder with a manifest.

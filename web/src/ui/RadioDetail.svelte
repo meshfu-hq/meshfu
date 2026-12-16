@@ -18,6 +18,22 @@
   let edit = $state<null | { index: number; name: string; how: string; key: string; lib: number | null; precision: number | null; used: boolean }>(null)
   const sections = $derived([...new Set(settings.map((s) => s.section))])
   let section = $state('')
+  // regional defaults from the radio's plugin: choosing one fills the form; nothing is sent until Save
+  let regions = $state<any[]>([]), regionId = $state('')
+  const region = $derived(regions.find((r: any) => r.id === regionId))
+  function loadDefaults() {
+    if (!region) return
+    let n = 0
+    for (const [k, v] of Object.entries(region.values || {})) {
+      const s = settings.find((x) => x.key === k)
+      if (!s || s.off) continue
+      values[k] = v
+      if (v !== s.value) n++
+    }
+    const first = settings.find((s) => values[s.key] !== undefined && values[s.key] !== s.value)
+    if (first) section = first.section
+    say(n ? `Defaults for ${region.name} filled in: ${n} setting${n > 1 ? 's' : ''} to change. Check them, then Save.` : `The radio already has the defaults for ${region.name}.`)
+  }
   const changed = $derived(settings.filter((s) => values[s.key] !== undefined && values[s.key] !== s.value && !(s.kept && values[s.key] === '')))
 
   async function load() {
@@ -27,6 +43,7 @@
       if (up) chans = (await attempt(() => api(`/api/radios/${rid}/channels`))) || []
     } else if (part === 'settings') {
       settings = (await attempt(() => api(`/api/radios/${rid}/settings`))) || []
+      regions = up ? ((await api(`/api/radios/${rid}/regions`).catch(() => [])) || []) : []
       values = {}
       if (!sections.includes(section)) section = sections[0] || ''
     } else if (part === 'backups') {
@@ -276,6 +293,17 @@
 
   {:else if part === 'settings'}
     {#if !up}<p class="soft small">The radio isn't connected, so only its connection settings are shown. The rest appear once it connects.</p>{/if}
+    {#if regions.length}
+      <div class="card region">
+        <label for="region-pick">Region</label>
+        <div class="row" style="flex-wrap:wrap">
+          <select id="region-pick" bind:value={regionId}><option value="">Choose a region…</option>{#each regions as r (r.id)}<option value={r.id}>{r.name}</option>{/each}</select>
+          <button onclick={loadDefaults} disabled={!region}>Load defaults</button>
+        </div>
+        {#if region?.note}<p class="small soft">{region.note}</p>{/if}
+        <p class="small soft">Fills in the standard settings for the region; nothing changes on the radio until you press Save. Use the region the radio is in: it sets which frequencies and power are legal.{#if regions[0]?.source} Source: {regions[0].source}{/if}</p>
+      </div>
+    {/if}
     {#if settings.length}
       <div class="row" style="flex-wrap:wrap">
         {#each sections as s}<button class:on={section === s} onclick={() => (section = s)}>{s}{changed.some((c) => c.section === s) ? ' •' : ''}</button>{/each}

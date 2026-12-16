@@ -464,3 +464,23 @@ def test_a_radios_driver_log_is_for_administrators(client):
     op = {"Authorization": "Bearer " + client.app.state.auth.login("opal", "a long password")}
     assert client.get("/api/radios/%s/driver-log" % rid, headers=op).status_code == 403
     assert client.get("/api/radios/nope/driver-log", headers=H).status_code == 404
+
+
+def test_a_radios_regional_defaults(tmp_path):
+    from fastapi.testclient import TestClient
+    from meshfu.api.app import create_app
+    from meshfu.config import Config
+    import time
+    H = {"Authorization": "Bearer tok"}
+    with TestClient(create_app(Config(data_dir=str(tmp_path), demo=True, token="tok"))) as c:
+        c.post("/api/kinds/demo", json={"accept": True}, headers=H)
+        rid = c.post("/api/radios", json={"protocol": "demo", "conn": "demo:regions", "label": "R"}, headers=H).json()["id"]
+        for _ in range(50):
+            if next(r for r in c.get("/api/radios", headers=H).json() if r["id"] == rid)["status"]["state"] == "connected":
+                break
+            time.sleep(0.1)
+        regions = c.get("/api/radios/%s/regions" % rid, headers=H).json()
+        assert regions[0]["name"] == "Demo region" and regions[0]["values"] == {"name": "Demo default"}
+        keys = {s["key"] for s in c.get("/api/radios/%s/settings" % rid, headers=H).json()}
+        assert set(regions[0]["values"]) <= keys                    # every default fills a field the form has
+        assert c.get("/api/radios/nope/regions", headers=H).status_code == 404

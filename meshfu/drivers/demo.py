@@ -128,6 +128,9 @@ class DemoDriver(Driver):
         return [{"key": "name", "section": "Names", "label": "Name", "kind": "text", "value": self.me["name"], "max": 20},
                 {"key": "wifi_psk", "section": "Network", "label": "Wi-Fi password", "kind": "text", "value": "", "kept": True, "max": 60}]
 
+    def regions(self):
+        return [{"id": "demo", "name": "Demo region", "values": {"name": "Demo default"}, "source": "MeshFu's demo radio."}]
+
     def set_settings(self, values):
         if set(values) - {"name", "wifi_psk"}:
             raise RadioError("Unknown setting.")

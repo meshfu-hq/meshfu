@@ -50,7 +50,7 @@ sys.stdout.write("""<!DOCTYPE html>
 <body>
 <header class="mast"><div class="wrap"><div class="bar">
   <a class="brand" href="./"><img src="img/logo.svg" alt="">MeshFu</a>
-  <nav aria-label="Sections"><a href="./">Home</a><a href="#conditions">Conditions</a><a href="#server">Server</a><a href="#page">Page</a><a href="#data">Data</a><a href="#fetched">Fetched software</a><a href="pocket.html">Pocket</a><a href="radiohead.html">RadioHead</a></nav>
+  <nav aria-label="Sections"><a href="./">Home</a><a href="features.html">Features</a><a href="install.html">Get started</a><a href="#conditions">Conditions</a><a href="#server">Server</a><a href="#page">Page</a><a href="#data">Data</a><a href="#fetched">Fetched software</a><a href="pocket.html">Pocket</a><a href="radiohead.html">RadioHead</a></nav>
 </div></div></header>
 <main>
 <section><div class="wrap">

@@ -44,4 +44,4 @@ published key" (Meshtastic) and "The #meshfu channel, with its published key" (M
 
 ## Reticulum
 
-Not yet: Reticulum has no channels like these, and the way to offer one is still being decided.
+Reticulum has no channels of this kind; the MeshFu channel is offered on Meshtastic and MeshCore radios only.

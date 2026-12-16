@@ -55,7 +55,8 @@ Without Compose:
 
 (the data folder must be writable by the image's user: see [What is in the image](#what-is-in-the-image)).
 
-Open `https://<this machine>:8200/` and make the first administrator. A command of MeshFu is run inside the container;
+Open `https://<this machine>:8200/` and make the first administrator. When another program holds port 8200, MeshFu
+answers on its second port, 8201 (`MESHFU_PORT_SECOND`; `0` for none). A command of MeshFu is run inside the container;
 with Compose, from the folder that holds `compose.yaml`:
 
     docker compose exec meshfu meshfu break-glass
@@ -282,8 +283,7 @@ computer's services and devices unless they are handed to it:
   again, or name it: `sudo gpsdctl add /dev/ttyACM0`. Receivers listed in gpsd's own settings (`DEVICES` in
   `/etc/default/gpsd`) come back by themselves.
 - **Without changing gpsd**: a small relay beside MeshFu, on the computer's network, passes the gateway address on to
-  `127.0.0.1:2947`. It is part of MeshFu's own image from the next release (`meshfu.hostrelay`), so nothing
-  more is fetched; add it to the compose file (or an override) and start it with `docker compose up -d host-relay`:
+  `127.0.0.1:2947`. It is part of MeshFu's own image (`meshfu.hostrelay`), so nothing more is fetched; add it to the compose file (or an override) and start it with `docker compose up -d host-relay`:
 
   ```yaml
   services:
@@ -327,13 +327,30 @@ reads a decoder running outside the container.
 The route planner's page (BRouter-Web) is not in the image: the Plan and print plugin fetches it with one press, or a
 build of it can be put in the plugin's folder, `data/plugin-data/plan/site`.
 
-The image runs as root inside the container (compose.yaml drops all but a few capabilities), for serial devices
-whatever their group, for ModemManager, and above all for plugins: only as root can MeshFu give each third-party
-plugin a user of its own, so that a plugin cannot read MeshFu's database, keys or other plugins' files, signal
-MeshFu, or use up a user's process limit on the computer. Plugins without a network grant get no network either way.
-MeshFu can run as its own user without privileges (number 60000: `user: "60000:60000"`, the data folder owned by it:
-`chown -R 60000:60000 data`), but then third-party plugins run with MeshFu's own rights, and the Plugin manager says
-so.
+The image runs as root inside the container (`user: "0:0"` in `compose.yaml`), for serial devices whatever their
+group, for ModemManager, and for plugins: only as root can MeshFu give each plugin that runs in its own process a user
+of its own, so that it cannot read MeshFu's database, keys or other plugins' files, signal MeshFu, or use up a user's
+process limit on the computer ([PLUGIN-HOST.md](PLUGIN-HOST.md#where-a-plugin-runs)). `compose.yaml` keeps root
+narrow:
+
+- `cap_drop: [ALL]` and `cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, NET_BIND_SERVICE, KILL]` (SETUID and
+  SETGID to start a plugin as its own user, KILL to stop it again);
+- `security_opt: ["no-new-privileges:true"]`;
+- `pids_limit: 1024`, for MeshFu, its radios and its plugins together;
+- device rules for USB serial adapters only.
+
+Plugins without a network grant get no network either way. MeshFu can run as its own user without privileges
+(number 60000: `user: "60000:60000"`, the data folder owned by it: `chown -R 60000:60000 data`), but then plugins in
+their own process run with MeshFu's own rights, and the Plugin manager says so.
+
+### Companion containers
+
+A companion plugin works with a container of its own beside MeshFu, for devices MeshFu does not reach from its own
+container. The plugin's entry in the Plugin manager shows the service to add to `compose.yaml` (with
+`docker compose up -d` after), the address MeshFu reaches it at and its token, and a **Check** button. MeshFu does not
+start or change that container itself; it tells it when MeshFu goes dark. The first is
+[MeshFu Escrima](https://github.com/meshfu-hq/meshfu-escrima), for the USB LoRa sticks (Escrima) plugin: it reaches raw
+USB devices (major 189) and nothing else of the machine. See [PLUGIN-HOST.md](PLUGIN-HOST.md#companion-plugins).
 
 ### Reticulum: Voice and Library
 

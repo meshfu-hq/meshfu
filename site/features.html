@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What MeshFu Does</title>
+<meta name="description" content="Every feature of MeshFu as released, by category: the core, the plugins that add each kind of radio and each tool, and how each part works.">
+<link rel="canonical" href="https://meshfu.com/features.html">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0f1820">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MeshFu">
+<meta property="og:title" content="What MeshFu Does">
+<meta property="og:description" content="Every feature of MeshFu as released, by category: the core, the plugins that add each kind of radio and each tool, and how each part works.">
+<meta property="og:url" content="https://meshfu.com/features.html">
+<meta property="og:image" content="https://meshfu.com/img/og-meshfu.png">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="What MeshFu Does">
+<meta name="twitter:description" content="Every feature of MeshFu as released, by category: the core, the plugins that add each kind of radio and each tool, and how each part works.">
+<meta name="twitter:image" content="https://meshfu.com/img/og-meshfu.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<script src="theme.js"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="mast">
+  <div class="wrap">
+    <div class="bar">
+      <a class="brand" href="./"><img src="img/logo.svg" alt="">MeshFu</a>
+      <nav aria-label="Pages">
+        <a href="./">MeshFu</a>
+        <a href="features.html">Features</a>
+        <a href="install.html">Get started</a>
+        <a href="loom.html">Loom</a>
+        <a href="pocket.html">Pocket</a>
+        <a href="radiohead.html">RadioHead</a>
+        <a href="roadmap.html">Roadmap</a>
+        <a href="faq.html">FAQ</a>
+        <a href="licenses.html">Licenses</a>
+      </nav>
+    </div>
+  </div>
+</header>
+<div class="mast hero-band">
+  <div class="wrap">
+    <div class="hero single" id="top">
+      <div>
+        <span class="status">Features</span>
+        <h1>What MeshFu <em>Does</em></h1>
+      </div>
+    </div>
+  </div>
+</div>
+
+<main>
+<section id="contents">
+  <div class="wrap">
+    <div class="kicker">On this page</div>
+    <h2>Categories</h2>
+    <ol class="toc">
+      <li><a href="#design">How MeshFu is built</a></li>
+      <li><a href="#radios">Radios and networks</a></li>
+      <li><a href="#messages">Messages</a></li>
+      <li><a href="#people">Contacts and history</a></li>
+      <li><a href="#map">Map, places and routes</a></li>
+      <li><a href="#offline">Maps and data offline</a></li>
+      <li><a href="#planning">Radio planning and node health</a></li>
+      <li><a href="#safety">Safety, teams and incidents</a></li>
+      <li><a href="#everyone">MeshFu for everyone</a></li>
+      <li><a href="#tak">TAK</a></li>
+      <li><a href="#voice">Voice and video</a></li>
+      <li><a href="#automation">Automation and other programs</a></li>
+      <li><a href="#tools">Small tools</a></li>
+      <li><a href="#admin">Administration</a></li>
+      <li><a href="#companions">Companion projects</a></li>
+    </ol>
+  </div>
+</section>
+
+<section id="design">
+  <div class="wrap">
+    <div class="kicker">Modular design</div>
+    <h2>How MeshFu is built: a small core and plugins</h2>
+    <p class="lede">The core holds the radios, accounts, inbox, map and data. Nearly everything else, every kind of radio included, is a plugin an administrator enables in the Plugin manager. Each feature below is marked <strong>Core</strong>, <strong>Built-in plugin</strong> (shipped with MeshFu, enabled like a plugin) or <strong>Plugin</strong> (a separate official plugin).</p>
+    <div class="cols">
+      <div><h3>The core</h3><p>One Python (FastAPI) server on the machine with the radios keeps everything in one SQLite database and serves the page. A WebSocket pushes each message or position to every open screen.</p></div>
+      <div><h3>One process per radio</h3><p>Each radio driver runs in its own process, talking to the core over a local pipe, and is restarted alone if it fails.</p></div>
+      <div><h3>The packet log</h3><p>Every packet heard or sent is logged first; nodes, positions, messages and statistics are read from the log.</p></div>
+      <div><h3>Plugins</h3><p>A manifest and up to three parts (server, page, radio driver) in one signed file. MeshFu checks the signature, machine type and version range before loading it. A disabled plugin has no routes, no process and no cost.</p></div>
+      <div><h3>Lite and Super</h3><p>Lite is the core with the Meshtastic and MeshCore plugins and downloads others on install; Super includes every official plugin. Both are container images for x86-64 and 64-bit ARM.</p></div>
+      <div><h3>Permissions for each plugin</h3><p>Each plugin declares what it needs, such as positions at a set precision, sending at a set rate or named internet addresses. An administrator sees the list and may decline optional ones; every call is checked against the grant.</p></div>
+      <div><h3>Third-party plugins kept apart</h3><p>Official plugins run inside MeshFu, or each in its own process under High security. Others always run in their own process as their own user, with resource limits, and cannot read other files or stop MeshFu. Without a network permission they have no network; allowed connections go through MeshFu. Their screens load in a locked frame.</p></div>
+      <div><h3>Off until enabled</h3><p>Only administrators add and enable plugins. A new plugin starts disabled; a new install enables only Meshtastic.</p></div>
+      <div><h3>Your own plugins</h3><p>A server part in Python and a page part as one JavaScript module, or a screen in one HTML file. See the <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/PLUGINS.md">plugin guide</a> and the <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/API.md">API guide</a>.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="radios">
+  <div class="wrap">
+    <div class="kicker">Radios and networks</div>
+    <h2>Every kind of radio, each a plugin</h2>
+    <p class="lede">Each kind of radio or feed is a radio plugin whose nodes appear on the map and messages in the inbox. Several radios can run at once.</p>
+    <div class="cols">
+      <div><h3>Meshtastic</h3><p>Over USB, network or Bluetooth: channels, direct messages, reactions, waypoints, settings with backup and restore, and remote settings for several nodes at once.</p><p class="plugin">Plugin: Meshtastic radios (in Lite)</p></div>
+      <div><h3>MeshCore</h3><p>Companion radios over USB, network or Bluetooth: channels, confirmed direct messages and contact cards. Repeaters and room servers are managed from the page.</p><p class="plugin">Plugin: MeshCore radios (in Lite)</p></div>
+      <div><h3>Meshtastic over MQTT</h3><p>Meshtastic channels through an MQTT broker, with no radio. Listen only stops it from ever publishing.</p><p class="plugin">Plugin: Meshtastic over MQTT</p></div>
+      <div><h3>Reticulum</h3><p>Over LoRa, LAN, internet and packet radio: conversations, groups, files, held messages, Nomad Network pages and rooms, through a <a href="loom.html">MeshFu Loom</a> that MeshFu starts or connects to.</p><p class="plugin">Plugin: Reticulum radios</p></div>
+      <div><h3>APRS</h3><p>From APRS-IS or a KISS modem such as Dire Wolf. Receive only until you give a call sign; GMRS call signs work through a radio modem.</p><p class="plugin">Plugin: APRS</p></div>
+      <div><h3>MeshCom</h3><p>Through a node's UDP interface. Receive only until you give an amateur call sign; then to everyone, a group or one station.</p><p class="plugin">Plugin: MeshCom</p></div>
+      <div><h3>SMS</h3><p>Texts through a cellular modem (ModemManager). Each allowed number is a conversation; together they can be bridged to a channel.</p><p class="plugin">Plugin: SMS</p></div>
+      <div><h3>Iridium satellite</h3><p>Short texts through a RockBLOCK-family modem under open sky; paid checks run only when asked or on a timer.</p><p class="plugin">Plugin: Iridium</p></div>
+      <div><h3>Email</h3><p>A mailbox as a radio over SMTP and IMAP, one conversation per address, reading only replies and listed senders. Not end-to-end encrypted.</p><p class="plugin">Plugin: Email</p></div>
+      <div><h3>Analog radio</h3><p>A voice radio on the sound card, keyed by USB interface, RTS/DTR or VOX. It speaks texts with espeak-ng and carries voice bridges, transmitting only once you state you are licensed and identification is on.</p><p class="plugin">Plugin: Analog radio</p></div>
+      <div><h3>SDR receivers</h3><p>Receive only, from a software-defined radio: every Meshtastic packet in range (LoRa decoder), wireless sensors such as weather stations (rtl_433, kept in Telemetry), and NOAA and Canadian weather radio alerts (SAME, multimon-ng).</p><p class="plugin">Plugins: LoRa by SDR, Wireless sensors, Weather radio alerts</p></div>
+      <div><h3>Aircraft and ships</h3><p>ADS-B and AIS from network decoders or free online services (adsb.lol, adsb.fi, Open Waters), within their terms.</p><p class="plugin">Plugin: Aircraft and ships</p></div>
+      <div><h3>Handheld radios</h3><p>Channel lists for analog handhelds, edited and written over the programming cable through CHIRP.</p><p class="plugin">Plugin: Handheld radios</p></div>
+      <div><h3>Connection status and Monitor</h3><p>Each radio shows how it is reached and when it last heard anything. Monitor shows one radio's health, statistics, signal, noise and a packet sniffer.</p><p class="plugin">Core</p></div>
+      <div><h3>Region defaults</h3><p>Each Meshtastic, MeshCore and Reticulum radio's settings have a Region menu. Load defaults fills in the region's standard radio settings, from each project's published presets; nothing changes on the radio until you save.</p><p class="plugin">Core, and Plugins: Meshtastic radios, MeshCore radios, Reticulum</p></div>
+      <div><h3>Channels and the key library</h3><p>Channel keys kept in a library, written to several radios at once, and shared as links and QR codes for each network's app.</p><p class="plugin">Core</p></div>
+      <div><h3>The MeshFu channel</h3><p>A public Meshtastic and MeshCore channel where MeshFu users find each other. MeshFu never sends on it by itself.</p><p class="plugin">Core</p></div>
+      <div><h3>Station identification</h3><p>For amateur use: the call sign sent with each message or on a timer, and a station log kept for 400 days.</p><p class="plugin">Core</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="messages">
+  <div class="wrap">
+    <div class="kicker">Messages</div>
+    <h2>One inbox for every network</h2>
+    <div class="cols">
+      <div><h3>Inbox</h3><p>Every conversation from every radio in one list, with the same unread counts on every device.</p><p class="plugin">Core</p></div>
+      <div><h3>Bridges</h3><p>Links a private channel on one network to a private channel on another, so messages pass between them. Open channels are never linked.</p><p class="plugin">Core</p></div>
+      <div><h3>Scheduled messages and quick responses</h3><p>Send a message later or on repeat, or pick a saved reply that fills in the time or nearest town.</p><p class="plugin">Core</p></div>
+      <div><h3>Emergency reports</h3><p>A MAYDAY or URGENT call sounds an alarm on every screen, marks the map and repeats for about an hour until someone answers.</p><p class="plugin">Core</p></div>
+      <div><h3>Airtime limits</h3><p>Everything MeshFu sends by itself is limited, so no feature can flood the network.</p><p class="plugin">Core</p></div>
+      <div><h3>Email and SMS gateway</h3><p>Someone on the mesh can text or email an allowed contact who has no radio, and get the answer back.</p><p class="plugin">Core, with the SMS or Email plugin</p></div>
+      <div><h3>Translation</h3><p>Translates messages into your language, and yours before you send them, with no internet once a language is installed.</p><p class="plugin">Plugin: Translation</p></div>
+      <div><h3>Bulletin board</h3><p>Notice boards people can read and post to from the page or from a radio.</p><p class="plugin">Plugin: Bulletin board</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="people">
+  <div class="wrap">
+    <div class="kicker">Contacts and history</div>
+    <h2>Contacts and the history you keep</h2>
+    <div class="cols">
+      <div><h3>Contacts</h3><p>One contact per person, with all their radios, phone numbers, email addresses and call signs, and how they like to be reached.</p><p class="plugin">Core</p></div>
+      <div><h3>Import, export and share</h3><p>Move contacts and conversations in and out as files, and share a contact card by QR code or message.</p><p class="plugin">Core</p></div>
+      <div><h3>Private messages sooner</h3><p>MeshFu gets the keys a Meshtastic radio needs for private messages to a person, and tells you when someone's key changes.</p><p class="plugin">Core</p></div>
+      <div><h3>History you choose</h3><p>For each person or channel: keep nothing, only when you were in touch, or the whole conversation. By default nothing is kept past 24 hours.</p><p class="plugin">Core</p></div>
+      <div><h3>Search</h3><p>Find messages by words, person, network or date.</p><p class="plugin">Core</p></div>
+      <div><h3>How a message traveled</h3><p>Which of your radios heard a message, how strong it was, how far it came and by which route, shown on the map.</p><p class="plugin">Core</p></div>
+      <div><h3>Lock</h3><p>An optional passphrase encrypts messages and contacts. New messages still arrive while locked.</p><p class="plugin">Core</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="map">
+  <div class="wrap">
+    <div class="kicker">Map, places and routes</div>
+    <h2>One map for every radio</h2>
+    <div class="cols">
+      <div><h3>The map</h3><p>Radios from every network, trails, waypoints, drawings and incidents on one map. Switch between day and night colors, including red for night vision.</p><p class="plugin">Core</p></div>
+      <div><h3>Map layers</h3><p>Online maps, downloaded maps and map files, stacked as layers.</p><p class="plugin">Core, and Plugin: Map files</p></div>
+      <div><h3>Groups and pins</h3><p>Name and color groups of people and radios, and pin places on the map. Everyone sees the same groups and pins.</p><p class="plugin">Built-in plugins: Node groups, Pins</p></div>
+      <div><h3>Places</h3><p>Hospitals, police, shelters, pharmacies, water, fuel and more, with phone numbers. Downloaded by state or province for offline use.</p><p class="plugin">Plugin: Places</p></div>
+      <div><h3>Contour lines</h3><p>Height lines from <a href="https://contournado.com">Contournado</a> over any map, in feet or meters, downloaded once and kept for offline use.</p><p class="plugin">Plugin: Contour lines</p></div>
+      <div><h3>Weather</h3><p>Rain radar, wind, wildfires, forecasts and warnings on the map. The server fetches them, so every phone sees them.</p><p class="plugin">Plugin: Weather</p></div>
+      <div><h3>Place names</h3><p>Names the town for any point on the map, with no internet.</p><p class="plugin">Core</p></div>
+      <div><h3>Route planner</h3><p>Plan a route by trail, road or water, follow it, and share it with people and radios.</p><p class="plugin">Plugin: Plan and print</p></div>
+      <div><h3>Paper maps</h3><p>Print the area in view as a topographic map, with or without a route, as a PDF or on a printer.</p><p class="plugin">Plugin: Plan and print</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="offline">
+  <div class="wrap">
+    <div class="kicker">Maps and data offline</div>
+    <h2>Maps and data without the internet</h2>
+    <div class="cols">
+      <div><h3>Download maps</h3><p>Download the map of a country, state, town or the area on screen for use with no internet.</p><p class="plugin">Core</p></div>
+      <div><h3>No internet needed</h3><p>Maps, places, contour lines and translation work from what is on the server. Nothing goes online unless someone turns it on.</p><p class="plugin">Core</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="planning">
+  <div class="wrap">
+    <div class="kicker">Radio planning and node health</div>
+    <h2>Where the mesh reaches, and how healthy is it?</h2>
+    <div class="cols">
+      <div><h3>Coverage estimate and link planner</h3><p>Each node's expected reach from terrain and hardware, on the map, and the path clearance between two places for placing repeaters.</p><p class="plugin">Plugin: Coverage estimate</p></div>
+      <div><h3>Wardrive</h3><p>Logs every packet heard with the server's position and signal, so the map shows where the mesh actually reaches. Receive only.</p><p class="plugin">Plugin: Wardrive</p></div>
+      <div><h3>Network stress test</h3><p>Rounds of route requests or test messages to chosen nodes on a private channel, with answer rate and timing.</p><p class="plugin">Plugin: Network stress test</p></div>
+      <div><h3>Telemetry and power forecast</h3><p>Battery, channel use and environment readings, charted over time, and a forecast of each solar node's battery tonight from its readings and the sun.</p><p class="plugin">Plugin: Telemetry</p></div>
+      <div><h3>Node manager</h3><p>Your and your team's nodes, what needs attention first, and settings changed on several Meshtastic nodes at once.</p><p class="plugin">Built-in plugin: Node manager</p></div>
+      <div><h3>Sensor manager</h3><p>Sensor readings with history, and an alert when one crosses a set limit.</p><p class="plugin">Built-in plugin: Sensor manager</p></div>
+      <div><h3>Signal log</h3><p>Recent packets with their signal readings, and a summary by node.</p><p class="plugin">Plugin: Signal log</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="safety">
+  <div class="wrap">
+    <div class="kicker">Safety, teams and incidents</div>
+    <h2>People looking after each other</h2>
+    <p class="lede">The Safety plugin sends over the mesh to groups of people you choose.</p>
+    <div class="cols">
+      <div><h3>I'm OK, need help, pick me up</h3><p>One press tells your group where you are. "Need help" and "Pick me up" ask you to confirm first.</p><p class="plugin">Plugin: Safety</p></div>
+      <div><h3>Check-ins and trip plans</h3><p>Say when you will be back. If you have not checked in by then, your group is told where you were last.</p><p class="plugin">Plugin: Safety</p></div>
+      <div><h3>"Are you OK?" check</h3><p>Ask a group one question and see who is OK, who needs help and who has not answered.</p><p class="plugin">Plugin: Safety</p></div>
+      <div><h3>Duress code</h3><p>A code that looks normal on screen but quietly alerts a chosen group.</p><p class="plugin">Plugin: Safety</p></div>
+      <div><h3>Net control</h3><p>A roll call of who checked in and when, kept as a log.</p><p class="plugin">Plugin: Safety</p></div>
+      <div><h3>Geofences</h3><p>An alert when someone enters or leaves an area you draw.</p><p class="plugin">Plugin: Safety</p></div>
+      <div><h3>Reminders and watches</h3><p>Low battery warnings, monthly practice reminders, and sensor alerts such as a warm freezer.</p><p class="plugin">Plugin: Safety</p></div>
+      <div><h3>Team status board</h3><p>People, vehicles and teams marked available, deployed or out of service, with their last position.</p><p class="plugin">Plugin: Teams and incidents</p></div>
+      <div><h3>ICS forms and triage tags</h3><p>Standard incident forms filled in, sent and printed. Triage colors and patient tracking for a mass-casualty incident.</p><p class="plugin">Plugin: Teams and incidents</p></div>
+      <div><h3>Family plan and setup cards</h3><p>Where to meet and whom to call, printed as a page and wallet cards, and cards that set up a phone or radio with one scan.</p><p class="plugin">Plugin: Household</p></div>
+      <div><h3>Our street</h3><p>What each household on a block can offer or needs, and who is OK after an event.</p><p class="plugin">Plugin: Household</p></div>
+      <div><h3>Weekend groups</h3><p>A short-lived group for a trip or event, joined by QR code, with a meeting point.</p><p class="plugin">Plugin: Household</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="everyone">
+  <div class="wrap">
+    <div class="kicker">MeshFu for everyone</div>
+    <h2>Simple views for everyone</h2>
+    <p class="lede">One person sets MeshFu up; everyone else can use screens about people and places, with nothing about radios.</p>
+    <div class="cols">
+      <div><h3>Simple view</h3><p>Four big buttons: Messages, Where is everyone, I'm OK or I need help, and Find.</p><p class="plugin">Core (I'm OK uses the Safety plugin)</p></div>
+      <div><h3>Kids' screen</h3><p>Three big buttons: I'm OK, Come and get me, and Where am I. Leaving it takes a PIN. Simple and kid accounts can open only the simple view or this screen.</p><p class="plugin">Core</p></div>
+      <div><h3>Where are my friends</h3><p>Friends and family on a map and a list: how far, which way, and whether they said they are OK.</p><p class="plugin">Core</p></div>
+      <div><h3>Find your way</h3><p>An arrow and distance to a person or place, or back to your car, with no internet.</p><p class="plugin">Core</p></div>
+      <div><h3>Who can hear me?</h3><p>Send a test message and see who heard it and how far away they are.</p><p class="plugin">Core</p></div>
+      <div><h3>Help in plain words</h3><p>Short picture guides and a searchable, printable help book, all on the server.</p><p class="plugin">Core</p></div>
+      <div><h3>My mesh</h3><p>Your messages, farthest message, the friend heard most and your busiest day, as a picture you can save.</p><p class="plugin">Core</p></div>
+      <div><h3>In your language</h3><p>English, Spanish and French, with your choice of date format and units.</p><p class="plugin">Core</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="tak">
+  <div class="wrap">
+    <div class="kicker">TAK</div>
+    <h2>SifuTAK: ATAK, iTAK and WinTAK</h2>
+    <p class="lede">SifuTAK is the TAK part of MeshFu: built-in plugins and ten official plugins, installed with Install SifuTAK. MeshFu connects to your TAK server; it does not install one.</p>
+    <div class="cols">
+      <div><h3>TAK devices</h3><p>ATAK, iTAK and WinTAK connect to MeshFu over TLS with certificates it issues, enrolled by QR code or one-time password. Nodes become markers, channels become contacts, and a TAK alert opens an incident.</p><p class="plugin">Built-in plugin: TAK devices</p></div>
+      <div><h3>Files and missions</h3><p>Shared files, and missions (Data Sync): shared folders that devices subscribe to and catch up on.</p><p class="plugin">Built-in plugin: TAK devices</p></div>
+      <div><h3>Groups and roles</h3><p>Up to 256 groups and 256 roles, assigned by certificate name, uid or callsign; events reach only allowed devices.</p><p class="plugin">Built-in plugin: TAK devices</p></div>
+      <div><h3>The TAK server you have</h3><p>MeshFu joins TAK Server, OpenTAKServer or FreeTAKServer as a user, with an administrator choosing what passes each way.</p><p class="plugin">Built-in plugin: TAK Server</p></div>
+      <div><h3>Management and stress test</h3><p>Users, certificates, packages, health and backups for a TAK server in containers on the same machine (Full setup), and simulated devices that measure its response time.</p><p class="plugin">Built-in plugins: one for each server, TAK stress test</p></div>
+      <div><h3>Casualty and ICS to TAK</h3><p>Casualty reports from TAK devices kept, patients shown on their maps, and ICS forms shared as files.</p><p class="plugin">Plugin: Casualty and ICS to TAK</p></div>
+      <div><h3>Contacts beyond the mesh</h3><p>Mesh nodes, SMS numbers and email addresses as TAK contacts, with replies coming back into the chat.</p><p class="plugin">Plugin: Contacts beyond the mesh</p></div>
+      <div><h3>Overlays on TAK maps</h3><p>Coverage estimates; US hazards and weather radio alerts; sensor readings; and aircraft, ships, APRS stations and satellite trackers.</p><p class="plugin">Plugins: Coverage to TAK, Hazards to TAK, Sensors to TAK, Tracks to TAK</p></div>
+      <div><h3>Drones</h3><p>Drones by Remote ID and your own vehicle by MAVLink on TAK maps. One named pilot can send a few commands over the vehicle's own link, never over the mesh.</p><p class="plugin">Plugin: Drones</p></div>
+      <div><h3>Elevation and maps for TAK</h3><p>DTED elevation files made for an area from public data, shared with devices along with map sources and offline maps.</p><p class="plugin">Plugin: Elevation and maps for TAK</p></div>
+      <div><h3>TAK record and replay</h3><p>Device reports recorded for a set time, replayed on the map and exported as GPX or KML.</p><p class="plugin">Plugin: TAK record and replay</p></div>
+      <div><h3>TAK over the mesh</h3><p>TAK positions and chat between two MeshFu servers on a private mesh channel, or as Meshtastic TAK packets.</p><p class="plugin">Plugin: TAK over the mesh</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="voice">
+  <div class="wrap">
+    <div class="kicker">Voice and video</div>
+    <h2>Push to talk and voice rooms</h2>
+    <div class="cols">
+      <div><h3>Meshtastic push to talk</h3><p>Talk from the browser through a Meshtastic radio to radios that can play voice.</p><p class="plugin">Plugin: Meshtastic radios</p></div>
+      <div><h3>Reticulum voice</h3><p>Voice notes, push to talk, calls and voice rooms over Reticulum.</p><p class="plugin">Plugin: Reticulum radios, with the Loom Voice add-on</p></div>
+      <div><h3>Voice bridges</h3><p>Joins two voice networks, such as push to talk and an analog radio, one speaker at a time.</p><p class="plugin">Core</p></div>
+      <div><h3>Voice and video servers</h3><p>A Mumble voice server and a video relay run beside MeshFu, with joining details ready to hand out.</p><p class="plugin">Built-in plugins: Voice, Video relay</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="automation">
+  <div class="wrap">
+    <div class="kicker">Automation and other programs</div>
+    <h2>Rules, feeds and connections</h2>
+    <div class="cols">
+      <div><h3>Automation</h3><p>Rules triggered by a message, a new node, an area, low battery or a reading, that answer, send, alert or notify through Apprise. Message rules match text or a regular expression. No rule fires on MeshFu's own traffic.</p><p class="plugin">Plugin: Automation</p></div>
+      <div><h3>Web hooks</h3><p>Addresses MeshFu calls on events, each call optionally signed with a secret.</p><p class="plugin">Core</p></div>
+      <div><h3>Data feed</h3><p>Live data over MQTT for Node-RED, Home Assistant and Grafana, and readings to Harbor Scale.</p><p class="plugin">Plugin: Data feed</p></div>
+      <div><h3>Chat apps (IRC)</h3><p>The mesh in any IRC app: channels are rooms, nodes are nicknames, direct messages are private messages. Sign-in uses MeshFu accounts.</p><p class="plugin">Plugin: Chat apps (IRC)</p></div>
+      <div><h3>Public page</h3><p>A read-only page of chosen nodes and bulletin boards, positions rounded, behind a renewable random link. Messages are never shown.</p><p class="plugin">Plugin: Public page</p></div>
+      <div><h3>The API</h3><p>Everything the page does goes through an HTTP API, with live events over a WebSocket. Programs sign in with a token or an account. See the <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/API.md">API guide</a>.</p><p class="plugin">Core</p></div>
+      <div><h3>Home Assistant</h3><p>A separate HACS integration: a device per radio and node, messages as events, and a notify target per private channel. See the <a href="https://github.com/meshfu-hq/meshfu-homeassistant#install">integration's page</a>.</p><p class="plugin">MeshFu for Home Assistant</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="tools">
+  <div class="wrap">
+    <div class="kicker">Small tools</div>
+    <h2>Small everyday tools</h2>
+    <div class="cols">
+      <div><h3>Grid view and magnifier</h3><p>Several panes on one screen, saved as views, and a magnifier that enlarges the screen around the pointer.</p><p class="plugin">Core</p></div>
+      <div><h3>Nearby, radar and towns</h3><p>Radios and towns near the server, with distance and direction, and radios on a radar screen.</p><p class="plugin">Plugins: Nearby, Radar, Municipalities</p></div>
+      <div><h3>Trip, stopwatch and timer</h3><p>A trip counter for distance, time and speed, a stopwatch and a countdown timer.</p><p class="plugin">Plugins: Trip, Stopwatch and timer</p></div>
+      <div><h3>Games</h3><p>Tic-tac-toe, checkers and chess with people on the mesh.</p><p class="plugin">Plugin: Games</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="admin">
+  <div class="wrap">
+    <div class="kicker">Administration</div>
+    <h2>Running the server</h2>
+    <div class="cols">
+      <div><h3>Accounts and roles</h3><p>Administrators, operators, viewers and limited accounts, with a log of who changed what and an emergency code.</p><p class="plugin">Core</p></div>
+      <div><h3>Plugin manager</h3><p>Install, turn on, turn off and remove plugins, and see what each one is allowed to do.</p><p class="plugin">Core</p></div>
+      <div><h3>Provisioner</h3><p>Hand a person their channels, settings, TAK server and maps on a printed sheet of QR codes, or write them straight into a radio.</p><p class="plugin">Built-in plugin: Provisioner</p></div>
+      <div><h3>Go dark</h3><p>One switch stops every radio MeshFu controls from sending and cuts all outside connections, and says which radios it could not stop.</p><p class="plugin">Core</p></div>
+      <div><h3>Location of the server</h3><p>From a GPS receiver, a cellular modem, a radio, a phone or a fixed address.</p><p class="plugin">Core</p></div>
+      <div><h3>Backups and settings</h3><p>The whole server backed up on a schedule to a USB disk or another server. Settings can be copied to another server as one file, with passwords encrypted.</p><p class="plugin">Core</p></div>
+      <div><h3>Upkeep and checks</h3><p>How long things are kept, alerts for quiet radios, the server log, how much of the computer MeshFu and each plugin use, which ports are in use and by what, how much network traffic there is, and which devices MeshFu can reach.</p><p class="plugin">Core, and Plugin: Resources</p></div>
+      <div><h3>Report a bug</h3><p>A bug report or suggestion with passwords and positions removed, kept on your server until you send it.</p><p class="plugin">Core</p></div>
+      <div><h3>Themes and phones</h3><p>Light, dark, red night and high contrast themes, or your own. MeshFu can be added to a phone's home screen like an app.</p><p class="plugin">Core</p></div>
+      <div><h3>Install and move</h3><p>Runs on Linux or Windows, in a Standard setup or a Full setup that also runs TAK, voice and video servers. Everything is in one folder; moving means copying it.</p><p class="plugin">Core</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="companions">
+  <div class="wrap">
+    <div class="kicker">Companion projects</div>
+    <h2>Beyond the server</h2>
+    <div class="cols">
+      <div><h3><a href="loom.html">MeshFu Loom</a></h3><p>A complete Reticulum node set up from a web page. MeshFu uses it, and it also runs on its own, with add-ons for voice and offline libraries.</p></div>
+      <div><h3><a href="pocket.html">MeshFu Pocket</a></h3><p>Turns a small e-ink reader into an e-book reader and a Meshtastic messenger, paired with a radio.</p></div>
+      <div><h3><a href="radiohead.html">MeshFu RadioHead</a></h3><p>Software for a Raspberry Pi that holds the radios up where the antennas are, while MeshFu runs indoors.</p></div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p><strong>MeshFu</strong> · <a href="./">Home</a> · <a href="roadmap.html">Roadmap</a> · <a href="faq.html">FAQ</a> · <a href="licenses.html">Licenses and notices</a> · <a href="https://github.com/meshfu-hq/meshfu/issues/new?template=feature_request.yml">Suggest a feature</a></p>
+    <p>MeshFu is an independent project. It is not affiliated with Meshtastic LLC, the MeshCore project, the Reticulum project, the TAK Product Center or any other organization named on this site.</p>
+    <p>This site sets no cookies of its own. The Ko-fi button is loaded from ko-fi.com.</p>
+  </div>
+</footer>
+
+<div class="kofi-foot" style="text-align:center;padding:0 0 40px">
+  <span id="kofi-image"><a href='https://ko-fi.com/X3U521F6CP' target='_blank' rel='noopener'><img height='36' style='border:0px;height:36px;' src='https://storage.ko-fi.com/cdn/kofi5.png?v=6' border='0' alt='Support this project at ko-fi.com' /></a></span>
+  <script type='text/javascript' src='https://storage.ko-fi.com/cdn/widget/Widget_2.js'></script>
+  <script type='text/javascript'>
+    if (window.kofiwidget2) {
+      kofiwidget2.init('Support this project on Ko-fi', '#72a4f2', 'X3U521F6CP');
+      kofiwidget2.draw();
+      document.getElementById('kofi-image').hidden = true; // the button stands in for the picture
+    }
+  </script>
+</div>
+</body>
+</html>

@@ -24,21 +24,32 @@ can open. It works with no internet connection.
   when it runs in containers on the same machine. MeshFu installs no TAK server. Voice (Mumble) and a video relay
   beside it.
 - **Emergencies:** MECP reports, an incident list, alarms that repeat until someone answers.
-- **Plugins:** bulletin boards, telemetry, automation rules, games, a public read-only page, and your own in one
-  HTML file and a short manifest (`docs/PLUGINS.md`).
+- **Plugins:** bulletin boards, telemetry, automation rules, games, a public read-only page, and your own: a screen
+  in one HTML file with a short manifest ([docs/PLUGINS.md](docs/PLUGINS.md)), or a server part, page part, radio
+  driver or companion container ([docs/PLUGIN-HOST.md](docs/PLUGIN-HOST.md)). Each plugin is granted its permissions
+  one by one; plugins that are not the project's own run in a process of their own.
 - **Provisioner:** kits of channels, roles, a TAK server and maps, handed to a device as a printed sheet of QR codes
   or written straight into a connected radio. It does not flash firmware.
 - **Report a bug:** anyone signed in can file a report; it is saved on the server with a log dump, scrubbed of what
   looks like a key, password or position, for the administrator to read and pass on. MeshFu sends it nowhere.
-- **Resources:** a dashboard of what MeshFu, each radio and each managed server costs the machine.
+- **Resources:** a dashboard of what MeshFu, each radio, each plugin and each managed server costs the machine, and
+  the ports and networks it uses.
 - **Go dark:** one switch that stops every transmitter MeshFu controls and every request to the outside.
 
 ## Documentation
 
-- [Plugin guide](docs/PLUGINS.md): write your own plugin, with its screen in one HTML file.
+- [Running in a container](docs/CONTAINER.md): install, setups, devices, updating.
 - [API guide](docs/API.md) and [API reference](docs/API-REFERENCE.md): talk to MeshFu from scripts and other programs.
-- [Running in a container](docs/CONTAINER.md) and the [design](docs/DESIGN.md).
-- [Roadmap](https://meshfu.com/roadmap.html): what comes next.
+- [Plugin guide](docs/PLUGINS.md): write a plugin whose screen is one HTML file.
+- [Plugin host](docs/PLUGIN-HOST.md): the plugin interface, permissions, server and page parts, radio drivers,
+  companion containers, and how plugins are isolated.
+- [Architecture](docs/DESIGN.md): how MeshFu is put together.
+- Features: [message history](docs/HISTORY.md), [contacts](docs/CONTACTS.md), [the lock](docs/LOCK.md),
+  [the email and SMS gateway](docs/GATEWAY.md), [voice bridges](docs/VOICE-BRIDGES.md),
+  [the MeshFu channel](docs/MESHFU-CHANNEL.md), [the simple view and the kids' screen](docs/SIMPLE-VIEW.md),
+  [help, Who can hear me? and My mesh](docs/HELP-AND-MY-MESH.md).
+- [Official plugins](https://github.com/meshfu-hq/meshfu-plugins).
+- [Roadmap](https://meshfu.com/roadmap.html).
 
 Ideas and faults: **💡 Suggest a feature** and **🐞 Report a bug** in MeshFu, or the
 [issues](https://github.com/meshfu-hq/meshfu/issues/new/choose) here.

@@ -6,7 +6,7 @@ tokens, roles, live events, examples) is in [API.md](API.md).
 **Role** is the least an account needs: `viewer` < `operator` < `admin`; `simple`: only accounts of the simple view's
 and the kids' screen's levels (adult, kid); `none` means no sign-in. **Plugin**: the route answers 404 while that
 plugin is disabled. A description in italics is the handler's name: that route
-has no written description yet. 465 routes.
+has no written description yet. 466 routes.
 
 ## accounts
 
@@ -558,6 +558,7 @@ has no written description yet. 465 routes.
 | POST | `/api/radios/{radio_id}/nodes/{node_id}/tool` | operator |  | Ask a node something with one of the radio's node tools: {name}. |
 | GET | `/api/radios/{radio_id}/packets` | viewer |  | The packet log, newest first. |
 | POST | `/api/radios/{radio_id}/position` | admin |  | Mode "once" writes the server's position to the radio now; "follow" keeps it set (a radio that cannot take it now, not connected or still starting, is given it as soon as it can); "off" stops following. |
+| GET | `/api/radios/{radio_id}/regions` | admin |  | The regional defaults the radio's kind offers (from its plugin): [{id, name, values, note, source}]. Choosing one in the page fills the settings form; nothing is sent to the radio until the settings are saved. |
 | POST | `/api/radios/{radio_id}/restore` | admin |  | Write a kept backup back into the radio: {file}. |
 | GET | `/api/radios/{radio_id}/rf` | viewer |  | Signal and noise over the last hours on this radio (?hours=, up to 168). |
 | POST | `/api/radios/{radio_id}/seen` | viewer |  | Mark a conversation as read: {channel} or {peer}. |

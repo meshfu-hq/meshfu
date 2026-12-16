@@ -1967,6 +1967,20 @@ def create_app(cfg, host_options=None):
             own = await radios.proc(radio_id).call("settings", timeout=60)
         return list(own) + [{k: v for k, v in f.items() if k != "_spec"} for f in connection_fields(r)]
 
+    @app.get("/api/radios/{radio_id}/regions")
+    async def radio_regions(radio_id: str, who=admin):
+        """The regional defaults the radio's kind offers (from its plugin): [{id, name, values, note, source}]. Choosing
+        one in the page fills the settings form; nothing is sent to the radio until the settings are saved."""
+        radio_or_404(radio_id)
+        p = host.get(radio_id)
+        if not p or (p.status or {}).get("state") != "connected":
+            return []
+        try:
+            out = await radios.proc(radio_id).call("regions", timeout=30)
+        except Exception:
+            return []                                # a plugin from before this call: no regional defaults
+        return out if isinstance(out, list) else []
+
     @app.put("/api/radios/{radio_id}/settings")
     async def settings_write(radio_id: str, body: dict = Body(...), who=admin):
         """Change a radio's settings (administrators). Its own go to the radio; its address and connection options are

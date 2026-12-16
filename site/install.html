@@ -3,21 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Install MeshFu: one folder, one command</title>
-<meta name="description" content="How to install MeshFu with Docker on Linux or WSL 2: requirements, the Standard and Full setups, the first visit, and what a container needs for printers, GPS and radios.">
+<title>Installation &amp; Getting Started: MeshFu</title>
+<meta name="description" content="Install MeshFu with Docker, then add radios (Meshtastic, MeshCore, Reticulum, USB LoRa sticks through MeshFu Escrima and more), maps and layers, and set it up for special cases.">
 <link rel="canonical" href="https://meshfu.com/install.html">
 <meta name="robots" content="index, follow">
 <meta name="theme-color" content="#0f1820">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="MeshFu">
-<meta property="og:title" content="Install MeshFu: one folder, one command">
-<meta property="og:description" content="How to install MeshFu with Docker on Linux or WSL 2: requirements, the Standard and Full setups, the first visit, and what a container needs for printers, GPS and radios.">
+<meta property="og:title" content="Installation &amp; Getting Started: MeshFu">
+<meta property="og:description" content="Install MeshFu with Docker, then add radios (Meshtastic, MeshCore, Reticulum, USB LoRa sticks through MeshFu Escrima and more), maps and layers, and set it up for special cases.">
 <meta property="og:url" content="https://meshfu.com/install.html">
 <meta property="og:image" content="https://meshfu.com/img/og-meshfu.png">
 <meta property="og:locale" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Install MeshFu: one folder, one command">
-<meta name="twitter:description" content="How to install MeshFu with Docker on Linux or WSL 2: requirements, the Standard and Full setups, the first visit, and what a container needs for printers, GPS and radios.">
+<meta name="twitter:title" content="Installation &amp; Getting Started: MeshFu">
+<meta name="twitter:description" content="Install MeshFu with Docker, then add radios (Meshtastic, MeshCore, Reticulum, USB LoRa sticks through MeshFu Escrima and more), maps and layers, and set it up for special cases.">
 <meta name="twitter:image" content="https://meshfu.com/img/og-meshfu.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
@@ -32,7 +32,8 @@
       <a class="brand" href="./"><img src="img/logo.svg" alt="">MeshFu</a>
       <nav aria-label="Pages">
         <a href="./">MeshFu</a>
-        <a href="install.html">Install</a>
+        <a href="features.html">Features</a>
+        <a href="install.html">Get started</a>
         <a href="loom.html">Loom</a>
         <a href="pocket.html">Pocket</a>
         <a href="radiohead.html">RadioHead</a>
@@ -47,41 +48,96 @@
   <div class="wrap">
     <div class="hero single" id="top">
       <div>
-        <span class="status">Install</span>
-        <h1>One folder, <em>one command</em></h1>
-        <p>MeshFu runs as a container on Linux, or inside WSL 2 on Windows.</p>
+        <span class="status">Get started</span>
+        <h1>Installation &amp; <em>Getting Started</em></h1>
+        <p>Install MeshFu with Docker, add your radios, then your maps.</p>
       </div>
     </div>
   </div>
 </div>
 
 <main>
+<section id="contents">
+  <div class="wrap">
+    <div class="kicker">On this page</div>
+    <h2>Contents</h2>
+    <ol class="toc">
+      <li><a href="#install">Installation</a></li>
+      <li><a href="#radios">Getting started: adding radios</a></li>
+      <li><a href="#escrima">USB LoRa sticks with MeshFu Escrima</a></li>
+      <li><a href="#maps">Getting started: maps and layers</a></li>
+      <li><a href="#special">Special use cases</a></li>
+    </ol>
+  </div>
+</section>
+
 <section id="install">
   <div class="wrap">
-    <h2>Install</h2>
-    <p class="lede">MeshFu runs as a container on Linux. Everything it keeps is in one folder, so moving to another machine means copying that folder. To carry only the settings, export them as one YAML file under Settings, Data, and import it on the new server.</p>
-<pre><span class="c"># with Docker Compose: the repository's compose.yaml in an empty folder</span>
-mkdir meshfu &amp;&amp; cd meshfu
-curl -fsSLO https://raw.githubusercontent.com/meshfu-hq/meshfu/main/compose.yaml
-docker compose up -d
+    <div class="kicker">One folder, one command</div>
+    <h2>Installation</h2>
+    <p class="lede">MeshFu runs as a Docker container on Linux, or inside WSL 2 on Windows. Everything it keeps is in one folder.</p>
 
-<span class="c"># or from an offline bundle, on Linux or inside WSL 2 on Windows</span>
-./install.sh</pre>
     <div class="cols">
-      <div><h3>Requirements</h3><p>A Linux machine with Docker Engine 28 or newer. Building the image from source is for developers; the <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/CONTAINER.md">container guide</a> says what it needs. A Raspberry Pi class computer is enough for MeshFu itself; a TAK server beside it needs more.</p></div>
-      <div><h3>Container access</h3><p>The Standard setup runs on the computer's own network and is not privileged. It reaches USB radios, Bluetooth, GPS, printers and radios on the network with no per-machine settings, and nothing else of the machine. The Full setup (<code>./install.sh --full</code>) adds a privileged container with the Docker socket for the voice and video servers and TAK server management. That is full control of the machine.</p></div>
-      <div><h3>Port</h3><p>The page is on port 8200, over https with a certificate MeshFu makes for itself: <code>https://&lt;the computer&gt;:8200</code>, and the browser asks once to accept it. To use another port, change <code>MESHFU_PORT</code> in <code>compose.yaml</code>. When another program already holds port 8200, MeshFu uses its second port, 8201 (<code>MESHFU_PORT_SECOND</code>), and says so in its log.</p></div>
-      <div><h3>First visit</h3><p>The first user to open the page creates the administrator account. After that MeshFu asks once where plugins run, and offers once to set up a TAK server. Nothing else is asked.</p></div>
+      <div><h3>Requirements</h3><p>Docker Engine 28 or newer with Docker Compose v2. If your system's own Docker package is older, use <a href="https://docs.docker.com/engine/install/">Docker's packages</a>. An x86-64 or 64-bit ARM computer; on a Raspberry Pi, a 64-bit system. A Raspberry Pi class computer is enough for MeshFu itself.</p></div>
+      <div><h3>Lite or Super</h3><p><strong>Lite</strong> (<code>ghcr.io/meshfu-hq/meshfu:0.99</code>) has the Meshtastic and MeshCore radio plugins and downloads any other official plugin when you install it in the Plugin manager. <strong>Super</strong> (<code>ghcr.io/meshfu-hq/meshfu:0.99-super</code>) has every official plugin already, which suits a server with no internet. Both run the same MeshFu.</p></div>
     </div>
+
+    <h3 class="sub" id="compose">Install with Docker Compose</h3>
+    <p>Download the repository's <code>compose.yaml</code> into an empty folder and start it there:</p>
+<pre><code>mkdir meshfu &amp;&amp; cd meshfu
+curl -fsSLO https://raw.githubusercontent.com/meshfu-hq/meshfu/main/compose.yaml
+docker compose up -d</code></pre>
+    <p style="margin-top:1rem">For Super, change the <code>image:</code> line to <code>ghcr.io/meshfu-hq/meshfu:0.99-super</code> before the last command. MeshFu keeps everything in <code>data/</code> beside the file.</p>
+
+    <h3 class="sub" id="what-compose-sets">What the standard compose.yaml sets</h3>
+    <p>The standard setup runs on the computer's own network and is not privileged. The image runs as root inside the container, with every capability dropped except the few it needs:</p>
+<pre><code>user: "0:0"
+pids_limit: 1024
+cap_drop: [ALL]
+cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, NET_BIND_SERVICE, KILL]
+security_opt: ["no-new-privileges:true"]
+network_mode: host</code></pre>
+    <div class="cols">
+      <div><h3>Why root inside the container</h3><p>To open serial devices whatever their group, to reach ModemManager (SMS, a modem's position), and to give each third-party plugin a user of its own, so it cannot read MeshFu's database, keys or other plugins' files. <code>KILL</code> lets MeshFu stop those plugins. <code>pids_limit: 1024</code> covers MeshFu, its radios and its plugins together.</p></div>
+      <div><h3>Running as its own user</h3><p>MeshFu can run as user 60000 instead: <code>user: "60000:60000"</code> and <code>chown -R 60000:60000 data</code>. Third-party plugins then run with MeshFu's own rights, and the Plugin manager says so.</p></div>
+      <div><h3>Devices</h3><p>USB serial radios (ttyUSB and ttyACM), also ones plugged in later, through <code>/dev</code> and two device rules. Bluetooth and SMS through <code>/run/dbus</code>, read-only. Commented lines in the file add the computer's own serial port, a Raspberry Pi's serial port and Bluetooth serial ports.</p></div>
+      <div><h3>The Full setup</h3><p><code>docker compose -f compose.yaml -f compose.full.yaml up -d</code> adds a privileged container and the Docker socket, for the TAK installer and the TAK, voice and video server management. That is full control of the computer: use it only where MeshFu's administrators may have that.</p></div>
+    </div>
+
+    <h3 class="sub" id="port">Port and certificate</h3>
+    <p>The page is at <code>https://&lt;the computer&gt;:8200</code>, with a certificate MeshFu makes for itself; the browser asks once to accept it. To use another port, change <code>MESHFU_PORT</code> in <code>compose.yaml</code>. When another program already holds port 8200, MeshFu uses its second port, 8201 (<code>MESHFU_PORT_SECOND</code>), and says so in its log. Other names or addresses people use for the server go in <code>MESHFU_TLS_NAMES</code>, so the certificate covers them.</p>
+
+    <h3 class="sub" id="install-sh">install.sh and Windows</h3>
+    <p>From an offline bundle (the saved images, the plugin files and <code>install.sh</code>) or a copy of the source, on Linux or inside WSL 2:</p>
+<pre><code>./install.sh                           <span class="c"># into ~/meshfu, on port 8200, MeshFu Lite</span>
+./install.sh --super                   <span class="c"># MeshFu Super</span>
+./install.sh --dir /srv/meshfu --port 8443
+./install.sh --listen 127.0.0.1        <span class="c"># answer on this computer only, behind a web server of your own</span>
+./install.sh --full                    <span class="c"># the Full setup</span>
+./install.sh --more-serial             <span class="c"># also ttyS0-3, a Raspberry Pi's serial port and rfcomm</span>
+./install.sh --super --sdr             <span class="c"># also SDR receivers on USB</span></code></pre>
+    <p style="margin-top:1rem">It checks for Docker Engine 28 or newer, loads or builds the image, makes the install folder with its <code>compose.yaml</code> and <code>data/</code>, starts MeshFu and waits until it answers. From a bundle it needs no internet. On Windows it needs Docker Desktop with WSL integration; there, radios on the network, MQTT and TAK work, USB radios need <code>usbipd</code> to attach them to WSL first, and Bluetooth radios do not work.</p>
+
+    <h3 class="sub" id="first-start">First start</h3>
+    <p>Open <code>https://&lt;the computer&gt;:8200</code>. The first person to open the page creates the administrator account. MeshFu then asks once how plugins should run: Standard (official plugins inside MeshFu) or High security (every plugin in its own locked-down process). You can change this later in the Plugin manager. If every administrator is locked out, an emergency code is made on the server:</p>
+<pre><code>docker compose exec meshfu meshfu break-glass</code></pre>
+
+    <h3 class="sub" id="update">Updating and moving</h3>
+    <p>Take a backup first, then change the <code>image:</code> line to the new version and pull it:</p>
+<pre><code>docker compose exec meshfu meshfu backup /data/before-update.tar.gz
+docker compose pull
+docker compose up -d</code></pre>
+    <p style="margin-top:1rem">For an install made by <code>install.sh</code>, run the new version's <code>install.sh</code> with the same <code>--dir</code>. The database updates itself at start. To move to another computer, stop MeshFu, copy the folder (the compose files and <code>data/</code>) and start it there the same way. To carry only the settings, use Export instance settings under Settings, Data: one YAML file, with the secrets encrypted by a passphrase you choose.</p>
+
     <h3 class="sub" id="container-needs">Printers, GPS and radios from a container</h3>
-    <p style="margin-top:0.4rem">With the compose file that comes with MeshFu (the Standard setup, on the computer's own network), everything in this table works as installed, with nothing to set. A container you set up yourself on a network of its own (a bridge network, as most compose files make) needs each thing handed in.</p>
+    <p style="margin-top:0.4rem">With the standard <code>compose.yaml</code>, everything in this table works as installed. A container you set up yourself on a network of its own (a bridge network, as most compose files make) needs each thing handed in.</p>
     <div class="scroll">
       <table>
         <thead><tr><th>To use</th><th>What a container on a network of its own needs</th></tr></thead>
         <tbody>
-          <tr><td>Radios on the network: a radio with Wi-Fi or Ethernet, meshtasticd, a radio head, an MQTT broker</td><td>Nothing, unless a firewall on the computer limits which networks may reach the radios. Then its rule has to name MeshFu's network; pin that network's range in the compose file so it stays the same.</td></tr>
+          <tr><td>Radios on the network: a radio with Wi-Fi or Ethernet, meshtasticd, a RadioHead, an MQTT broker</td><td>Nothing, unless a firewall on the computer limits which networks may reach the radios. Then its rule has to name MeshFu's network; pin that network's range in the compose file so it stays the same.</td></tr>
           <tr><td>Radios and decoders that send to MeshFu: MeshCom, and the decoders for LoRa by SDR, aircraft and ships, wireless sensors and weather radio alerts</td><td>Publish the port each one sends to, for example <code>ports: ["1799:1799/udp"]</code> for MeshCom.</td></tr>
-          <tr><td>Reticulum's automatic interface (finding nodes on the local network)</td><td>Cannot be used: finding Reticulum nodes automatically needs the computer's own network, which the Standard setup gives. Connecting to a known node by its address (TCP) and LoRa radios work on any network.</td></tr>
+          <tr><td>Reticulum's automatic interface (finding nodes on the local network)</td><td>Cannot be used: it needs the computer's own network. Connecting to a known node by its address and LoRa radios work on any network.</td></tr>
           <tr><td>USB radios, also ones plugged in later</td><td><code>/dev:/dev</code> and the device rules for serial adapters: <code>device_cgroup_rules: ["c 188:* rmw", "c 166:* rmw"]</code></td></tr>
           <tr><td>Bluetooth radios</td><td><code>/run/dbus:/run/dbus:ro</code></td></tr>
           <tr><td>GPS, through gpsd on the computer</td><td>gpsd also listening on the container network's address on the computer, or a small relay beside MeshFu, as the container guide shows. The address in MeshFu can stay <code>127.0.0.1:2947</code>.</td></tr>
@@ -90,8 +146,205 @@ docker compose up -d
         </tbody>
       </table>
     </div>
-    <p style="margin-top:1.2rem">A privileged container does not change this list. Privilege lets a container open the computer's devices. gpsd, the print server, Bluetooth and the modem are programs on the computer that answer on its own <code>127.0.0.1</code> or on a socket file, so what decides whether MeshFu reaches them is its network and the folders handed to it. In MeshFu, Settings, Server, Devices check shows what it reaches and says what to do about the rest; Network check does the same for radios with an address. The lines to copy are in the <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/CONTAINER.md#devices-and-the-computers-services">container guide</a>.</p>
-    <p class="note"><strong>Version 0.99.3.2 is a testing preview.</strong> Most features work; some bugs remain in less common setups. The source is at <a href="https://github.com/meshfu-hq/meshfu">github.com/meshfu-hq/meshfu</a>. Tell us what breaks. What comes next is on the <a href="roadmap.html">roadmap</a>, and short answers to common questions are in the <a href="faq.html">FAQ</a>.</p>
+    <p style="margin-top:1.2rem">Settings, Server, Devices check shows what MeshFu reaches of the computer and what to do about the rest; Network check does the same for radios with an address. The lines to copy are in the <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/CONTAINER.md#devices-and-the-computers-services">container guide</a>.</p>
+    <p class="note"><strong>MeshFu 0.99 is a testing preview.</strong> Most features work; some bugs remain in less common setups. The source is at <a href="https://github.com/meshfu-hq/meshfu">github.com/meshfu-hq/meshfu</a>. What it does is on the <a href="features.html">features page</a>, and short answers are in the <a href="faq.html">FAQ</a>.</p>
+  </div>
+</section>
+
+<section id="radios">
+  <div class="wrap">
+    <div class="kicker">Radios</div>
+    <h2>Getting started: adding radios</h2>
+    <p class="lede">An administrator adds radios on the Radios screen, under Add radio: choose the type, then how it is connected, give it a name if you like, and press Add radio. Several radios of any kind can run at once.</p>
+    <div class="cols">
+      <div><h3>Enable the kind first</h3><p>Each kind of radio is a plugin, and a new install enables only Meshtastic. When you choose a kind that is not enabled, the form shows an Enable button; Reticulum also asks you to accept its license conditions. In Lite, a kind that is not installed is installed from the Plugin manager, which downloads it.</p></div>
+      <div><h3>The connection string</h3><p>The form builds a short connection string, such as <code>serial:/dev/ttyUSB0</code> or <code>tcp:192.168.1.50</code>, shown beside the button. Advanced, under the form, lets you edit it by hand.</p></div>
+    </div>
+
+    <h3 class="sub" id="meshtastic">Meshtastic</h3>
+    <div class="cols">
+      <div><h3>USB</h3><p>Plug the radio into the server and choose it from the list (<code>serial:/dev/ttyUSB0</code>, <code>serial:/dev/ttyACM0</code>). A port can be used by one program at a time, so close any other program using it.</p></div>
+      <div><h3>Network</h3><p>A radio with Wi-Fi or Ethernet, or meshtasticd on another computer: its address, and port 4403 unless it uses another (<code>tcp:HOST</code> or <code>tcp:HOST:PORT</code>).</p></div>
+      <div><h3>Bluetooth</h3><p>The server's own Bluetooth adapter connects, so the radio must be in range of the server. Disconnect the phone app from it first. Under Bluetooth on the Radios screen, press Scan for nearby radios, pair it (with the PIN it shows, or 123456), then press Add (<code>ble:ADDRESS</code>).</p></div>
+      <div><h3>MQTT, with no radio</h3><p>Enable the Meshtastic over MQTT plugin. Choose a broker (the Meshtastic public server, a broker on this server, or another), the region and an optional sub-topic, and the channels to decode, including private ones from the key library. Receive only is ticked at first, so MeshFu never publishes until you untick it.</p></div>
+    </div>
+
+    <h3 class="sub" id="meshcore">MeshCore</h3>
+    <p>MeshCore companion radios connect the same three ways: USB (<code>serial:/dev/ttyACM0</code>), network (<code>tcp:HOST:PORT</code>; the form suggests port 5000), or Bluetooth (<code>ble:ADDRESS</code>, or <code>ble:ADDRESS/PIN</code> for a radio with a pairing PIN). Repeaters and room servers are then managed from the page.</p>
+
+    <h3 class="sub" id="reticulum">Reticulum</h3>
+    <p>Enable the Reticulum radios plugin and accept its license conditions. Then choose where the Reticulum node runs:</p>
+    <div class="cols">
+      <div><h3>On this server</h3><p>MeshFu runs its own Reticulum node, a <a href="loom.html">MeshFu Loom</a>, for this radio (<code>loom:</code>). It finds other nodes on the local network. On the radio's node page you can join the public Reticulum network through community hubs, and add a RadioHead, a LoRa board (RNode) or a packet radio.</p></div>
+      <div><h3>Here, linked to one node</h3><p>A Reticulum node you already run, such as rnsd with a TCP server interface or a RadioHead: its address and port, 4242 by default (<code>rns:HOST:4242</code>). MeshFu's own node links to that one only and does not join the public network.</p></div>
+      <div><h3>A MeshFu Loom elsewhere</h3><p>A Loom running on its own on another computer: its address, port 8740 by default (<code>loom:http://HOST:8740</code>), and its token, from the file <code>api.token</code> in its data folder or <code>meshfu-loom token</code> there.</p></div>
+    </div>
+
+    <h3 class="sub" id="region">Set the region</h3>
+    <p>A mesh radio must use the frequencies and power that are legal where it is. A new Meshtastic radio has no region and does not transmit until one is set. After adding a Meshtastic, MeshCore or Reticulum radio:</p>
+    <ol>
+      <li>On the Radios screen, open the radio and choose <strong>Settings</strong>.</li>
+      <li>Under <strong>Region</strong>, choose where the radio is and press <strong>Load defaults</strong>. The form fills in the region's standard settings and marks what will change; nothing is sent yet.</li>
+      <li>Check the changes and press <strong>Save</strong>. The radio may restart.</li>
+    </ol>
+    <p>The defaults come from each project's published presets: Meshtastic's regions with its LongFast preset, MeshCore's suggested settings by region, and the RNode community settings for a Reticulum node's LoRa interfaces. Radios only hear each other on the same settings, so use the ones your local mesh uses. A USB stick run by Escrima takes its region in the sticks pane; see <a href="#escrima-steps">Setting it up</a>.</p>
+
+    <h3 class="sub" id="other-kinds">Other kinds</h3>
+    <p>Each is a plugin: enable it in the Plugin manager, or from the Add radio form, then choose it as the type.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Kind</th><th>What it connects to</th></tr></thead>
+        <tbody>
+          <tr><td>APRS</td><td>The APRS-IS service, or a KISS modem on the network such as Dire Wolf (port 8001). Receive only until you give a call sign.</td></tr>
+          <tr><td>MeshCom</td><td>A MeshCom node sending to this server by UDP (port 1799). Receive only until you give an amateur call sign.</td></tr>
+          <tr><td>LoRa by SDR</td><td>A LoRa decoder's frames, sent by UDP or read from TCP or ZeroMQ. Receive only.</td></tr>
+          <tr><td>Wireless sensors, Weather radio alerts</td><td>An SDR receiver on this server (MeshFu Super runs rtl_433, or rtl_fm and multimon-ng), or a decoder on another computer. Receive only. See <a href="#sdr">Listening only</a>.</td></tr>
+          <tr><td>Aircraft and ships</td><td>An ADS-B decoder (dump1090, readsb, tar1090) or an AIS decoder (AIS-catcher and others), or a free online service. Receive only.</td></tr>
+          <tr><td>SMS</td><td>A cellular modem in the server, through ModemManager. See <a href="#sms">Text messages</a>.</td></tr>
+          <tr><td>Email</td><td>An ordinary mailbox, by its SMTP and IMAP servers. Not end-to-end encrypted.</td></tr>
+          <tr><td>Iridium</td><td>A RockBLOCK or similar satellite modem on a serial port. See <a href="#iridium">Satellite</a>.</td></tr>
+          <tr><td>Analog radio</td><td>A sound card and a radio interface that keys the transmitter. See <a href="#analog">Analog voice radios</a>.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="escrima">
+  <div class="wrap">
+    <div class="kicker">Several sticks at once</div>
+    <h2>USB LoRa sticks with MeshFu Escrima</h2>
+    <p class="lede">Some USB LoRa sticks, such as the MeshStick, have no firmware of their own: a program on the computer drives the radio chip over USB. MeshFu Escrima is a companion container that runs that program for each stick, one role per stick and several sticks at once, each bound to its stick by serial number.</p>
+    <p>It is named after escrima, the stick-fighting martial art, because it handles several sticks at once and moves fast.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Role</th><th>Program in Escrima</th><th>Becomes in MeshFu</th></tr></thead>
+        <tbody>
+          <tr><td>Meshtastic</td><td>meshtasticd</td><td>A Meshtastic radio on the network (port 14403, the next stick 14404, and so on)</td></tr>
+          <tr><td>MeshCore</td><td>openHop: a MeshCore repeater with one companion</td><td>A MeshCore radio on the network (port 15000 and up)</td></tr>
+          <tr><td>Reticulum</td><td>The LoRaHAM daemon with Reticulum (915 MHz, 125 kHz, SF8)</td><td>A Reticulum radio linked to that node (port 14242 and up)</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p style="margin-top:1rem">Escrima is not privileged: it reaches USB devices and nothing else. When MeshFu goes dark, Escrima stops every stick from transmitting. The USB LoRa sticks plugin needs MeshFu 0.99.3.4 or later. Source: <a href="https://github.com/meshfu-hq/meshfu-escrima">github.com/meshfu-hq/meshfu-escrima</a>.</p>
+
+    <h3 class="sub" id="escrima-steps">Setting it up</h3>
+    <ol class="steps">
+      <li>Add the <code>escrima</code> service to MeshFu's <code>compose.yaml</code>, beside the <code>meshfu</code> service:
+<pre><code>  escrima:
+    image: ghcr.io/meshfu-hq/meshfu-escrima:0.1
+    restart: unless-stopped
+    env_file: [escrima.env]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    device_cgroup_rules:
+      - "c 189:* rmw"                   <span class="c"># raw USB devices: the sticks are driven over USB, not a serial port</span>
+    volumes:
+      - ./escrima:/data
+      - /dev/bus/usb:/dev/bus/usb       <span class="c"># USB devices, also ones plugged in later</span>
+      - /run/udev:/run/udev:ro          <span class="c"># so a stick plugged in or pulled out is noticed</span>
+    <span class="c"># with MeshFu on the host network (the standard compose.yaml): publish the ports on this computer only</span>
+    ports: ["127.0.0.1:8790:8790", "127.0.0.1:14403-14406:14403-14406", "127.0.0.1:15000-15003:15000-15003", "127.0.0.1:14242-14245:14242-14245"]</code></pre>
+        If MeshFu runs on a compose network instead, leave out the <code>ports:</code> line.</li>
+      <li>Put a token of your own in <code>escrima.env</code> beside <code>compose.yaml</code>, and give the <code>meshfu</code> service the same file, so MeshFu has the token too:
+<pre><code>echo "ESCRIMA_TOKEN=$(openssl rand -hex 32)" &gt; escrima.env</code></pre>
+<pre><code>services:
+  meshfu:
+    env_file: [escrima.env]
+    <span class="c"># ...the rest as before</span></code></pre></li>
+      <li>Start both: <code>docker compose up -d</code></li>
+      <li>In the Plugin manager, enable <strong>USB LoRa sticks (Escrima)</strong> (Lite downloads it). Open its Companion container box and set the address: <code>http://127.0.0.1:8790</code> with MeshFu on the host network (the standard <code>compose.yaml</code>), or keep <code>http://escrima:8790</code> with MeshFu on a compose network. Press Check.</li>
+      <li>Plug in the sticks. In the plugin's pane, USB LoRa sticks, choose a role for each stick: Off, Meshtastic, MeshCore or Reticulum. Once it has a role, the stick runs as that kind of radio.</li>
+      <li>Press <strong>Add to MeshFu</strong> beside the stick. It becomes a radio on the Radios screen.</li>
+      <li>Set each stick's region. A MeshCore or Reticulum stick takes it in the plugin's pane, in the Region column. A new Meshtastic node has no region and does not transmit until one is set: open the radio's settings, choose the region under Region and press <strong>Load defaults</strong>, then Save.</li>
+    </ol>
+  </div>
+</section>
+
+<section id="maps">
+  <div class="wrap">
+    <div class="kicker">Maps</div>
+    <h2>Getting started: maps and layers</h2>
+    <p class="lede">An administrator sets up maps in Map Settings; everyone chooses what to see with the Layers button on the map. All maps are fetched through the server and stored on it, so phones that can only reach the server still get them, and anything viewed once is there offline.</p>
+
+    <h3 class="sub" id="base-maps">Base maps</h3>
+    <div class="cols">
+      <div><h3>Online sources</h3><p>Map Settings, Map sources, Add a common online source: USGS Topo and Imagery, OpenStreetMap, OpenTopoMap, lidar hillshade, borders and others. Add another online source takes any tile server (XYZ, TMS, WMTS), a WMS server, a PMTiles archive on the web or a vector map style, with a sign-in if it needs one.</p></div>
+      <div><h3>Vector base maps</h3><p>The OpenFreeMap styles (Liberty, Bright, Positron, Dark, Fiord) are in the same list, marked Vector. They are drawn from vector data, so they stay sharp at every zoom.</p></div>
+      <div><h3>Which ones are offered</h3><p>Under Layers on this server, tick the base maps people may choose from. One base map is shown at a time; keep only the ones you need ticked.</p></div>
+      <div><h3>Day and night looks</h3><p>The Day and Night switch on the map gives each side its own base map and colors, such as red for night vision. Adjust the day look (or night look) under Layers changes brightness, contrast and the contour line colors, for this device only.</p></div>
+    </div>
+
+    <h3 class="sub" id="offline-maps">Maps for use offline</h3>
+    <div class="cols">
+      <div><h3>Download a region</h3><p>Map Settings, Download a region: give it a name, choose the area the map shows or a country or administrative district (every country, and every US state), choose the detail, press Check the size, then Download. It becomes two base maps, light and dark, that work with no internet. The data is OpenStreetMap's, from the Protomaps planet.</p></div>
+      <div><h3>Offline maps</h3><p>For a base map whose source allows fetching whole areas (USGS Topo, for example): move the map to the area and press Save this area for offline use. The size is shown before anything is fetched.</p></div>
+    </div>
+
+    <h3 class="sub" id="map-files">Map files</h3>
+    <p>Map Settings, Map sources, Add a file. MBTiles and PMTiles (raster or vector), GeoJSON, KML, KMZ and GPX are read as they are. GeoTIFF pictures, GeoPackages, zipped shapefiles and other files that need GDAL are read by the Map files plugin; MeshFu offers to install it when a file needs it. Tiles and pictures can be a base map or an overlay.</p>
+
+    <h3 class="sub" id="map-plugins">Contour lines, Places and Weather</h3>
+    <p>Map Settings lists the plugins that add to the map under Map plugins, each installed and enabled with one button. Each then has its own tab in Map Settings.</p>
+    <div class="cols">
+      <div><h3>Contour lines</h3><p>Height lines from <a href="https://contournado.com">Contournado</a> over any base map, in feet or meters. In the Contour lines tab, Fetch a dataset for each state or province you need; it works offline after that.</p></div>
+      <div><h3>Places</h3><p>Hospitals, police, shelters, pharmacies, water, fuel and more, with phone numbers where a source has them. In the Place Icons tab, Get a place file for each state or province.</p></div>
+      <div><h3>Weather</h3><p>Rain radar, temperature, wind, wildfires and warnings over the map, fetched by the server. In the Weather tab, Add a weather map adds your own XYZ or WMS weather maps, with a loop of the past hours.</p></div>
+    </div>
+
+    <h3 class="sub" id="layers-panel">The Layers panel</h3>
+    <p>The Layers button on the map chooses the base map and turns each overlay on or off, with Places as a tree of kinds, and nodes, tracks, pins and incidents in their own groups. An administrator sets each overlay's color, line width and opacity in Map Settings, under Layers on this server, Overlays; the order there is the drawing order.</p>
+  </div>
+</section>
+
+<section id="special">
+  <div class="wrap">
+    <div class="kicker">Less common setups</div>
+    <h2>Special use cases</h2>
+
+    <h3 class="sub" id="no-internet">No internet at all</h3>
+    <p>Use MeshFu Super, which has every official plugin. On a computer with internet, save the image, then load it on the server:</p>
+<pre><code>docker pull ghcr.io/meshfu-hq/meshfu:0.99-super
+docker save -o meshfu-super.tar ghcr.io/meshfu-hq/meshfu:0.99-super
+<span class="c"># on the server, with compose.yaml in its folder</span>
+docker load -i meshfu-super.tar
+docker compose up -d</code></pre>
+    <p style="margin-top:1rem">An offline bundle's <code>./install.sh</code> needs no internet either. Data packs (translation models and server images) install from a file in the Plugin manager, under Data packs. Download regions, contour datasets and place files while you have a connection, or add them from files. Nothing goes online unless someone turns it on.</p>
+
+    <h3 class="sub" id="radiohead">Radios far from the server</h3>
+    <p><a href="radiohead.html">MeshFu RadioHead</a> runs on a Raspberry Pi up where the antennas are, each USB LoRa stick on it given a role, while MeshFu runs indoors. Add each stick as a network radio: Meshtastic and MeshCore by <code>tcp:</code> address, Reticulum as Here, linked to one node. Any radio with Wi-Fi or Ethernet, or meshtasticd on another computer, is added the same way.</p>
+
+    <h3 class="sub" id="portable">A vehicle or portable box</h3>
+    <p>For a server that moves, set its position source under Settings, Location: a GPS receiver read through gpsd (at <code>127.0.0.1:2947</code> with the standard <code>compose.yaml</code>), an NMEA device, a cellular modem, a radio's GPS, or a fixed location. Bluetooth radios connect through the server's own adapter. Phones on the same network open the page, and can add it to the home screen like an app.</p>
+
+    <h3 class="sub" id="sdr">Listening only</h3>
+    <p>Receive-only radios: LoRa by SDR (every Meshtastic packet in range), Wireless sensors (weather stations and other sensors, through rtl_433), Weather radio alerts (NOAA and Weatheradio Canada SAME alerts) and Aircraft and ships (ADS-B and AIS). The decoder can run on any computer and send its output to MeshFu. For MeshFu Super to run rtl_433, or rtl_fm and multimon-ng, itself with a receiver plugged into the server, add <code>compose.sdr.yaml</code>, which lets the container open USB devices (every USB device of the computer, not only receivers):</p>
+<pre><code>docker compose -f compose.yaml -f compose.sdr.yaml up -d</code></pre>
+    <p style="margin-top:1rem">Keep the computer's TV driver off the receiver: put the line <code>blacklist dvb_usb_rtl28xxu</code> in a file in <code>/etc/modprobe.d</code>, and run <code>sudo modprobe -r dvb_usb_rtl28xxu</code> once.</p>
+
+    <h3 class="sub" id="sms">Text messages through a cellular modem</h3>
+    <p>The SMS plugin sends and receives texts through a modem in the server, by ModemManager over D-Bus. The standard <code>compose.yaml</code> already gives what it needs: <code>/run/dbus</code> and root inside the container. Each allowed phone number becomes a conversation. Carrier rates apply.</p>
+
+    <h3 class="sub" id="iridium">Satellite</h3>
+    <p>The Iridium plugin sends short texts through a RockBLOCK-family modem on a USB serial port, anywhere with open sky. Every exchange uses a paid credit, so MeshFu checks for messages only when asked or on a timer you set.</p>
+
+    <h3 class="sub" id="analog">Analog voice radios</h3>
+    <p>The Analog radio plugin uses a voice radio on the server's sound card, keyed by a USB radio interface (CM108), a serial port's RTS or DTR line, or VOX. It speaks text messages and carries voice bridges. It transmits only after you state you are licensed, with station identification on. It needs <code>aplay</code> and <code>arecord</code>, which the container image does not include yet, so for now it runs where MeshFu runs without a container.</p>
+
+    <h3 class="sub" id="tak">TAK teams</h3>
+    <p>SifuTAK lets ATAK, iTAK and WinTAK connect to MeshFu, enrolled by QR code or one-time password. Install it from the Plugin manager with Install SifuTAK, which has a guided setup. MeshFu can also join a TAK server you have as one of its users; it installs no TAK server. Managing a TAK server in containers on the same computer needs the Full setup.</p>
+
+    <h3 class="sub" id="homeassistant">Home Assistant</h3>
+    <p>The <a href="https://github.com/meshfu-hq/meshfu-homeassistant#install">MeshFu integration for Home Assistant</a> makes your radios and nodes Home Assistant devices; mesh messages and MeshFu alerts start automations, and automations can send to the mesh. Install it with HACS (as a custom repository) or by hand.</p>
+
+    <h3 class="sub" id="proxy">Behind a reverse proxy, or with your own certificate</h3>
+    <p>Behind a web server of your own, have MeshFu answer on this computer only and serve plain http to the proxy: in <code>compose.yaml</code>, set <code>MESHFU_HOST: "127.0.0.1"</code> and remove <code>MESHFU_TLS</code> (or install with <code>./install.sh --listen 127.0.0.1</code>). The proxy must pass WebSocket connections. To use your own certificate instead of MeshFu's, put the files in <code>data/</code> and set <code>MESHFU_TLS_CERT</code> and <code>MESHFU_TLS_KEY</code> to their paths inside the container, such as <code>/data/cert.pem</code> and <code>/data/key.pem</code>.</p>
+
+    <h3 class="sub" id="two-servers">Two servers backing each other up</h3>
+    <p>Under Settings, Server, Scheduled backups, one server ticks Take backups from other MeshFu servers and shows a receiving key. The other sets Another MeshFu server as its backup target, with that server's https address and the key; Show its fingerprint lets you check it is the right server. Do the same the other way round, and each holds the other's backups. A folder on a USB disk works as a target too.</p>
+
+    <h3 class="sub" id="dark">Going dark</h3>
+    <p>Go dark, on the top bar, disconnects every radio and tells it to stop transmitting where its firmware allows. Weather, online maps, web hooks and the TAK gateway stop, and scheduled and automatic messages are skipped. MeshFu stays dark, even after a restart, until someone chooses Go live.</p>
   </div>
 </section>
 </main>

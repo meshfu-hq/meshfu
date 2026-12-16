@@ -57,5 +57,5 @@ before the port is opened, so opening it never keys the radio.
 | `espeak-ng` (Debian `espeak-ng`) | speaking text messages | **no**; identification goes as Morse code without it |
 | the sound card (`/dev/snd`) and the keying device (`/dev/hidrawN` or a serial port) passed into the container | sound and keying | as the container guide's device options |
 
-Until those are in the image, the Analog radio plugin works with its stand-in sound card (`analog:standin`, keys
-nothing), and on a server where MeshFu runs outside a container with alsa-utils installed.
+Without them, the Analog radio plugin works with its stand-in sound card (`analog:standin`, which keys nothing). A
+server where MeshFu runs outside a container with alsa-utils installed drives a real radio.
