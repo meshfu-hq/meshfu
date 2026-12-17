@@ -4,20 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MeshFu FAQ: questions and short answers</title>
-<meta name="description" content="Short answers about MeshFu: what it is, which radios it works with, installing it, Reticulum and MeshFu Loom, privacy, licenses and reporting bugs.">
+<meta name="description" content="Short answers about MeshFu: getting started, radios, messages, offline maps, accounts and families, privacy and security, licensed radio, TAK, plugins, Reticulum and MeshFu Loom.">
 <link rel="canonical" href="https://meshfu.com/faq.html">
 <meta name="robots" content="index, follow">
 <meta name="theme-color" content="#0f1820">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="MeshFu">
 <meta property="og:title" content="MeshFu FAQ: questions and short answers">
-<meta property="og:description" content="Short answers about MeshFu: what it is, which radios it works with, installing it, Reticulum and MeshFu Loom, privacy, licenses and reporting bugs.">
+<meta property="og:description" content="Short answers about MeshFu: getting started, radios, messages, offline maps, accounts and families, privacy and security, licensed radio, TAK, plugins, Reticulum and MeshFu Loom.">
 <meta property="og:url" content="https://meshfu.com/faq.html">
 <meta property="og:image" content="https://meshfu.com/img/og-meshfu.png">
 <meta property="og:locale" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="MeshFu FAQ: questions and short answers">
-<meta name="twitter:description" content="Short answers about MeshFu: what it is, which radios it works with, installing it, Reticulum and MeshFu Loom, privacy, licenses and reporting bugs.">
+<meta name="twitter:description" content="Short answers about MeshFu: getting started, radios, messages, offline maps, accounts and families, privacy and security, licensed radio, TAK, plugins, Reticulum and MeshFu Loom.">
 <meta name="twitter:image" content="https://meshfu.com/img/og-meshfu.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
@@ -50,78 +50,223 @@
       <div>
         <span class="status">FAQ</span>
         <h1>Questions, <em>short answers</em></h1>
-        <p>If yours is not here, ask it in an <a href="https://github.com/meshfu-hq/meshfu/issues/new/choose" style="color:#6cb6ff">issue on GitHub</a>.</p>
+        <p>If you have a question not covered here, <a href="https://github.com/meshfu-hq/meshfu/issues/new/choose" style="color:#6cb6ff">ask the developers on GitHub</a>.</p>
       </div>
     </div>
   </div>
 </div>
 
 <main>
+<section id="contents" class="faq-contents">
+  <div class="wrap">
+    <div class="kicker">On this page</div>
+    <h2>Topics</h2>
+    <ol class="toc">
+      <li><a href="#basics">About MeshFu</a></li>
+      <li><a href="#install">Getting started</a></li>
+      <li><a href="#radio">Radios</a></li>
+      <li><a href="#messages">Messages and channels</a></li>
+      <li><a href="#maps">Maps</a></li>
+      <li><a href="#accounts">Accounts and families</a></li>
+      <li><a href="#security">Privacy and security</a></li>
+      <li><a href="#licensed">Licensed radio</a></li>
+      <li><a href="#programs">TAK and other programs</a></li>
+      <li><a href="#plugins">Plugins</a></li>
+      <li><a href="#reticulum">Reticulum and Loom</a></li>
+      <li><a href="#more">Help and the project</a></li>
+    </ol>
+    <div class="faq-search" id="faq-search" hidden>
+      <label for="faq-q">Search the questions</label>
+      <input type="search" id="faq-q" autocomplete="off" spellcheck="false">
+      <p class="faq-none" id="faq-none" hidden>No questions match.</p>
+    </div>
+  </div>
+</section>
+
 <section id="basics" class="faq">
   <div class="wrap">
     <div class="kicker">The basics</div>
     <h2>About MeshFu</h2>
     <details id="what"><summary>What is MeshFu?</summary><p>A web page for your mesh radios. You run it on a computer of your own, connect your radios to it, and then open it from any phone, tablet or computer. Messages, nodes and maps from every radio are on that one page, and the whole team can sign in.</p></details>
+    <details id="who-for"><summary>Who is it for?</summary><p>Families, groups of friends, events, emergency teams and amateur radio operators: anyone who wants a group's radios on one page. One person sets it up; everyone else can use the full page, or simple screens about people and places with nothing about radios. It has family plans, check-ins, trip groups, incident forms and station identification; see <a href="features.html">Features</a>.</p></details>
+    <details id="apps"><summary>How is it different from the Meshtastic and MeshCore apps?</summary><p>Radios usually come with their own app, and each mesh has its own. MeshFu replaces them with one page that the whole team can sign in to, with several radios of different kinds at once. Messages, unread counts and settings are kept on the server, so they are the same on every device.</p></details>
+    <details id="lite-super"><summary>What is the difference between MeshFu Lite and MeshFu Super?</summary><p>They are the same program. Lite comes with the Meshtastic and MeshCore radio plugins and downloads any other official plugin when you install it. Super has every official plugin already, which suits a server with no internet. Both are container images for x86-64 and 64-bit ARM; see <a href="install.html#install">Lite or Super</a>.</p></details>
     <details id="free"><summary>Is it free?</summary><p>Yes. It is free software under the GNU General Public License, version 3. There is nothing to buy and no account with us. If you want to help, there is a Ko-fi button at the bottom of every page.</p></details>
-    <details id="radios"><summary>Which radios does it work with?</summary><p>Meshtastic and MeshCore radios over USB, the network or Bluetooth, and Reticulum. It also handles Meshtastic over MQTT, APRS, SMS through a cellular modem, Iridium satellite modems, MeshCom, email through an ordinary mailbox, an analog radio on a sound card, and receive-only feeds for aircraft and ships, wireless sensors and weather radio alerts. The full list is in the <a href="./#radios">radio table</a>.</p></details>
-    <details id="internet"><summary>Do I need the internet?</summary><p>No. MeshFu is built to work with no internet at all. Maps come from map files you keep on your own machine, or are fetched through MeshFu once and kept on it, and translation runs on the server. A few things reach the internet only when you enable or start them, such as the Weather plugin, the online services for aircraft and ships, and downloads you start (a TAK server, map or elevation data). A new Loom, the program behind each Reticulum radio, joins the public Reticulum network when it first starts, unless you disable that on its page (<a href="#public">more below</a>).</p></details>
-    <details id="who"><summary>Who can use my MeshFu?</summary><p>Only people you give an account. There are three main roles (administrators, operators and viewers) and two limited levels for the simple view and the kids' screen. An audit log records who changed what. If you want people without an account to see something, the Public page plugin shows only what you choose.</p></details>
-    <details id="privacy"><summary>Does MeshFu send my data anywhere?</summary><p>No. It runs on your machine and keeps everything there, in one folder. It does not phone home. Even a bug report stays on your server until you pass it on yourself.</p></details>
-  </div>
-</section>
-
-<section id="version" class="faq">
-  <div class="wrap">
-    <div class="kicker">This version</div>
-    <h2>0.99, a testing preview</h2>
-    <details id="stable"><summary>What does "testing preview" mean? Is it stable?</summary><p>Most features work; some bugs remain in less common setups. Use it, and tell us what breaks. Version 0.9 stays the main release on GitHub until 1.0. What it does today is on the <a href="features.html">features page</a>.</p></details>
-    <details id="new9932"><summary>What is new in 0.99.3.2?</summary><p>Map Settings offers the plugins that add to the map (Contour lines, Places, Weather, Map files, Coverage estimate, Wardrive, Plan and print), each installed and enabled there in one step; Contour lines and Weather have tabs of their own there. Download a region lists every country as well as every US state.</p></details>
-    <details id="new9931"><summary>And in 0.99.3.1?</summary><p>Download a region by administrative district: every state, the District of Columbia and Puerto Rico are listed, with nothing to fetch first.</p></details>
-    <details id="new993"><summary>And in 0.99.3?</summary><p>MeshFu Lite lists every official plugin in its Plugin manager and downloads one when you install it, Contour lines and Places among them. Download a region: a full base map for an administrative district or the area the map shows, light and dark, kept on the server for use with no internet. Automation matches exact text, words and phrases, or a regular expression, and answers each sender, so it can answer range tests, including the Meshtastic Range Test module's messages. When another program holds port 8200, MeshFu uses port 8201 and says so. The map zooms and pans with the Layers panel open.</p></details>
-    <details id="new992"><summary>And in 0.99.2?</summary><p>Grid view with saved views, made in Settings, View manager, where each tile keeps its own map position and zoom. A Node manager and a Sensor manager, including changes to the settings of several Meshtastic nodes over the air at once and alerts when a sensor reading crosses a limit. Pins: sites pinned on the map for everyone, shown on TAK devices or sent to the mesh as waypoints. OpenFreeMap vector base maps, a Day | Night switch with a base map and colors for each side, and downloads of an area by administrative district (province, state, etc.) or municipality where a source allows it. SifuTAK, the TAK parts of MeshFu together, with ten plugins for TAK devices. A magnifying glass, a regrouped left bar, and Places with an icon for each kind of place.</p></details>
-    <details id="new"><summary>And in 0.99?</summary><p>The plugin system, rebuilt. Every kind of radio and most features are now plugins, each with the permissions it declares and an administrator allows. MeshFu Lite comes with the Meshtastic and MeshCore plugins; MeshFu Super is the same program with every official plugin. Both are container images for x86-64 and 64-bit ARM. Also new: contour lines from <a href="https://contournado.com">Contournado</a>, Places (emergency services and other places on the map), node groups, a theme manager, and colors, line widths and opacity for every map overlay.</p></details>
-    <details id="new98"><summary>And in 0.98?</summary><p>Full Reticulum: over the internet and the local network as well as LoRa, messages that wait for people who are offline, Nomad Network pages and files, and voice with an add-on. All of it comes through <a href="loom.html">MeshFu Loom</a>.</p></details>
-    <details id="bugs"><summary>How do I report a bug?</summary><p>Use Report a bug in MeshFu. It saves a report on your server with the server's log, after removing anything that looks like a key, password or position, ready to paste into a <a href="https://github.com/meshfu-hq/meshfu/issues/new/choose">GitHub issue</a>.</p></details>
-    <details id="ideas"><summary>How do I suggest a feature?</summary><p>Use Suggest a feature in MeshFu, or open a <a href="https://github.com/meshfu-hq/meshfu/issues/new?template=feature_request.yml">feature request</a> on GitHub.</p></details>
+    <details id="internet"><summary>Do I need the internet?</summary><p>No. MeshFu is built to work with no internet at all. Maps come from map files you keep on your own machine, or are fetched through MeshFu once and kept on it, and translation runs on the server. A few things reach the internet only when you enable or start them, such as weather, online aircraft and ship services, and downloads you start; a new Loom, behind each Reticulum radio, joins the public Reticulum network unless you disable that (<a href="#public">more below</a>).</p></details>
+    <details id="affiliated"><summary>Is MeshFu part of Meshtastic, MeshCore or Reticulum?</summary><p>No. It is an independent project, not affiliated with or endorsed by any of them.</p></details>
+    <details id="pocket"><summary>What are Loom, Escrima, Pocket and RadioHead?</summary><p>Companion projects. <a href="loom.html">MeshFu Loom</a> is a complete Reticulum node that MeshFu uses and that also runs on its own. MeshFu Escrima is a companion container that drives USB LoRa sticks. <a href="pocket.html">MeshFu Pocket</a> is open firmware that turns a tiny inexpensive e-ink reader into an e-book reader with an <strong>integrated Meshtastic messenger</strong>, paired with a radio via Bluetooth, and <a href="radiohead.html">MeshFu RadioHead</a> is a Raspberry Pi image that holds your radios where the antennas are, while MeshFu runs on a machine indoors.</p></details>
   </div>
 </section>
 
 <section id="install" class="faq">
   <div class="wrap">
     <div class="kicker">Installing</div>
-    <h2>Installation</h2>
-    <details id="how"><summary>How do I install it?</summary><p>On Linux with Docker, it is one folder and one command. The steps are in <a href="install.html">Get started</a>.</p></details>
-    <details id="hardware"><summary>What computer do I need?</summary><p>A Linux machine with Docker Engine 28 or newer, from Docker's own packages if the system's are older. A Raspberry Pi class computer is enough for MeshFu itself. A TAK server beside it needs more.</p></details>
-    <details id="windows"><summary>Does it run on Windows or a Mac?</summary><p>MeshFu runs as a Linux container. On Windows the installer works inside WSL 2, with Docker Desktop and its WSL integration enabled. The installer is for Linux and WSL 2 only; it does not run on a Mac. Radios plugged into USB are easiest to use from a Linux machine.</p></details>
+    <h2>Getting started</h2>
+    <details id="buy"><summary>What do I need to buy first?</summary><p>A computer that runs Linux with Docker, and one Meshtastic or MeshCore radio that connects by USB, the network or Bluetooth. A Raspberry Pi class computer is enough for MeshFu itself. MeshFu Lite comes with both of those radio plugins, so nothing else is needed to start.</p></details>
+    <details id="first-hour"><summary>What does the first hour look like?</summary>
+      <ol class="steps">
+        <li>Install MeshFu with Docker Compose: one folder and one command (<a href="install.html#compose">steps</a>).</li>
+        <li>Open <code>https://&lt;the computer&gt;:8200</code>, accept the certificate once, and create the administrator account (<a href="install.html#first-start">first start</a>).</li>
+        <li>Add your radio on the Radios screen, under Add radio (<a href="install.html#radios">adding radios</a>).</li>
+        <li>Set the radio's region and press Load defaults, then Save (<a href="install.html#region">set the region</a>).</li>
+        <li>Download a map of your area for use offline (<a href="install.html#offline-maps">maps</a>), then make accounts for the others.</li>
+      </ol>
+    </details>
+    <details id="docker"><summary>What is Docker, and why does MeshFu use it?</summary><p>Docker runs a program in a container: a package with everything the program needs, kept apart from the rest of the computer. MeshFu comes as a container image, so it installs, updates and moves the same way on every machine. You need Docker Engine 28 or newer with Docker Compose v2.</p></details>
+    <details id="hardware"><summary>What computer do I need?</summary><p>An x86-64 or 64-bit ARM machine running Linux with Docker Engine 28 or newer, from Docker's own packages if the system's are older. On a Raspberry Pi, use a 64-bit system. A Raspberry Pi class computer is enough for MeshFu itself; a TAK server beside it needs more.</p></details>
+    <details id="windows"><summary>Does it run on Windows or a Mac?</summary><p>MeshFu runs as a Linux container. On Windows it works inside WSL 2, with Docker Desktop and its WSL integration enabled; there, radios on the network, MQTT and TAK work, USB radios need usbipd to attach them to WSL first, and Bluetooth radios do not work. The installer is for Linux and WSL 2 only; it does not run on a Mac. Any computer, a Mac included, can open the page in a browser.</p></details>
+    <details id="phones"><summary>Can I use it on a phone or tablet?</summary><p>Yes. Any phone or tablet whose browser can reach the server opens the page, and MeshFu can be added to the home screen like an app. Nothing needs installing on the phone.</p></details>
+    <details id="offline-install"><summary>Can I install it with no internet?</summary><p>Yes. Use MeshFu Super: save the image on a computer with internet and load it on the server, or use an offline bundle's <code>install.sh</code>. Data packs, such as translation models, install from a file in the Plugin manager. See <a href="install.html#no-internet">No internet at all</a>.</p></details>
+    <details id="update"><summary>How do I update?</summary><p>Take a backup first, then change the <code>image:</code> line to the new version and run <code>docker compose pull</code> and <code>docker compose up -d</code>. The database updates itself at start. See <a href="install.html#update">Updating and moving</a>.</p></details>
     <details id="move"><summary>Can I move it to another machine?</summary><p>Yes. Everything it keeps is in one folder: stop it, copy the folder, start it there. To carry only the settings, export them as one file under Settings, Data, and import that on the new server.</p></details>
+    <details id="backups"><summary>How do I back it up?</summary><p>Under Settings, Server, Scheduled backups, the whole server is backed up on a schedule to a folder on a USB disk or to another MeshFu server; two servers can hold each other's backups. A backup can also be taken by hand, as before an update. See <a href="install.html#two-servers">Two servers backing each other up</a>.</p></details>
+  </div>
+</section>
+
+<section id="radio" class="faq">
+  <div class="wrap">
+    <div class="kicker">Radios</div>
+    <h2>Radios</h2>
+    <details id="radios"><summary>Which radios does it work with?</summary><p>Meshtastic and MeshCore radios over USB, the network or Bluetooth, and Reticulum. It also handles Meshtastic over MQTT, APRS, SMS through a cellular modem, Iridium satellite modems, MeshCom, email through an ordinary mailbox, an analog radio on a sound card, and receive-only feeds for aircraft and ships, wireless sensors and weather radio alerts. The full list is in the <a href="./#radios">radio table</a>.</p></details>
+    <details id="other-kinds"><summary>What do I need for APRS, SMS, satellite and the rest?</summary><p>APRS needs the APRS-IS service or a KISS modem such as Dire Wolf; SMS a cellular modem in the server; Iridium a RockBLOCK-family modem; email an ordinary mailbox; MeshCom a MeshCom node on the network. Meshtastic over MQTT needs no radio at all, only a broker. Each kind is a plugin you enable first. See <a href="install.html#other-kinds">Other kinds</a>.</p></details>
+    <details id="how-many"><summary>How many radios can run at once?</summary><p>Several, of any kind. Each radio runs in its own process, so one that hangs or crashes is restarted without disturbing the others.</p></details>
+    <details id="connections"><summary>USB, network or Bluetooth: what should I know?</summary><p>A USB port can be used by one program at a time, so close any other program using it. Bluetooth uses the server's own adapter, so the radio must be in range of the server and disconnected from the phone app. A radio on the network (Wi-Fi or Ethernet, or meshtasticd on another computer) can be anywhere the server can reach. See <a href="install.html#meshtastic">Meshtastic</a> and <a href="install.html#meshcore">MeshCore</a>.</p></details>
+    <details id="sticks"><summary>What about USB LoRa sticks such as the MeshStick?</summary><p>Those sticks have no firmware of their own, so MeshFu Escrima, a companion container beside MeshFu, drives them. Each stick is given a role and becomes a Meshtastic, MeshCore or Reticulum radio, bound to its stick by serial number, and several sticks work at once. The USB LoRa sticks plugin needs MeshFu 0.99.3.4 or later; see <a href="install.html#escrima">USB LoRa sticks with MeshFu Escrima</a>.</p></details>
+    <details id="radiohead"><summary>Can the radios be away from the server?</summary><p>Yes. Any radio with Wi-Fi or Ethernet is added by its address. MeshFu RadioHead runs on a Raspberry Pi up where the antennas are, with each USB LoRa stick given a role, while MeshFu runs indoors; it runs on the Raspberry Pi 4 with up to three USB LoRa radios. See <a href="install.html#radiohead">Radios far from the server</a>.</p></details>
+    <details id="region"><summary>How do I set my radio's region?</summary><p>Open the radio's Settings, choose the region under Region and press Load defaults, then check the changes and press Save. The defaults come from each project's published presets; a new Meshtastic radio does not transmit until a region is set, and radios only hear each other on the same settings, so use the ones your local mesh uses. A MeshCore or Reticulum USB LoRa stick takes its region in the USB LoRa sticks pane, in the Region column. See <a href="install.html#region">Set the region</a>.</p></details>
+    <details id="node-settings"><summary>Can MeshFu change my radios' settings?</summary><p>Yes. Meshtastic settings can be changed, backed up and restored, including the settings of other nodes over the air, one or several at once. MeshCore repeaters and room servers are managed from the page.</p></details>
+    <details id="wont-connect"><summary>My radio will not connect. What should I check?</summary><p>Check that its kind of radio is enabled, that no other program holds its USB port, and for Bluetooth that it is in range and the phone app has let go of it. In a container you set up yourself, the device has to be handed in; Settings, Server, Devices check shows what MeshFu can reach, and Network check does the same for radios with an address. The Help pane in MeshFu has a page on radios that will not connect. See <a href="install.html#container-needs">Printers, GPS and radios from a container</a>.</p></details>
+  </div>
+</section>
+
+<section id="messages" class="faq">
+  <div class="wrap">
+    <div class="kicker">Messages</div>
+    <h2>Messages and channels</h2>
+    <details id="inbox"><summary>Do messages from every radio end up in one place?</summary><p>Yes. The inbox lists every channel and direct conversation from every radio, with the same unread counts on every device.</p></details>
+    <details id="bridges"><summary>Can I link a channel on one mesh to a channel on another?</summary><p>Yes, with a bridge: a private channel on one network is carried to a private channel on another, in one direction or both, with a rate limit. Open channels are never bridged.</p></details>
+    <details id="dms"><summary>Does it do direct messages?</summary><p>Yes, on every network that has them; MeshCore direct messages come with delivery confirmation. MeshFu gets the keys a Meshtastic radio needs for private messages to a person, and tells you when someone's key changes.</p></details>
+    <details id="keys"><summary>What is the key library?</summary><p>Channel keys kept in one place, written to several radios at once, and shared as links and QR codes for each network's app.</p></details>
+    <details id="meshfu-channel"><summary>What is the MeshFu channel?</summary><p>A public Meshtastic and MeshCore channel where MeshFu users find each other. You join it from a radio's Channels and keys tab; nothing is added by itself, and MeshFu never sends on it by itself. It is public, so send nothing private on it, and keep messages short and few.</p></details>
+    <details id="airtime"><summary>Can MeshFu flood the mesh?</summary><p>No. Everything MeshFu sends by itself goes through a limit for each radio, and automatic messages from rules, the gateway and plugins have limits of their own on top.</p></details>
+    <details id="mecp"><summary>What are emergency reports?</summary><p>MeshFu reads and writes MECP emergency reports. A MAYDAY or URGENT sounds an alarm on every open page, opens an incident, marks the map, and is resent for about an hour until someone acknowledges it.</p></details>
+    <details id="gateway"><summary>Can someone on the mesh reach a person with no radio?</summary><p>Yes, through the email and SMS gateway: a message from the mesh goes out as a text or an email to a contact an administrator allowed, and the answer comes back onto the mesh. It needs the SMS or Email plugin. SMS and email leave the mesh and are not end-to-end encrypted.</p></details>
+    <details id="talk"><summary>Can we talk instead of type?</summary><p>Yes. Meshtastic push to talk works from the browser through a radio, to radios that can play voice. Reticulum has voice notes, push to talk, calls and voice rooms with the Loom Voice add-on, and voice bridges join two voice networks, one speaker at a time.</p></details>
+    <details id="history"><summary>How much message history is kept?</summary><p>As much as you choose, for each person or channel: nothing, only the days you were in touch, or the whole conversation. By default nothing is kept past 24 hours. Search finds kept messages by words, person, network or date.</p></details>
+    <details id="hearme"><summary>How can I tell who hears me?</summary><p>Who can hear me?, under My mesh, sends a test message marked as a drill and shows which friends heard it and how far away they are. For any message, Info shows which of your radios heard it, how strong it was and by which route, and can draw that on the map.</p></details>
+  </div>
+</section>
+
+<section id="maps" class="faq">
+  <div class="wrap">
+    <div class="kicker">Maps</div>
+    <h2>Maps</h2>
+    <details id="offline-maps"><summary>Do the maps work offline?</summary><p>Yes. Every map is fetched through the server and kept on it, so phones that can reach only the server still get maps, and anything viewed once is there offline. Download whole areas ahead while you have a connection.</p></details>
+    <details id="download-region"><summary>How do I download a map of my area?</summary><p>In Map Settings, Download a region: choose a country, an administrative district (province, state, etc.), a municipality or the area the map shows, press Check the size, then Download. It becomes two base maps, light and dark, that work with no internet. For a base map whose source allows fetching whole areas, such as USGS Topo, Save this area for offline use keeps the area in view. See <a href="install.html#offline-maps">Maps for use offline</a>.</p></details>
+    <details id="map-files"><summary>Can I use my own map files?</summary><p>Yes. MBTiles, PMTiles, GeoJSON, KML, KMZ and GPX are read as they are; GeoTIFF, GeoPackages, zipped shapefiles and others use the Map files plugin. Online tile servers and WMS servers can be added too. See <a href="install.html#map-files">Map files</a>.</p></details>
+    <details id="contours"><summary>Can I see contour lines?</summary><p>Yes, with the Contour lines plugin: height lines over any base map, in feet or meters. They come from <a href="https://contournado.com/">Contournado</a>, a free contour-line dataset under CC BY 4.0, made from Mapterhorn elevation data (USGS 3DEP in the US). The plugin fetches a dataset for each administrative district (province, state, etc.) you need, and works offline after that.</p></details>
+    <details id="places"><summary>What is Places?</summary><p>A plugin that shows police, fire, hospitals, shelters, pharmacies, drinking water, fuel and other places on the map, with phone numbers where a source has them, and a list of emergency numbers near you. Place files cover Washington DC, every US state but Alaska, and every Canadian province and territory. It works offline once its place files are fetched.</p></details>
+    <details id="print"><summary>Can I print a map?</summary><p>Yes, with the Plan and print plugin: the area in view as a topographic map sheet at 1:24,000, 1:50,000 or 1:100,000, with or without a route, as a PDF or on a printer.</p></details>
+    <details id="routes"><summary>Can I plan a route and send it to radios?</summary><p>Yes. The route planner plans by trail, road or water, saves the route, and follows it with guidance. A saved route can be sent to radios as waypoints, shared with users and TAK devices, or put on a Provisioner sheet.</p></details>
+    <details id="coverage"><summary>Can it show where my radio will reach?</summary><p>The Coverage estimate plugin estimates each node's reach from the terrain and its hardware, and checks the path between two places for placing repeaters. Wardrive logs where packets were actually heard, so the map shows where the mesh reaches.</p></details>
+  </div>
+</section>
+
+<section id="accounts" class="faq">
+  <div class="wrap">
+    <div class="kicker">People</div>
+    <h2>Accounts and families</h2>
+    <details id="who"><summary>Who can use my MeshFu?</summary><p>Only people you give an account. If you want people without an account to see something, the Public page plugin shows only the nodes and bulletin boards you choose, with positions rounded, and never messages.</p></details>
+    <details id="roles"><summary>What are the roles?</summary><p>Administrators run everything, including radios, accounts, plugins and settings. Operators read and send; viewers read only. Two limited levels, adult (simple) and kid, are for the simple view and the kids' screen. An audit log records who changed what.</p></details>
+    <details id="simple"><summary>Is there a simpler screen for people who know nothing about radios?</summary><p>Yes. The simple view has four big buttons: Messages, Where is everyone, I'm OK or I need help, and Find. Anyone can switch to it, and an administrator can make it the view an account starts in.</p></details>
+    <details id="kids"><summary>What is the kids' screen?</summary><p>Three big buttons: I'm OK, Come and get me, and Where am I. Leaving it takes a PIN. It also suits grandparents.</p></details>
+    <details id="levels"><summary>Can a child or relative change things they should not?</summary><p>Not if their account has the kid or adult (simple) level. The server then keeps them to the kids' screen or the simple view and their own people and conversations: no settings, radios, channels, plugins, accounts or exports.</p></details>
+    <details id="safety"><summary>What safety features are there?</summary><p>The Safety plugin: I'm OK, need help or pick me up with one press, check-ins with a trip plan, an "Are you OK?" check for a group, a duress code, net control, geofences, and reminders such as low battery warnings. "Need help" and "Pick me up" ask you to confirm first. See <a href="features.html#safety">Safety, teams and incidents</a>.</p></details>
+    <details id="location"><summary>Who sees where I am?</summary><p>Your position goes where your radio sends it on the mesh, and to the people your MeshFu shows it to. MeshFu adds choices: Safety tells only the group you choose, the MeshFu channel does not get your position unless you choose, the Public page rounds positions, and each plugin sees positions only at the precision an administrator grants it. In Loom, sharing your position is off until you enable it, and you choose how precise it is for each person and group.</p></details>
+    <details id="locked-out"><summary>What if every administrator is locked out?</summary><p>A person at the server runs <code>docker compose exec meshfu meshfu break-glass</code>, which prints a one-time code, good for 15 minutes, to type at the sign-in page. Making and using the code are both in the audit log.</p></details>
+  </div>
+</section>
+
+<section id="security" class="faq">
+  <div class="wrap">
+    <div class="kicker">Privacy and security</div>
+    <h2>Privacy and security</h2>
+    <details id="privacy"><summary>Does MeshFu send my data anywhere?</summary><p>No. It runs on your machine and keeps everything there, in one folder. Nothing goes online unless someone turns it on. Even a bug report stays on your server until you pass it on yourself.</p></details>
+    <details id="outside"><summary>What leaves the server, and when?</summary><p>What your radios transmit, and what you turn on: online maps and weather, downloads you start, web hooks, a data feed, a TAK server link, SMS and email. Anything that reaches the internet is off until an administrator switches it on. SMS and email are not end-to-end encrypted.</p></details>
+    <details id="dark"><summary>What does Go dark do?</summary><p>One switch on the top bar stops every radio MeshFu controls from sending and cuts all outside connections, and says which radios it could not stop. Scheduled and automatic messages are skipped, and MeshFu stays dark, even after a restart, until someone chooses Go live. See <a href="install.html#dark">Going dark</a>.</p></details>
+    <details id="signin"><summary>How is signing in protected?</summary><p>Repeated wrong passwords are limited and lead to a ten-minute wait.</p></details>
+    <details id="secrets"><summary>How are keys and passwords stored?</summary><p>Secrets such as channel keys, identity keys, MQTT, room and repeater passwords, and TAK certificates are encrypted with a key file only MeshFu can read, and never written to logs. Settings exported to move to another server carry their secrets encrypted with a passphrase you choose.</p></details>
+    <details id="lock"><summary>Can I lock messages and contacts?</summary><p>Yes. An optional passphrase encrypts kept messages and contacts; new messages still arrive while it is locked. A recovery key is shown once; if both the passphrase and the recovery key are lost, what was locked is gone for good.</p></details>
+    <details id="permissions"><summary>What can a plugin do?</summary><p>Only what it declares and an administrator grants, such as reading positions at a set precision, sending at a set rate, or reaching named internet addresses. The administrator sees the list and may decline the optional ones, and every call is checked against the grant.</p></details>
+    <details id="isolation"><summary>How are third-party plugins kept apart?</summary><p>They always run in their own process as their own user, with resource limits, and cannot read other files or stop MeshFu. Without a network permission they have no network, and allowed connections go through MeshFu. Their screens load in a locked frame.</p></details>
+    <details id="vulnerability"><summary>How do I report a security problem?</summary><p>Open a <a href="https://github.com/meshfu-hq/meshfu/issues/new/choose">GitHub issue</a> that says you have a security problem to report, without the details, and ask for a private contact.</p></details>
+  </div>
+</section>
+
+<section id="licensed" class="faq">
+  <div class="wrap">
+    <div class="kicker">Amateur and GMRS</div>
+    <h2>Licensed radio</h2>
+    <details id="callsign"><summary>When does MeshFu need my call sign?</summary><p>APRS is receive only until you give a call sign, and MeshCom until you give an amateur call sign; then they send too. An amateur call sign works for APRS from either source, a GMRS call sign through a radio modem.</p></details>
+    <details id="gmrs"><summary>How does GMRS text work?</summary><p>Only on a radio modem, after a GMRS call sign, a short station name, your statement that you are licensed, and the switch. Texts are at most 40 characters, end with "de" and your call sign, go at most one in thirty seconds, and nothing is sent unasked.</p></details>
+    <details id="station-id"><summary>Does it handle station identification?</summary><p>Yes. For radios used under a license, your call sign is sent with each message or on a timer, and a station log of what each radio sent is kept for 400 days.</p></details>
+    <details id="analog"><summary>Can it use an analog voice radio?</summary><p>Yes, with the Analog radio plugin, on the server's sound card: it speaks text messages and carries voice bridges. It transmits only after you state you are licensed and station identification is on. For now it runs where MeshFu runs without a container; see <a href="install.html#analog">Analog voice radios</a>.</p></details>
+    <details id="never-sends"><summary>What does MeshFu never send by itself?</summary><p>Nothing on the MeshFu channel, nothing to MQTT while Listen only is ticked, and nothing on GMRS that you did not ask for. Its automation rules never fire on its own traffic, and a reach test is marked as a drill so nobody takes it for a real call.</p></details>
+  </div>
+</section>
+
+<section id="programs" class="faq">
+  <div class="wrap">
+    <div class="kicker">Working with other programs</div>
+    <h2>TAK and other programs</h2>
+    <details id="sifutak"><summary>What is SifuTAK?</summary><p>The TAK parts of MeshFu together: built-in plugins and ten official plugins, installed with Install SifuTAK in the Plugin manager, which has a guided setup. See <a href="features.html#tak">TAK</a>.</p></details>
+    <details id="tak"><summary>Does it work with ATAK?</summary><p>Yes. ATAK, iTAK and WinTAK can connect straight to MeshFu, through SifuTAK, over TLS with certificates MeshFu issues, enrolled by QR code or one-time password. Nodes become markers, channels become contacts, and a TAK alert opens an incident.</p></details>
+    <details id="tak-server"><summary>Can it connect to the TAK server we already run?</summary><p>Yes. MeshFu joins the official TAK Server, OpenTAKServer or FreeTAKServer as one of its users, with an administrator choosing what passes each way. MeshFu does not install a TAK server: yours is installed by its makers' instructions. Managing one that runs in containers on the same computer needs the Full setup.</p></details>
+    <details id="homeassistant"><summary>Does it work with Home Assistant?</summary><p>Yes, with the <a href="https://github.com/meshfu-hq/meshfu-homeassistant">MeshFu integration for Home Assistant</a>: your radios and nodes become devices, mesh messages and MeshFu alerts start automations, and automations can send messages to the mesh. Install it with HACS (as a custom repository) or by hand.</p></details>
+    <details id="mqtt"><summary>Can it feed MQTT, Node-RED or Grafana?</summary><p>Yes. The Data feed plugin sends messages, packets and node updates over MQTT as they happen, for Node-RED, Home Assistant and Grafana.</p></details>
+    <details id="hooks"><summary>Can it call a web address when something happens?</summary><p>Yes, with web hooks: addresses MeshFu calls on events, each call optionally signed with a secret. Like every outside connection, they stop while MeshFu is dark.</p></details>
+    <details id="automation"><summary>Can it answer messages or send alerts by itself?</summary><p>Yes, with the Automation plugin: rules started by a message, a new node, an area, low battery or a reading, that answer, send, alert or notify through Apprise. Message rules match exact text, words and phrases, or a regular expression, so they can answer range tests.</p></details>
+    <details id="api"><summary>Is there an API?</summary><p>Yes. Everything the page does goes through an HTTP API, with live events over a WebSocket, so a script can do it too. Programs sign in with a token or an account. See the <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/API.md">API guide</a>.</p></details>
+  </div>
+</section>
+
+<section id="plugins" class="faq">
+  <div class="wrap">
+    <div class="kicker">Plugins</div>
+    <h2>Plugins</h2>
+    <details id="plugin-what"><summary>What is a plugin?</summary><p>A part of MeshFu an administrator adds and enables in the Plugin manager. Nearly everything beyond the core is one, every kind of radio included. A disabled plugin has no routes, no process and no cost.</p></details>
+    <details id="official"><summary>What is the difference between official and third-party plugins?</summary><p>Official plugins are signed by the MeshFu project, and MeshFu checks the signature before loading them. Others are shown as third party, with a warning, and always run in a process of their own. Official plugins run inside MeshFu, or each in its own process under High security, a choice made at first start and changed in the Plugin manager.</p></details>
+    <details id="write-plugin"><summary>Can I write my own plugin?</summary><p>Yes. The simplest has its whole screen in one HTML file with a short manifest; others add a server part in Python, a page part as one JavaScript module, or a radio driver. See the <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/PLUGINS.md">plugin guide</a> and the <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/PLUGIN-HOST.md">plugin host guide</a>.</p></details>
+    <details id="companion"><summary>What is a companion container?</summary><p>A container of a plugin's own, beside MeshFu, for programs or devices MeshFu should not hold. MeshFu Escrima is the first: the USB LoRa sticks plugin drives sticks through it, and Escrima reaches the USB sticks and nothing else. MeshFu tells it when it goes dark.</p></details>
   </div>
 </section>
 
 <section id="reticulum" class="faq">
   <div class="wrap">
     <div class="kicker">Reticulum and Loom</div>
-    <h2>Reticulum (optional)</h2>
-    <details id="what-ret"><summary>What is Reticulum, and do I need it?</summary><p>Reticulum is another kind of mesh network. It works over almost anything: LoRa radios, the local network, the internet, packet radio. You do not need it to use Meshtastic or MeshCore. It is disabled in MeshFu until an administrator enables it.</p></details>
-    <details id="what-loom"><summary>What is MeshFu Loom?</summary><p>The program that does Reticulum for MeshFu: a complete Reticulum node with its own web page. MeshFu starts one for each Reticulum radio. More on the <a href="loom.html">Loom page</a>.</p></details>
+    <h2>Reticulum and Loom</h2>
+    <details id="what-ret"><summary>What is Reticulum, and do I need it?</summary><p>Reticulum is another kind of mesh network. It works over almost anything: LoRa radios, the local network, the internet, packet radio. You do not need it to use Meshtastic or MeshCore. It is disabled in MeshFu until an administrator enables it and accepts its license conditions.</p></details>
+    <details id="what-loom"><summary>What is MeshFu Loom?</summary><p>The program that does Reticulum for MeshFu: a complete Reticulum node with its own web page. MeshFu starts one for each Reticulum radio, or connects to one you run elsewhere. More on the <a href="loom.html">Loom page</a>.</p></details>
     <details id="why-loom"><summary>Why is Loom separate from MeshFu?</summary><p>Reticulum can do a great deal that Meshtastic and MeshCore users never need: mailboxes, page hosting, chat rooms, network tools, voice, libraries. Keeping all of it in Loom keeps MeshFu small for everyone else, lets people run a Reticulum node without the rest of MeshFu, and keeps Reticulum's license terms apart from the rest. <a href="loom.html#why">More on why</a>.</p></details>
-    <details id="alone"><summary>Can I run Loom without MeshFu?</summary><p>Yes. It installs with one pip command and has its own page. See <a href="loom.html#run">Run it</a>.</p></details>
-    <details id="apps"><summary>Does it work with Sideband, MeshChat, Columba and Nomad Network?</summary><p>Loom speaks the same protocols, so they see it as one of their own.</p></details>
+    <details id="alone"><summary>Can I run Loom without MeshFu?</summary><p>Yes. It installs with one pip command, needs Python 3.10 or newer, and has its own page. See <a href="loom.html#run">Install</a>.</p></details>
+    <details id="ret-apps"><summary>Does it work with Sideband, MeshChat, Columba and Nomad Network?</summary><p>Loom speaks the same protocols, so they see it as one of their own.</p></details>
     <details id="public"><summary>Does Loom connect to the internet?</summary><p>A new Loom joins the public Reticulum network through two community hubs when it first starts, whether you run it on its own or MeshFu starts it for a Reticulum radio. The page says so, with one switch to stay off it. A Reticulum radio in MeshFu that is linked to a RadioHead or another node uses only that link. Your node's name stays empty until you set one.</p></details>
     <details id="voice"><summary>Can I make voice calls over LoRa?</summary><p>Push to talk, yes: a short spoken message is sent and played at the other end, as on a handheld radio. A phone-style call, both people talking at once, no: a typical LoRa setting is far too slow, and a call rings but does not hold. Calls work over the internet, the local network and faster radios.</p></details>
-    <details id="addons"><summary>Why are Voice and Library separate add-ons?</summary><p>Because of the libraries they need. Voice needs LXST, whose license forbids commercial use and changed copies, so you install it yourself and it is never bundled. Library needs libzim, which is GPL. Loom itself stays under the MIT license. Both are on the <a href="loom.html#addons">Loom page</a>.</p></details>
+    <details id="addons"><summary>Why are Voice and Library separate add-ons?</summary><p>Because of the libraries they need. Voice needs LXST, whose license forbids commercial use and changed copies, so you install it yourself and it is never bundled. Library needs libzim, which is GPL, while Loom itself stays under the MIT license. Both are on the <a href="loom.html#addons">Loom page</a>.</p></details>
   </div>
 </section>
 
 <section id="more" class="faq">
   <div class="wrap">
     <div class="kicker">Everything else</div>
-    <h2>Licenses, projects, support</h2>
+    <h2>Help and the project</h2>
+    <details id="stable"><summary>What does "testing preview" mean? Is it stable?</summary><p>MeshFu 0.99 is a testing preview: most features work; some bugs remain in less common setups. Use it, and tell us what breaks. What it does today is on the <a href="features.html">features page</a>.</p></details>
+    <details id="releases"><summary>Where can I see what changed in each version?</summary><p>On the <a href="https://github.com/meshfu-hq/meshfu/releases">releases page on GitHub</a>.</p></details>
+    <details id="help-inside"><summary>Is there help inside MeshFu?</summary><p>Yes. The Help pane has short picture guides and a searchable, printable help book, with a page for each plugin on the server, all there with no internet. A "?" beside many settings says in a sentence what the setting does.</p></details>
+    <details id="bugs"><summary>How do I report a bug?</summary><p>Use Report a bug in MeshFu. It saves a report on your server with the server's log, after removing anything that looks like a key, password or position, ready to paste into a <a href="https://github.com/meshfu-hq/meshfu/issues/new/choose">GitHub issue</a>.</p></details>
+    <details id="ideas"><summary>How do I suggest a feature?</summary><p>Use Suggest a feature in MeshFu, or open a <a href="https://github.com/meshfu-hq/meshfu/issues/new?template=feature_request.yml">feature request</a> on GitHub. Where MeshFu is going is on the <a href="roadmap.html">roadmap</a>.</p></details>
     <details id="licenses"><summary>What are the licenses?</summary><p>MeshFu: GPL version 3, with an added permission for combining it with Reticulum. Loom and the Voice add-on: MIT. The Library add-on: GPL version 3 or later. Every part MeshFu is built from is listed on the <a href="licenses.html">licenses page</a>.</p></details>
-    <details id="pocket"><summary>What are Pocket and RadioHead?</summary><p><a href="pocket.html">MeshFu Pocket</a> is open firmware that turns a tiny inexpensive e-ink reader into an e-book reader with an <strong>integrated Meshtastic messenger</strong>, paired with a radio via Bluetooth. <a href="radiohead.html">MeshFu RadioHead</a> is a Raspberry Pi image that holds your radios where the antennas are, while MeshFu runs on a machine indoors.</p></details>
-    <details id="tak"><summary>Does it work with ATAK?</summary><p>Yes. ATAK, iTAK and WinTAK can connect straight to MeshFu, through SifuTAK, the TAK parts of MeshFu. MeshFu can also connect to a TAK server you have and show mesh nodes to TAK users. MeshFu does not install a TAK server. See <a href="./#tak">TAK</a>.</p></details>
-    <details id="homeassistant"><summary>Does it work with Home Assistant?</summary><p>Yes, with the <a href="https://github.com/meshfu-hq/meshfu-homeassistant">MeshFu integration for Home Assistant</a>: your radios and nodes become devices, mesh messages and MeshFu alerts start automations, and automations can send messages to the mesh. Install it with HACS (as a custom repository) or by hand.</p></details>
-    <details id="affiliated"><summary>Is MeshFu part of Meshtastic, MeshCore or Reticulum?</summary><p>No. It is an independent project, not affiliated with or endorsed by any of them.</p></details>
-    <details id="support"><summary>How can I help?</summary><p>Try it and report what breaks. Suggest features. Or support the project on Ko-fi, with the button below.</p></details>
+    <details id="built-from"><summary>Which projects is MeshFu built from?</summary><p>Open-source projects and open data such as Python, FastAPI, SQLite, the Meshtastic and MeshCore libraries, Reticulum, MapLibre, OpenStreetMap, Contournado and CHIRP. Each is listed with what it does in MeshFu and its terms under <a href="licenses.html#built-from">The projects MeshFu is built from</a>.</p></details>
   </div>
 </section>
 </main>
@@ -145,5 +290,39 @@
     }
   </script>
 </div>
+<script>
+// The FAQ search: shows only the questions whose question or answer holds every word typed, and opens them.
+// Without JavaScript the box stays hidden and every question shows.
+(function () {
+  var box = document.getElementById('faq-search'), input = document.getElementById('faq-q'), none = document.getElementById('faq-none')
+  if (!box || !input) return
+  function norm(s) { s = s.toLowerCase(); return s.normalize ? s.normalize('NFD').replace(/[̀-ͯ]/g, '') : s }
+  var sections = [].slice.call(document.querySelectorAll('main section.faq'))
+  var items = [].slice.call(document.querySelectorAll('main section.faq details')).map(function (d) {
+    return { d: d, text: norm(d.textContent) }
+  })
+  function run() {
+    var words = norm(input.value).split(/\s+/).filter(Boolean), shown = 0
+    items.forEach(function (it) {
+      var hit = words.every(function (w) { return it.text.indexOf(w) >= 0 })
+      it.d.hidden = !hit
+      if (words.length && hit && !it.d.open) { it.d.open = true; it.d.setAttribute('data-opened', '') }
+      if (!words.length && it.d.hasAttribute('data-opened')) { it.d.open = false; it.d.removeAttribute('data-opened') }
+      if (hit) shown++
+    })
+    sections.forEach(function (s) { s.hidden = !s.querySelector('details:not([hidden])') })
+    none.hidden = shown > 0
+  }
+  input.addEventListener('input', run)
+  box.hidden = false
+  // a link to one question opens it
+  function openTarget() {
+    var el = location.hash && document.getElementById(location.hash.slice(1))
+    if (el && el.tagName === 'DETAILS') el.open = true
+  }
+  window.addEventListener('hashchange', openTarget)
+  openTarget()
+})()
+</script>
 </body>
 </html>

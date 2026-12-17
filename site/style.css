@@ -137,3 +137,14 @@ h2 a.fn { text-decoration: none; font-size: .6em; vertical-align: super; margin-
 ul.plain-list { list-style: none; padding: 0; margin: .3em 0 0; }
 ul.plain-list li { margin: .35em 0; line-height: 1.4; font-size: .95em; }
 #built-from .wrap > h3 { margin-top: 1.8rem; }
+
+/* the FAQ's contents list and search box; the box is shown by the page's script, so without JavaScript every question simply shows */
+.faq-contents { padding-bottom: 2rem; }
+.faq-search { margin-top: 1.6rem; max-width: 34rem; }
+.faq-search label { display: block; font-family: var(--display); font-size: 0.85rem; color: var(--soft); margin-bottom: 0.35rem; }
+.faq-search input { width: 100%; font: inherit; color: var(--ink); background: var(--sheet); border: 1px solid var(--rule); border-radius: 6px; padding: 0.55rem 0.75rem; }
+.faq-search input:focus-visible { outline: 3px solid var(--beacon); outline-offset: 2px; }
+.faq-none { margin-top: 0.8rem; color: var(--soft); }
+.faq-search[hidden], .faq-none[hidden], section.faq[hidden], .faq details[hidden] { display: none; }
+.faq details ol, .faq details ul { margin: 0 0 0.85rem; padding: 0 0.9rem 0 2.3rem; color: var(--soft); }
+.faq details code { overflow-wrap: anywhere; }
