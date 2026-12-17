@@ -131,3 +131,9 @@ h1.pagetitle { font-size: clamp(1.5rem, 3.2vw, 2.1rem); line-height: 1.15; margi
 .toc { columns: 15rem; column-gap: 2.2rem; margin: 1rem 0 0; padding-left: 1.4rem; }
 .toc li { margin: 0.25rem 0; break-inside: avoid; }
 .cols p.plugin { margin-top: 0.4rem; font-family: var(--display); font-size: 0.78rem; color: var(--beacon); }
+
+/* features page: the asterisk after "trusted projects", and the one-line lists of the projects MeshFu is built from */
+h2 a.fn { text-decoration: none; font-size: .6em; vertical-align: super; margin-left: .1em; }
+ul.plain-list { list-style: none; padding: 0; margin: .3em 0 0; }
+ul.plain-list li { margin: .35em 0; line-height: 1.4; font-size: .95em; }
+#built-from .wrap > h3 { margin-top: 1.8rem; }
