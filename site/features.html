@@ -93,6 +93,7 @@
       <div><h3>Lite and Super</h3><p>Lite is the core with the Meshtastic and MeshCore plugins and downloads others on install; Super includes every official plugin. Both are container images for x86-64 and 64-bit ARM.</p></div>
       <div><h3>Permissions for each plugin</h3><p>Each plugin declares what it needs, such as positions at a set precision, sending at a set rate or named internet addresses. An administrator sees the list and may decline optional ones; every call is checked against the grant.</p></div>
       <div><h3>Third-party plugins kept apart</h3><p>Official plugins run inside MeshFu, or each in its own process under High security. Others always run in their own process as their own user, with resource limits, and cannot read other files or stop MeshFu. Without a network permission they have no network; allowed connections go through MeshFu. Their screens load in a locked frame.</p></div>
+      <div><h3>Plugins with a companion container</h3><p>A plugin can work with a container of its own beside MeshFu when it needs programs or devices MeshFu should not hold. <a href="install.html#escrima">MeshFu Escrima</a> is the first: the USB LoRa sticks plugin drives sticks through it, and Escrima reaches the USB sticks and nothing else.</p></div>
       <div><h3>Off until enabled</h3><p>Only administrators add and enable plugins. A new plugin starts disabled; a new install enables only Meshtastic.</p></div>
       <div><h3>Your own plugins</h3><p>A server part in Python and a page part as one JavaScript module, or a screen in one HTML file. See the <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/PLUGINS.md">plugin guide</a> and the <a href="https://github.com/meshfu-hq/meshfu/blob/main/docs/API.md">API guide</a>.</p></div>
     </div>
@@ -106,6 +107,7 @@
     <p class="lede">Each kind of radio or feed is a radio plugin whose nodes appear on the map and messages in the inbox. Several radios can run at once.</p>
     <div class="cols">
       <div><h3>Meshtastic</h3><p>Over USB, network or Bluetooth: channels, direct messages, reactions, waypoints, settings with backup and restore, and remote settings for several nodes at once.</p><p class="plugin">Plugin: Meshtastic radios (in Lite)</p></div>
+      <div><h3>USB LoRa sticks</h3><p>Sticks with no firmware of their own, such as the MeshStick, run through <a href="install.html#escrima">MeshFu Escrima</a>, a companion container beside MeshFu. Each stick is given a role and becomes a Meshtastic, MeshCore or Reticulum radio; several sticks work at once.</p><p class="plugin">Plugin: USB LoRa sticks (Escrima), with the <a href="https://github.com/meshfu-hq/meshfu-escrima">MeshFu Escrima</a> container</p></div>
       <div><h3>MeshCore</h3><p>Companion radios over USB, network or Bluetooth: channels, confirmed direct messages and contact cards. Repeaters and room servers are managed from the page.</p><p class="plugin">Plugin: MeshCore radios (in Lite)</p></div>
       <div><h3>Meshtastic over MQTT</h3><p>Meshtastic channels through an MQTT broker, with no radio. Listen only stops it from ever publishing.</p><p class="plugin">Plugin: Meshtastic over MQTT</p></div>
       <div><h3>Reticulum</h3><p>Over LoRa, LAN, internet and packet radio: conversations, groups, files, held messages, Nomad Network pages and rooms, through a <a href="loom.html">MeshFu Loom</a> that MeshFu starts or connects to.</p><p class="plugin">Plugin: Reticulum radios</p></div>
@@ -334,6 +336,7 @@
     <h2>Beyond the server</h2>
     <div class="cols">
       <div><h3><a href="loom.html">MeshFu Loom</a></h3><p>A complete Reticulum node set up from a web page. MeshFu uses it, and it also runs on its own, with add-ons for voice and offline libraries.</p></div>
+      <div><h3><a href="install.html#escrima">MeshFu Escrima</a></h3><p>A companion container that drives USB LoRa sticks such as the MeshStick and offers each to MeshFu as a Meshtastic, MeshCore or Reticulum radio. <a href="https://github.com/meshfu-hq/meshfu-escrima">Source on GitHub</a>.</p></div>
       <div><h3><a href="pocket.html">MeshFu Pocket</a></h3><p>Turns a tiny inexpensive e-ink reader into an e-book reader with an <strong>integrated Meshtastic messenger</strong>, paired with a radio via Bluetooth.</p></div>
       <div><h3><a href="radiohead.html">MeshFu RadioHead</a></h3><p>Software for a Raspberry Pi that holds the radios up where the antennas are, while MeshFu runs indoors.</p></div>
     </div>
