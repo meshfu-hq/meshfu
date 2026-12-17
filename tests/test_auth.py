@@ -86,15 +86,15 @@ def test_right_password_after_a_few_wrong_ones_and_many_other_names():
     for _ in range(5):
         with pytest.raises(AuthError):
             a.check("ann", "wrong")
-    a._fails.update({"name%d" % i: [time.time()] for i in range(10001)})   # failing once for 10,001 other names
+    a._fails.update({("name", "-sign-in", "name%d" % i): [time.time()] for i in range(10001)})   # failing once for 10,001 other names
     with pytest.raises(AuthError, match="Incorrect"):
         a.check("someone else", "x")
     with pytest.raises(AuthError, match="Too many"):
         a.check("ann", "correct horse")                                # still refused: not forgotten with the rest
-    a._fails.update({"old%d" % i: [time.time() - 3600] for i in range(10001)})
+    a._fails.update({("name", "-sign-in", "old%d" % i): [time.time() - 3600] for i in range(10001)})
     with pytest.raises(AuthError):
         a.check("one more", "x")
-    assert not any(k.startswith("old") for k in a._fails) and "ann" in a._fails   # old ones go, recent ones stay
+    assert not any(k[-1].startswith("old") for k in a._fails) and ("name", "-sign-in", "ann") in a._fails   # old ones go, recent ones stay
 
 
 def test_a_non_ascii_token_is_not_valid():
@@ -137,3 +137,48 @@ def test_the_same_account_made_twice_at_once_is_refused_not_an_error(tmp_path):
     [t.start() for t in ts]
     [t.join() for t in ts]
     assert out.count("ok") == 1 and out.count("refused") == 7
+
+
+def test_a_break_glass_code_opens_one_session_even_when_redeemed_at_once(tmp_path):
+    import threading
+    from meshfu.core.store import Store
+    from meshfu.core.auth import Auth, AuthError
+    store = Store(str(tmp_path / "m.db"))
+    auth = Auth(store)
+    for _ in range(5):
+        code = auth.glass_issue("admin", 15)
+        ok, go = [], threading.Barrier(12)
+
+        def redeem():
+            go.wait()
+            try:
+                ok.append(auth.glass_redeem(code))
+            except AuthError:
+                pass
+        ts = [threading.Thread(target=redeem) for _ in range(12)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        assert len(ok) == 1
+
+
+def test_wrong_passwords_lock_out_only_the_address_they_come_from(capsys):
+    s, a = make()
+    for _ in range(5):
+        with pytest.raises(AuthError, match="Incorrect"):
+            a.check("ann", "wrong", address="10.0.0.66")
+    with pytest.raises(AuthError, match="Too many"):
+        a.check("ann", "correct horse", address="10.0.0.66")          # the guesser is refused, right password or not
+    assert a.check("ann", "correct horse", address="10.0.0.7")["name"] == "ann"     # ann herself, elsewhere, still gets in
+
+
+def test_an_address_guessing_many_names_is_blocked_for_everything(capsys):
+    s, a = make()
+    for i in range(20):                                                 # a few tries at each of many names
+        with pytest.raises(AuthError, match="Incorrect"):
+            a.check("name%d" % (i // 3), "wrong", address="10.0.0.66")
+    assert "sign-in blocked for 10.0.0.66 for 10 minutes" in capsys.readouterr().err      # one line a firewall can act on
+    with pytest.raises(AuthError, match="Too many"):
+        a.check("ann", "correct horse", address="10.0.0.66")
+    assert a.check("ann", "correct horse", address="10.0.0.7")["name"] == "ann"
+    a._fails[("address", "10.0.0.66")] = [t - 601 for t in a._fails[("address", "10.0.0.66")]]   # ten minutes later
+    assert a.check("ann", "correct horse", address="10.0.0.66")["name"] == "ann"

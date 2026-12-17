@@ -1,0 +1,1 @@
+import{bM as s,bN as b}from"./index-Dtp21Q-X.js";function c(o,i,r,f,a){var d=()=>{f(r[o])};r.addEventListener(i,d),a?s(()=>{r[o]=a()}):d(),(r===document.body||r===window||r===document)&&b(()=>{r.removeEventListener(i,d)})}export{c as b};

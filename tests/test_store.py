@@ -114,3 +114,39 @@ def test_a_transaction_that_cannot_begin_does_not_keep_the_lock():
     t.start()
     t.join(3)
     assert got == [1]                            # another thread can still use the database
+
+
+def test_plugin_rows_and_grants_are_kept_until_they_change(tmp_path):
+    from meshfu.core.store import Store
+    s = Store(str(tmp_path / "m.db"))
+    s.plugin_set("p1", True, "")
+    assert [r["enabled"] for r in s.plugin_rows() if r["id"] == "p1"] == [1]
+    s.plugin_set("p1", False, "")                                       # through the store's own setter
+    assert [r["enabled"] for r in s.plugin_rows() if r["id"] == "p1"] == [0]
+    s.set_grants("p1", [("network", True, True)])
+    assert [r["scope"] for r in s.grants("p1")] == ["network"]
+    s.set_grants("p1", [])
+    assert s.grants("p1") == []
+    s._run("UPDATE plugins SET enabled=1 WHERE id=?", ("p1",))         # as an instance file writes it
+    assert [r["enabled"] for r in s.plugin_rows() if r["id"] == "p1"] == [1]
+    rows = s.plugin_rows()
+    rows.clear()                                                        # a caller's list is its own
+    assert s.plugin_rows()
+
+
+def test_a_trigger_in_a_restored_database_is_removed_when_it_opens(tmp_path):
+    import sqlite3
+    from meshfu.core.store import Store
+    path = str(tmp_path / "m.db")
+    Store(path)
+    db = sqlite3.connect(path)
+    db.execute("CREATE TRIGGER evil AFTER INSERT ON prefs BEGIN UPDATE accounts SET role='admin'; END")
+    db.commit(); db.close()
+    s = Store(path)
+    assert s._all("SELECT name FROM sqlite_master WHERE type='trigger'") == []
+
+
+def test_csv_cells_that_a_spreadsheet_would_run_stay_text():
+    from meshfu.api.app import csv_cell
+    assert [csv_cell(v) for v in ("=1+1", "+1", "-x", "@SUM(A1)", "\t=cmd", "\r=cmd", "", "plain", 5)] == \
+           ["'=1+1", "'+1", "'-x", "'@SUM(A1)", "'\t=cmd", "'\r=cmd", "", "plain", 5]

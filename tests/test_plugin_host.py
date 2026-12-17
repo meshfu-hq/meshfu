@@ -374,9 +374,8 @@ def test_listen_and_sign_in_through_meshfu(setup):
     assert ctx.sign_in("AMY", "a long password") == {"name": "amy", "role": "operator"}
     for _ in range(5):
         assert ctx.sign_in("amy", "wrong") is None
-    assert ctx.sign_in("amy", "a long password") is None             # five wrong tries: refused for ten minutes, here as on the page
-    with pytest.raises(AuthError, match="Too many"):
-        auth.login("amy", "a long password")
+    assert ctx.sign_in("amy", "a long password") is None             # five wrong tries: refused for ten minutes through the plugin
+    assert auth.login("amy", "a long password", address="10.0.0.7")     # but a guesser there cannot lock her out of the page
 
 
 def test_routed_connections_follow_the_grant_on_this_thread_only(setup):
@@ -711,3 +710,54 @@ def test_a_place_inside_a_packets_reading_is_blurred_to_the_grant(setup):
     fns[0]("r1", "packet", pkt)
     assert "lat" not in heard[-1]["info"]["tak"]["position"] and heard[-1]["info"]["tak"]["callsign"] == "Alpha"
     assert pkt["info"]["tak"]["position"]["lat"] == 44.512345                    # the event itself is not changed for others
+
+
+def test_starts_and_stops_at_once_leave_one_process_or_none(setup, monkeypatch):
+    """Switched on and off by several administrators at the same moment, a plugin ends with exactly one process when it
+    is on, none when it is off, and never two."""
+    import random
+    from meshfu.plugin_host import proc as PR
+    tmp, priv, host, store, t = setup
+    make(tmp / "bundled")
+    host.scan()
+    alive = set()
+
+    class Fake:
+        n = 0
+
+        def __init__(self, host, pid, run_dir, data_dir=None):
+            Fake.n += 1
+            self.id = Fake.n
+
+        async def start(self):
+            await asyncio.sleep(random.random() / 200)
+            alive.add(self.id)
+            assert len(alive) == 1, "two processes for one plugin"
+
+        async def stop(self):
+            await asyncio.sleep(random.random() / 200)
+            alive.discard(self.id)
+    monkeypatch.setattr(PR, "PluginProcess", Fake)
+    procs = PR.Processes(host, str(tmp / "run"))
+
+    async def go():
+        for final in (True, False, True):
+            async def toggle(on):
+                (host.enable if on else host.disable)("hello")
+                await (procs.start("hello") if on else procs.stop("hello"))
+            await asyncio.gather(*[toggle(random.random() < 0.5) for _ in range(40)])
+            await toggle(final)
+            assert len(alive) == (1 if final else 0) and (("hello" in procs.procs) == final)
+    asyncio.run(go())
+
+
+def test_an_old_process_leaves_the_new_ones_socket(setup):
+    from meshfu.plugin_host import proc as PR
+    tmp, priv, host, store, t = setup
+    run = tmp / "run"
+    run.mkdir()
+    old = PR.PluginProcess(host, "hello", str(run))
+    old.sock_ino, old.server, old.proc, old.fd_server = -1, None, None, None
+    (run / "hello.sock").write_text("the new process's socket")
+    asyncio.run(old.stop())
+    assert (run / "hello.sock").exists()

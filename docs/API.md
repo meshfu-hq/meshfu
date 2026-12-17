@@ -111,6 +111,9 @@ pass `-k` to curl while testing.
 {"radio": "mt1", "kind": "message", "data": {...}, "t": 1765123456.7}
 ```
 
+With `/ws?batch=1`, a frame may hold several events, one JSON object per line (split on `\n`): a busy server sends
+what was waiting in one frame instead of falling behind. Without it, each frame is one event.
+
 `radio` is `null` for events that are not about one radio. On connecting you first get one `status` event per radio.
 The kinds you will use most:
 

@@ -51,6 +51,11 @@ def plugin_folder(cfg, pid):
 
 
 def main(argv=None):
+    try:                                 # kill -USR2: every thread's stack to the log, to see where a slow server waits
+        import faulthandler, signal
+        faulthandler.register(signal.SIGUSR2, all_threads=True)
+    except (AttributeError, ValueError, RuntimeError):
+        pass
     ap = argparse.ArgumentParser(prog="meshfu", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd")
     g = sub.add_parser("break-glass")
@@ -247,6 +252,7 @@ def main(argv=None):
     cfg.port = ports.choose(cfg.host, cfg.port, cfg.port_second)
     ports.note(cfg.data_dir, cfg.port)
     uvicorn.run(create_app(cfg), host=cfg.host, port=cfg.port, ssl_certfile=cfg.tls_cert or None, ssl_keyfile=cfg.tls_key or None, log_level="info",
+                ws_per_message_deflate=False,       # live events are small: compressing each one for every open page cost more than it saved
                 timeout_graceful_shutdown=10)       # a stop does not wait for ever on pages that stay open
 
 

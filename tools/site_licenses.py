@@ -14,6 +14,15 @@ def table(rows):
     return '<div class="scroll"><table><thead><tr><th>Package</th><th>Version</th><th>License</th></tr></thead><tbody>%s</tbody></table></div>' % body
 
 
+def foundations(groups):
+    out = []
+    for part, items in groups:
+        rows = "".join('<tr><td><a href="%s">%s</a></td><td>%s %s</td><td>%s</td></tr>' % (e(home), e(name), e(what), e(how), e(terms))
+                       for name, what, how, terms, home in items)
+        out.append('<h3>%s</h3><div class="scroll"><table><thead><tr><th>Project</th><th>What it does in MeshFu</th><th>Terms</th></tr></thead><tbody>%s</tbody></table></div>' % (e(part), rows))
+    return "".join(out)
+
+
 def credits(rows, credit=True):
     return "".join('<p><strong>%s.</strong> %s <span style="color:var(--soft)">%s.%s</span> <a href="%s">Source</a></p>' % (e(c["name"]), e(c["what"]), e(c["terms"]), (" Credit: " + e(c["credit"]) + ".") if credit and c.get("credit") else "", e(c["home"])) for c in rows)
 
@@ -50,7 +59,7 @@ sys.stdout.write("""<!DOCTYPE html>
 <body>
 <header class="mast"><div class="wrap"><div class="bar">
   <a class="brand" href="./"><img src="img/logo.svg" alt="">MeshFu</a>
-  <nav aria-label="Sections"><a href="./">Home</a><a href="features.html">Features</a><a href="install.html">Get started</a><a href="#conditions">Conditions</a><a href="#server">Server</a><a href="#page">Page</a><a href="#data">Data</a><a href="#fetched">Fetched software</a><a href="pocket.html">Pocket</a><a href="radiohead.html">RadioHead</a></nav>
+  <nav aria-label="Sections"><a href="./">Home</a><a href="features.html">Features</a><a href="install.html">Get started</a><a href="#built-from">Built from</a><a href="#conditions">Conditions</a><a href="#server">Server</a><a href="#page">Page</a><a href="#data">Data</a><a href="#fetched">Fetched software</a><a href="pocket.html">Pocket</a><a href="radiohead.html">RadioHead</a></nav>
 </div></div></header>
 <main>
 <section><div class="wrap">
@@ -61,6 +70,12 @@ sys.stdout.write("""<!DOCTYPE html>
     <p>Anyone who receives a copy of MeshFu, as source or as a container image, is entitled to the source code of that copy. The source is at <a href="https://github.com/meshfu-hq/meshfu">github.com/meshfu-hq/meshfu</a>, with a tag for each release.</p>
     <p>This page lists every software package a full install of MeshFu contains, with its version and license. Inside the app the same list is under Settings, About, where one file holding every license text can be downloaded. That file travels with every copy.</p>
   </div>
+</div></section>
+<section id="built-from"><div class="wrap">
+  <div class="kicker">Trusted projects</div>
+  <h2>The projects MeshFu is built from</h2>
+  <p class="lede">The main open-source projects and data MeshFu stands on, by part: what each is, how MeshFu uses it, and its terms. The exact version and license of every package follows further down.</p>
+  %s
 </div></section>
 <section id="conditions"><div class="wrap">
   <div class="kicker">Read this first</div>
@@ -108,5 +123,5 @@ sys.stdout.write("""<!DOCTYPE html>
 </div>
 </body>
 </html>
-""" % ("".join('<p><strong>%s</strong> (%s). %s %s <a href="%s">The license</a></p>' % (e(c["name"]), e(c["terms"]), e(c["applies"]), e(c["text"]), e(c["home"])) for c in s["conditions"]),
+""" % (foundations(s["foundations"]), "".join('<p><strong>%s</strong> (%s). %s %s <a href="%s">The license</a></p>' % (e(c["name"]), e(c["terms"]), e(c["applies"]), e(c["text"]), e(c["home"])) for c in s["conditions"]),
        len(s["server"]), table(s["server"]), len(s["page"]), table(s["page"]), credits(s["credits"]), credits(s["fetched"], False)))

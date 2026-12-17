@@ -174,6 +174,7 @@ class PluginProcess:
             os.unlink(self.sock_path)
         self.server = await asyncio.start_unix_server(self._connected, path=self.sock_path, limit=LINE_MAX)   # the default, 64 KB, lost any longer answer
         os.chmod(self.sock_path, 0o600)
+        self.sock_ino = os.stat(self.sock_path).st_ino
         self._fd_start()
         await self._spawn()
 
@@ -224,11 +225,14 @@ class PluginProcess:
             return False
 
     async def _watch(self, note):
+        began = time.time()
         code = await asyncio.to_thread(self.proc.wait)
         self.ready.clear()
         if self.stopping:
             self.state = "stopped"
             return
+        if time.time() - began > 600:            # ran well for ten minutes: a crash now starts the count again
+            self.restarts = 0
         self.restarts += 1
         self.state = "crashed (exit %s)" % code
         log.warning("plugin %s stopped with %s; restart %d", self.pid, code, self.restarts)
@@ -451,8 +455,11 @@ class PluginProcess:
                           "cap_add, as compose.yaml has it); it keeps running until MeshFu restarts", self.pid)
         if self.server:
             self.server.close()
-        if os.path.exists(self.sock_path):
-            os.unlink(self.sock_path)
+        try:
+            if os.stat(self.sock_path).st_ino == getattr(self, "sock_ino", None):
+                os.unlink(self.sock_path)
+        except OSError:
+            pass
 
 
 class Processes:
@@ -461,18 +468,30 @@ class Processes:
         if len(os.path.join(run_dir, "x" * 32 + ".sock")) > 100:          # Unix socket paths are short
             run_dir = tempfile.mkdtemp(prefix="meshfu-plugins-")
         self.host, self.run_dir, self.procs = host, run_dir, {}
+        self.locks = {}
+
+    def _lock(self, pid):
+        """Starts and stops of one plugin one at a time: switched on and off at once, it ends with one process, or none."""
+        return self.locks.setdefault(pid, asyncio.Lock())
 
     async def stop(self, pid):
         """Stop one plugin's process (it was disabled)."""
-        p = self.procs.pop(pid, None)
-        if p is not None:
-            await p.stop()
+        async with self._lock(pid):
+            p = self.procs.pop(pid, None)
+            if p is not None:
+                await p.stop()
 
     async def start(self, pid):
-        p = PluginProcess(self.host, pid, self.run_dir, self.data_dir)
-        self.procs[pid] = p
-        await p.start()
-        return p
+        async with self._lock(pid):
+            old = self.procs.pop(pid, None)
+            if old is not None:              # never two processes for one plugin
+                await old.stop()
+            if not self.host.enabled(pid):   # switched off while this start waited its turn
+                return None
+            p = PluginProcess(self.host, pid, self.run_dir, self.data_dir)
+            self.procs[pid] = p
+            await p.start()
+            return p
 
     async def stop_all(self):
         for p in list(self.procs.values()):

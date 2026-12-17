@@ -484,3 +484,37 @@ def test_a_radios_regional_defaults(tmp_path):
         keys = {s["key"] for s in c.get("/api/radios/%s/settings" % rid, headers=H).json()}
         assert set(regions[0]["values"]) <= keys                    # every default fills a field the form has
         assert c.get("/api/radios/nope/regions", headers=H).status_code == 404
+
+
+def test_live_events_come_one_per_frame_or_in_batches_when_asked(client):
+    import json as J, time
+    H = {"Authorization": "Bearer tok"}
+    hub = client.app.state.hub
+    with client.websocket_connect("/ws?batch=1", headers=H) as ws_b, client.websocket_connect("/ws", headers=H) as ws_1:
+        time.sleep(0.2)
+        for i in range(30):                                        # from this thread: handed to the server's loop
+            hub.publish(None, "test", {"n": i})
+        lines = []
+        while len([l for l in lines if '"test"' in l]) < 30:
+            lines += ws_b.receive_text().split("\n")
+        assert [J.loads(l)["data"]["n"] for l in lines if '"test"' in l] == list(range(30))     # all, in order
+        seen = []
+        while len(seen) < 30:
+            f = ws_1.receive_text()
+            assert "\n" not in f
+            e = J.loads(f)
+            if e["kind"] == "test":
+                seen.append(e["data"]["n"])
+        assert seen == list(range(30))
+
+
+def test_a_radio_added_while_dark_waits_for_going_live(client):
+    import time
+    H = {"Authorization": "Bearer tok"}
+    assert client.post("/api/dark", json={"on": True}, headers=H).status_code == 200
+    rid = client.post("/api/radios", json={"protocol": "demo", "conn": "dark-added", "options": {"period": 3600}}, headers=H).json()["id"]
+    time.sleep(1.5)
+    p = client.app.state.host.get(rid)
+    assert p is not None and p.status.get("state") != "connected"           # no driver connects while dark
+    assert client.post("/api/dark", json={"on": False}, headers=H).status_code == 200
+    wait(lambda: client.app.state.host.get(rid).status["state"] == "connected")

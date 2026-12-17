@@ -93,6 +93,12 @@ class Dark:
             p.start()
             if row.get("silenced"):
                 asyncio.get_running_loop().create_task(self._unsilence(p))
+        listed = {row["id"] for row in d.get("radios") or []}
+        for r in self.store.radios():                # a radio added while dark connects now, as it would have then
+            p = self.host.get(r["id"])
+            if r["id"] in listed or p is None or not r.get("enabled") or getattr(self, "skip", lambda protocol: False)(p.protocol):
+                continue
+            p.start()
         try:
             await self.tak.start()
         except Exception:

@@ -12,7 +12,7 @@ restored (the database opens, passes SQLite's own integrity check and holds the 
 Nothing is sent to another server while MeshFu is dark; a folder on this computer is still written.
 The file holds keys and password hashes: the folder or the other server must be kept like a key.
 """
-import asyncio, datetime, hashlib, http.client, ipaddress, json, os, re, shutil, sqlite3, ssl, tarfile, tempfile, time, types, urllib.parse
+import asyncio, datetime, logging, hashlib, http.client, ipaddress, json, os, re, shutil, sqlite3, ssl, tarfile, tempfile, time, types, urllib.parse
 
 from ..core import backup as install_backup
 
@@ -433,11 +433,23 @@ class BackupSchedule:
         if self.task is not None and not self.task.done():
             self.task.cancel()
 
+    def _sane(self, c, due, now=None):
+        """A due time further off than the schedule allows means the clock was ahead when it was set (a wrong GPS or
+        network time, since put right): worked out again from now, so backups do not stop until the clock catches up."""
+        now = now or time.time()
+        if c["on"] and due and due - now > int(c.get("every_h") or 24) * 3600 + 86400:
+            days = (due - now) / 86400
+            due = next_time(c, 0, now)
+            self.store.set_pref("backup_due", due)
+            logging.getLogger("meshfu.backup").warning("the next backup was due %.0f days from now (the clock had been ahead); now due %s", days, stamp(due))
+        return due
+
     async def _loop(self):
         while True:
             await asyncio.sleep(60)
             try:
                 c, due = self.conf(), self.store.pref("backup_due")
+                due = self._sane(c, due)
                 if c["on"] and due and not self.running and time.time() >= due:
                     await self.run_now()
             except asyncio.CancelledError:

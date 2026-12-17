@@ -10,6 +10,7 @@ The page never fetches a map from anywhere but this server. For each layer the s
 A layer that changes (weather, for example) has a refresh time: its copies are fetched again when older than that.
 """
 import asyncio, errno, io, json, math, os, re, shutil, sqlite3, time, urllib.error, urllib.parse, urllib.request, uuid, xml.etree.ElementTree as ET, zipfile
+from ..core import netsafe
 
 from . import mapfiles, netcheck
 from .mapfiles import MapFileError
@@ -196,8 +197,11 @@ def _get(url, timeout=20, auth=None):
         except Exception as e:
             raise FetchError(auth.scrub(str(e))[:200] or e.__class__.__name__) from None
     req = urllib.request.Request(url, headers={"User-Agent": AGENT, "Accept": "image/*,*/*"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read(), r.headers.get("Content-Type") or "image/png"
+    try:
+        with netsafe.urlopen(req, timeout=timeout) as r:
+            return r.read(), r.headers.get("Content-Type") or "image/png"
+    except netsafe.Refused as e:
+        raise FetchError(str(e)) from None
 
 
 # ---- signing in to a secured map server. The details stay on this server: sealed in the database, opened only for
@@ -278,7 +282,7 @@ class Signed:
         return text
 
 
-class _SameHostOnly(urllib.request.HTTPRedirectHandler):
+class _SameHostOnly(netsafe.Redirects):
     """Follows a redirect, signing the next request only when it goes to the layer's own host. The sign-in headers are
     "unredirected" headers, so the standard handler never carries them; they are added again only here."""
 
@@ -297,6 +301,7 @@ class _SameHostOnly(urllib.request.HTTPRedirectHandler):
 
 def _open(url, headers, timeout, auth):
     """An open response for url, signed in with auth (a Signed) where it applies."""
+    netsafe.check(url)
     url = auth.sign_url(url)
     req = urllib.request.Request(url, headers={"User-Agent": AGENT, **headers})
     if auth.applies(url):
@@ -641,12 +646,17 @@ class Layers:
 
         def join(u):
             """An address in the style, made whole. A map server set up for its own machine writes "localhost" in its styles: that means the server the style came from."""
-            if not home:
-                return u
-            parts = urllib.parse.urlsplit(urllib.parse.urljoin(origin, u))
-            if parts.hostname in ("localhost", "127.0.0.1", "::1") and home.hostname not in ("localhost", "127.0.0.1", "::1"):
-                parts = parts._replace(netloc=home.netloc if parts.port in (None, home.port) else "%s:%d" % (home.hostname, parts.port))
-            return urllib.parse.urlunsplit(parts)
+            if home:
+                parts = urllib.parse.urlsplit(urllib.parse.urljoin(origin, u))
+                if parts.hostname in ("localhost", "127.0.0.1", "::1") and home.hostname not in ("localhost", "127.0.0.1", "::1"):
+                    parts = parts._replace(netloc=home.netloc if parts.port in (None, home.port) else "%s:%d" % (home.hostname, parts.port))
+                u = urllib.parse.urlunsplit(parts)
+            # an address written in the style: http(s) only, and not this server itself unless the style came from it
+            # (an uploaded style has no home: its addresses count as coming from elsewhere)
+            try:
+                return netsafe.check(u, origin or "http://uploaded-style.invalid/")
+            except netsafe.Refused as e:
+                raise LayerError("The style asks for an address MeshFu will not fetch (%s): %s" % (str(u)[:80], e))
         rows, remote, zooms = self._rows(), [], []
         for name, src in list(style["sources"].items()):
             if not isinstance(src, dict) or src.get("type") not in ("vector", "raster", "raster-dem", "geojson"):

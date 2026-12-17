@@ -214,12 +214,18 @@ class Store:
             os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         self.packet_cap = packet_cap
         self._lock = threading.RLock()
+        self._pgen, self._pcache = 0, {}     # plugins and their grants, read on every event: kept until they change
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         if path != ":memory:":
             os.chmod(path, 0o600)                # it holds channel keys
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA foreign_keys=ON")
+        # MeshFu makes no triggers: any in the file (a restored or imported database) would act on MeshFu's own writes
+        for (name,) in self._db.execute("SELECT name FROM sqlite_master WHERE type='trigger'").fetchall():
+            self._db.execute('DROP TRIGGER IF EXISTS "%s"' % name.replace('"', '""'))
+            import logging
+            logging.getLogger("meshfu.store").warning("removed a database trigger MeshFu did not make: %s", name)
         self._since_prune = {}
         self._signal_at = {}
         self.migrate()
@@ -256,7 +262,21 @@ class Store:
 
     def _run(self, sql, args=()):
         with self._lock:
+            if "plugin" in sql:                  # the plugin tables change (an instance file, a migration): read them again
+                self._plugins_changed()
             return self._db.execute(sql, args)
+
+    def _plugins_changed(self):
+        with self._lock:
+            self._pgen += 1
+            self._pcache = {}
+
+    def _plugin_cached(self, key, read):
+        with self._lock:
+            hit = self._pcache.get(key)
+            if hit is None:
+                hit = self._pcache[key] = read()
+            return list(hit)
 
     class _Tx:
         def __init__(self, store):
@@ -589,11 +609,12 @@ class Store:
     # ---- plugins: which are switched on, and what each keeps
     # ---- interface version 2: grants, choices, app keys, versions
     def grants(self, pid):
-        return self._all("SELECT scope, required, allowed FROM plugin_grants WHERE plugin=? ORDER BY required DESC, scope", (pid,))
+        return self._plugin_cached(("grants", pid), lambda: self._all("SELECT scope, required, allowed FROM plugin_grants WHERE plugin=? ORDER BY required DESC, scope", (pid,)))
 
     def set_grants(self, pid, rows):
         """rows: [(scope, required, allowed)]; replaces the plugin's grants."""
         with self._lock:
+            self._plugins_changed()
             self._run("DELETE FROM plugin_grants WHERE plugin=?", (pid,))
             for scope, required, allowed in rows:
                 self._run("INSERT INTO plugin_grants (plugin, scope, required, allowed) VALUES (?,?,?,?)", (pid, scope, int(bool(required)), int(bool(allowed))))
@@ -631,12 +652,13 @@ class Store:
             ", ".join(keys), ", ".join("?" * len(keys)), ", ".join("%s=excluded.%s" % (k, k) for k in keys)), [pid] + [row[k] for k in keys])
 
     def plugin_rows(self):
-        return self._all("SELECT * FROM plugins")
+        return self._plugin_cached("rows", lambda: self._all("SELECT * FROM plugins"))
 
     def plugin_set(self, pid, enabled, granted):
         with self.tx() as db:
             db.execute("INSERT INTO plugins (id, enabled, granted) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled, granted=excluded.granted",
                        (pid, 1 if enabled else 0, granted))
+            self._plugins_changed()              # inside the transaction's hold on the store: no reader caches the old row
 
     def plugin_kept(self, pid, account):
         return self._all("SELECT key, value FROM plugin_store WHERE plugin=? AND account=?", (pid, account))

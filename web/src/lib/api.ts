@@ -46,9 +46,10 @@ export function live(onEvent: (e: LiveEvent) => void, onGap: () => void, onState
   let first = true
   const open = () => {
     if (stopped) return
-    sock = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws')
+    sock = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws?batch=1')
     sock.onopen = () => { onState(true); wait = 1000; if (!first) onGap(); first = false }
-    sock.onmessage = (m) => { try { onEvent(JSON.parse(m.data)) } catch { /* ignore */ } }
+    // batched: one event per line (the server joins what was waiting while it was busy)
+    sock.onmessage = (m) => { for (const line of String(m.data).split('\n')) { try { onEvent(JSON.parse(line)) } catch { /* ignore */ } } }
     sock.onclose = (ev) => {
       onState(false)
       // refused for the sign-in (the session ended): one ordinary request finds out, and its 401 shows the sign-in screen

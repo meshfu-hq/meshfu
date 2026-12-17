@@ -59,6 +59,14 @@ from ..plugin_host import web as plugin_web
 
 COOKIE = "mm_session"
 SESSION_CHECK_S = 30            # how often an open live socket checks that its session still holds
+def csv_cell(v):
+    """A cell for a spreadsheet: text a spreadsheet would read as a formula (=, +, -, @, or a tab or return before
+    one) gets a leading apostrophe, so it stays text."""
+    return "'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+
+
+WS_BATCH_MOST = 200
+WS_SEND_S = 30           # a page that takes longer than this to take one frame has stopped reading: it is let go            # events sent together to one page at most (it reads them as lines when it asked for batches)
 API_LEVEL = 3
 PROTOCOLS = {"demo": "Demo"}      # the only radio kind built in; every other comes from a radio plugin
 
@@ -293,6 +301,9 @@ def create_app(cfg, host_options=None):
     async def lifespan(app):
         nonlocal pairing
         loop = asyncio.get_running_loop()
+        hub.loop = loop
+        from ..core.watchdog import Watchdog
+        app.state.watchdog = Watchdog(loop).start()
         pairing = bluetooth.Pairing(lambda state: loop.call_soon_threadsafe(hub.publish, None, "bluetooth", state))
         try:
             pairing.watch()
@@ -639,7 +650,7 @@ def create_app(cfg, host_options=None):
             raise HTTPException(403, "This request came from another website.")
         try:
             where = request.client.host if request.client else "?"
-            token = auth.glass_redeem(str(body["code"]), where) if body.get("code") else auth.login(text_of(body, "name"), text_of(body, "password"))
+            token = auth.glass_redeem(str(body["code"]), where) if body.get("code") else auth.login(text_of(body, "name"), text_of(body, "password"), address=where)
         except AuthError as e:
             raise HTTPException(401, str(e))
         who = auth.who(token)
@@ -748,7 +759,9 @@ def create_app(cfg, host_options=None):
             options = dict(options or {}, dir=os.path.join(cfg.data_dir, "reticulum", r["id"]), name=(options or {}).get("name") or body.get("label") or "MeshFu")
         if options:
             store._run("UPDATE radios SET options=? WHERE id=?", (vault.seal(json.dumps(options)), r["id"]))
-        host.add(r["id"], protocol, conn, options).start()
+        p = host.add(r["id"], protocol, conn, options)
+        if not dark["on"]:                       # added while dark: it connects when MeshFu goes live, like the others
+            p.start()
         hub.publish(None, "radios", None)
         return radio_view(r)
 
@@ -1797,7 +1810,7 @@ def create_app(cfg, host_options=None):
         w = csv.writer(buf)
         w.writerow(cols)
         for r in rows:
-            w.writerow([("'" + str(r[c])) if isinstance(r[c], str) and r[c][:1] in "=+-@" else r[c] for c in cols])     # no formulas in a spreadsheet
+            w.writerow([csv_cell(r[c]) for c in cols])     # no formulas in a spreadsheet
         return Response(buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="messages.csv"'})
 
     @app.get("/api/radios/{radio_id}/packets")
@@ -2823,6 +2836,14 @@ def create_app(cfg, host_options=None):
             await sock.close(1008)
             return
         await sock.accept()
+        send = sock.send_text
+
+        async def send_in_time(text):                # a page that stops reading is let go, not waited on for ever
+            try:
+                await asyncio.wait_for(send(text), WS_SEND_S)
+            except asyncio.TimeoutError:
+                raise RuntimeError("the page stopped reading") from None
+        sock.send_text = send_in_time
         q = asyncio.Queue(maxsize=500)
         q.dropped = False
         hub.clients.add(q)
@@ -2840,6 +2861,9 @@ def create_app(cfg, host_options=None):
             for rid, p in host.radios.items():
                 await sock.send_text(json.dumps({"radio": rid, "kind": "status", "data": p.status, "t": time.time()}))
             checked = time.monotonic()
+            # ?batch=1 (the page): everything waiting goes in one frame, one event per line, so a busy server sends
+            # fewer and larger frames instead of falling behind; without it, one event per frame as always
+            batch = sock.query_params.get("batch") == "1"
             while not q.dropped:
                 try:
                     msg = await asyncio.wait_for(q.get(), SESSION_CHECK_S)
@@ -2850,10 +2874,21 @@ def create_app(cfg, host_options=None):
                         await sock.close(1008)
                         return
                     checked = time.monotonic()
-                if msg is not None:
-                    await sock.send_text(msg)
-            await sock.close(1013)
-        except (WebSocketDisconnect, RuntimeError):
+                if msg is None:
+                    continue
+                msgs = [msg]
+                while len(msgs) < WS_BATCH_MOST:             # what else is already waiting: no timer, no wait
+                    try:
+                        msgs.append(q.get_nowait())
+                    except asyncio.QueueEmpty:
+                        break
+                if batch:
+                    await sock.send_text("\n".join(msgs))   # JSON never holds a bare newline: the lines split cleanly
+                else:
+                    for m in msgs:
+                        await sock.send_text(m)
+            await asyncio.wait_for(sock.close(1013), 5)
+        except (WebSocketDisconnect, RuntimeError, asyncio.TimeoutError):
             pass
         finally:
             hub.clients.discard(q)
@@ -3286,7 +3321,7 @@ def create_app(cfg, host_options=None):
         w.writerow(cols)
         for r in store._all("SELECT * FROM incidents ORDER BY t"):
             r = dict(r, t=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r["t"] or 0)), last_t=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r["last_t"] or 0)))
-            w.writerow([("'" + str(r[c])) if isinstance(r[c], str) and r[c][:1] in "=+-@" else r[c] for c in cols])
+            w.writerow([csv_cell(r[c]) for c in cols])
         return Response(buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="incidents.csv"'})
 
     @app.get("/api/radios/{radio_id}/rf")

@@ -8,6 +8,7 @@ never holds up the radios."""
 import asyncio, hashlib, hmac, json, time, urllib.request
 from urllib.parse import urlsplit
 
+from ..core import netsafe
 from ..drivers.base import RadioError
 
 KINDS = ("message", "node", "status", "tool", "alert", "incident")
@@ -17,7 +18,9 @@ def post(url, body, secret="", timeout=6):
     headers = {"Content-Type": "application/json", "User-Agent": "meshfu"}
     if secret:
         headers["X-Multimesh-Signature"] = "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
-    with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=headers, method="POST"), timeout=timeout) as r:
+    # the address an administrator set is used as given (a receiver on this machine is fine); a redirect may not lead
+    # back into this server unless that address did (core/netsafe.py)
+    with netsafe.urlopen(urllib.request.Request(url, data=body, headers=headers, method="POST"), timeout=timeout) as r:
         return r.status
 
 
@@ -44,7 +47,11 @@ class Hooks:
         out = {}
         if "url" in body or new:
             url = str(body.get("url") or "").strip()
-            parts = urlsplit(url)
+            try:
+                parts = urlsplit(url)
+                parts.hostname                       # a malformed address (an IPv6 one without brackets) is refused, not a crash
+            except ValueError:
+                raise RadioError("That webhook URL is not a valid web address.")
             if parts.scheme not in ("http", "https") or not parts.netloc or len(url) > 500:
                 raise RadioError("A webhook URL must start with http:// or https://.")
             out["url"] = url

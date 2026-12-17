@@ -398,6 +398,11 @@ def asgi_call(app, loop, req):
 
 
 def main():
+    try:                                 # kill -USR2: every thread's stack to the log, to see where a slow server waits
+        import faulthandler, signal
+        faulthandler.register(signal.SIGUSR2, all_threads=True)
+    except (AttributeError, ValueError, RuntimeError):
+        pass
     folder = sys.argv[1]
     with open(os.path.join(folder, "meshfu-plugin.json")) as fh:
         man = json.load(fh)

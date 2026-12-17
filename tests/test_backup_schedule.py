@@ -219,3 +219,16 @@ def test_a_copy_that_fails_leaves_no_part_file(tmp_path, monkeypatch):
         s = c.post("/api/backup-schedule/run", headers=H).json()
         assert not s["ok"] and "No space" in s["error"]
         assert os.listdir(usb) == []
+
+
+def test_a_due_time_set_while_the_clock_ran_ahead_is_worked_out_again():
+    prefs = {}
+    store = types.SimpleNamespace(pref=prefs.get, set_pref=prefs.__setitem__)
+    sched = BS.BackupSchedule(store, None, None)
+    now = time.time()
+    c = {"on": True, "every_h": 6}
+    assert sched._sane(c, now + 3600, now) == now + 3600                        # an ordinary due time stays
+    assert sched._sane(c, now + 366 * 86400, now) == now + 300                   # a year off: due again shortly
+    assert prefs["backup_due"] == now + 300
+    daily = sched._sane({"on": True, "every_h": 24, "at": "03:00"}, now + 40 * 86400, now)
+    assert now < daily <= now + 86400

@@ -7,7 +7,7 @@ of a role refuses them; only the routes simple_access opens for each answer them
 Break glass: when no administrator or operator can be reached, a person AT THE MACHINE runs `meshfu break-glass`,
 which prints a one-time code. Typed at the sign-in page, the code opens a short session at the level it was made
 for. Making a code and using one are both written to the audit list, and administrators are shown it afterwards."""
-import sqlite3, hashlib, hmac, os, secrets, threading, time
+import sys, sqlite3, hashlib, hmac, os, secrets, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
 ROLES = ("viewer", "operator", "admin")
@@ -111,38 +111,63 @@ class Auth:
                         (_h(token), account_id, role, kind, who, now, now + seconds))
         return token
 
-    FAILS, FAIL_WINDOW_S = 5, 600         # this many wrong passwords for one name within the window: refused for the window
+    FAILS, FAIL_WINDOW_S = 5, 600         # wrong passwords for one name from one address within the window: refused for the window
+    ADDRESS_FAILS = 20                    # wrong passwords from one address, any names, within the window: that address blocked
 
-    def check(self, name, password, how="sign-in", exact=True):
-        """The account for a name and password, or AuthError. After FAILS wrong passwords for a name within ten minutes
-        every try for that name is refused for ten minutes, right password or not (on the page, over IRC, anywhere)."""
+    def _counted(self, key, now):
+        """Count a try under key; True when key is already over its limit (then the try is not counted)."""
+        limit = self.ADDRESS_FAILS if key[0] == "address" else self.FAILS
+        recent = [t for t in self._fails.get(key, ()) if now - t < self.FAIL_WINDOW_S]
+        over = len(recent) >= limit
+        if not over:
+            recent.append(now)
+        self._fails[key] = recent
+        return over, len(recent)
+
+    def check(self, name, password, how="sign-in", exact=True, address=None):
+        """The account for a name and password, or AuthError.
+
+        Wrong passwords are counted by where they come from, so a stranger cannot lock someone else out:
+          - FAILS wrong passwords for one name from one address within ten minutes: that name refused from that address
+            for ten minutes, right password or not;
+          - ADDRESS_FAILS wrong passwords from one address for any names: every sign-in from that address refused for ten
+            minutes (a ban, as fail2ban would make; logged as "meshfu: sign-in blocked for <address>" for anyone who
+            wants their own firewall to act on it).
+        A check that knows no address (a plugin's sign-in, such as IRC) is limited by name for that kind of sign-in only."""
         if not isinstance(name, (str, type(None))) or not isinstance(password, (str, type(None))):
             raise AuthError("Incorrect name or password.")
         key = (name or "").strip().lower()
+        where = str(address) if address else "-" + how
         now = time.time()
         with self._fails_mu:            # the try is counted before the slow password check, so parallel guesses are all counted
-            recent = [t for t in self._fails.get(key, ()) if now - t < self.FAIL_WINDOW_S]
-            over = len(recent) >= self.FAILS
-            if not over:
-                recent.append(now)
-            self._fails[key] = recent
-            if len(self._fails) > 10000:      # forget only names whose last wrong try is old: clearing all would free a refused name
+            # the address is judged by wrong passwords only (counted below), so many people signing in at once from
+            # one address (an office behind one router) are never blocked for being many
+            banned = bool(address) and len([t for t in self._fails.get(("address", where), ()) if now - t < self.FAIL_WINDOW_S]) >= self.ADDRESS_FAILS
+            over = banned or self._counted(("name", where, key), now)[0]
+            if len(self._fails) > 10000:      # forget only keys whose last try is old: clearing all would free a blocked one
                 for k in [k for k, ts in self._fails.items() if not ts or now - ts[-1] >= self.FAIL_WINDOW_S]:
                     del self._fails[k]
         if over:
-            self.store.audit(name or "?", how + " refused (too many tries)")
-            raise AuthError("Too many wrong passwords for this name. Try again in ten minutes.")
+            self.store.audit(name or "?", "%s refused (too many tries from %s)" % (how, where if address else "this kind of sign-in"))
+            raise AuthError("Too many wrong passwords from here. Try again in ten minutes.")
         sql = "SELECT * FROM accounts WHERE name=? AND disabled=0" if exact else "SELECT * FROM accounts WHERE lower(name)=lower(?) AND disabled=0"
         acc = self.store._one(sql, ((name or "").strip(),))
         if not acc or not _check_pw(password or "", acc["pw"]):
-            self.store.audit(name or "?", how + " refused")
+            self.store.audit(name or "?", how + " refused" + (" from %s" % where if address else ""))
+            if address:
+                with self._fails_mu:
+                    n = self._counted(("address", where), time.time())[1]
+                if n == self.ADDRESS_FAILS:
+                    print("WARNING meshfu: sign-in blocked for %s for %d minutes (%d wrong passwords)" % (where, self.FAIL_WINDOW_S // 60, n),
+                          file=sys.stderr, flush=True)
+                    self.store.audit("?", "%s blocked for %s (too many wrong passwords)" % (how, where))
             raise AuthError("Incorrect name or password.")
-        with self._fails_mu:
-            self._fails.pop(key, None)
+        with self._fails_mu:            # the right password: this name's tries from here are forgotten (wrong ones from this address still count)
+            self._fails.pop(("name", where, key), None)
         return acc
 
-    def login(self, name, password):
-        acc = self.check(name, password)
+    def login(self, name, password, address=None):
+        acc = self.check(name, password, address=address)
         return self._session(acc["id"], acc["role"], "password", acc["name"], SESSION_S)
 
     def logout(self, token):
@@ -178,7 +203,10 @@ class Auth:
         if not g or g["used"] or g["expires"] < time.time():
             self.store.audit(where, "break-glass code refused")
             raise AuthError("That code is not valid. Each code works once, within 15 minutes of being issued.")
-        self.store._run("UPDATE glass SET used=? WHERE code=?", (time.time(), g["code"]))
+        # taken in one step: of two redeems at the same moment only one changes the row, the other is refused
+        if self.store._run("UPDATE glass SET used=? WHERE code=? AND used IS NULL AND expires>=?", (time.time(), g["code"], time.time())).rowcount != 1:
+            self.store.audit(where, "break-glass code refused")
+            raise AuthError("That code is not valid. Each code works once, within 15 minutes of being issued.")
         self.store.audit(where, "BREAK GLASS used", "%s for %d minutes" % (g["role"], g["minutes"]))
         self.store.set_pref("glass_unreviewed", (self.store.pref("glass_unreviewed") or 0) + 1)
         return self._session(None, g["role"], "breakglass", "break-glass", g["minutes"] * 60)
